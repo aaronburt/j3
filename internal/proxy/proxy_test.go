@@ -20,12 +20,19 @@ func TestBlockedAddr(t *testing.T) {
 	cases := map[string]bool{
 		"127.0.0.1":              true,
 		"10.1.2.3":               true,
+		"100.64.0.1":             true,
+		"100.127.255.254":        true,
+		"100.63.255.255":         false,
+		"100.128.0.0":            false,
 		"172.16.0.1":             true,
 		"172.30.0.2":             true,
 		"172.31.0.2":             true,
 		"192.168.1.1":            true,
 		"169.254.169.254":        true,
 		"0.0.0.0":                true,
+		"0.1.2.3":                true,
+		"0.255.255.255":          true,
+		"1.0.0.0":                false,
 		"224.0.0.1":              true,
 		"::1":                    true,
 		"fc00::1":                true,
@@ -36,6 +43,8 @@ func TestBlockedAddr(t *testing.T) {
 		"::ffff:127.0.0.1":       true,
 		"::ffff:10.0.0.1":        true,
 		"::ffff:169.254.169.254": true,
+		"::ffff:100.64.0.1":      true,
+		"::ffff:0.1.2.3":         true,
 		"8.8.8.8":                false,
 		"1.1.1.1":                false,
 		"2606:4700:4700::1111":   false,
@@ -254,12 +263,15 @@ func TestBlockedTargetsBothListeners(t *testing.T) {
 		"127.0.0.1:80",
 		"[::1]:80",
 		"10.0.0.5:80",
+		"100.64.0.1:80",
+		"100.127.255.254:80",
 		"172.30.0.2:8080",
 		"172.31.0.2:8080",
 		"169.254.169.254:80",
 		"[::ffff:127.0.0.1]:80",
 		"[::ffff:a9fe:a9fe]:80",
 		"0.0.0.0:80",
+		"0.1.2.3:80",
 		"localhost:80",
 	}
 	hosts := make([]string, len(targets))
@@ -445,6 +457,68 @@ func dnsReply(query []byte, ip net.IP) ([]byte, bool) {
 		resp = append(resp, ip...)
 	}
 	return resp, true
+}
+
+func TestBlockedDialAuditedDenied(t *testing.T) {
+	resolver := fakeResolver(t, net.IPv4(127, 0, 0, 1))
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		return safeDialContext(ctx, network, address, resolver)
+	}
+	listeners := map[string]func(*auditLog) *Proxy{
+		"workspace": func(audit *auditLog) *Proxy {
+			return &Proxy{
+				Allowlist:   NewAllowlist("127.0.0.1", "rebind.test"),
+				Audit:       audit.add,
+				DialContext: dial,
+			}
+		},
+		"browser": func(audit *auditLog) *Proxy {
+			return &Proxy{
+				AllowAll:    true,
+				Source:      "browser",
+				Audit:       audit.add,
+				DialContext: dial,
+			}
+		},
+	}
+	for name, makeProxy := range listeners {
+		t.Run(name, func(t *testing.T) {
+			audit := &auditLog{}
+			proxyAddr := startProxy(t, makeProxy(audit))
+			pu, _ := url.Parse("http://" + proxyAddr)
+			client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+			source := name
+			var want []Event
+			for _, target := range []string{"127.0.0.1:80", "rebind.test:80"} {
+				status, c, _ := connectStatus(t, proxyAddr, target)
+				c.Close()
+				if status != http.StatusForbidden {
+					t.Fatalf("CONNECT %s: %d", target, status)
+				}
+				want = append(want, Event{Host: hostOnly(target), Method: http.MethodConnect, Allowed: false, Source: source})
+				resp, err := client.Get("http://" + target + "/")
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusForbidden {
+					t.Fatalf("GET %s: %d", target, resp.StatusCode)
+				}
+				want = append(want, Event{Host: hostOnly(target), Method: http.MethodGet, Allowed: false, Source: source})
+			}
+			audit.mu.Lock()
+			events := append([]Event(nil), audit.events...)
+			audit.mu.Unlock()
+			if len(events) != len(want) {
+				t.Fatalf("audit: got %+v want %+v", events, want)
+			}
+			for i := range want {
+				if events[i] != want[i] {
+					t.Fatalf("audit %d: got %+v want %+v", i, events[i], want[i])
+				}
+			}
+		})
+	}
 }
 
 func TestRedirectToPrivateBlocked(t *testing.T) {
