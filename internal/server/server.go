@@ -35,26 +35,6 @@ type clientMessage struct {
 	Prompt    string `json:"prompt"`
 }
 
-type sessionJSON struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Provider  string    `json:"provider"`
-	Model     string    `json:"model"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type messageJSON struct {
-	ID         int64           `json:"id"`
-	Role       string          `json:"role"`
-	Text       string          `json:"text"`
-	Payload    json.RawMessage `json:"payload"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	TokensIn   int             `json:"tokens_in"`
-	TokensOut  int             `json:"tokens_out"`
-	CostUSD    float64         `json:"cost_usd"`
-	CreatedAt  time.Time       `json:"created_at"`
-}
-
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
@@ -62,12 +42,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/me", s.authMe)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
+	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
 	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
 	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /api/search", s.search)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }
@@ -82,71 +65,6 @@ func newID() string {
 	b := make([]byte, 8)
 	rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Store.ListSessions(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	out := make([]sessionJSON, len(list))
-	for i, x := range list {
-		out[i] = sessionJSON{x.ID, x.Title, x.Provider, x.Model, x.UpdatedAt}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Title    string `json:"title"`
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
-	}
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-	}
-	rc := s.Config.Load()
-	if req.Provider == "" {
-		req.Provider = rc.DefaultProvider
-	}
-	if req.Model == "" {
-		req.Model = rc.DefaultModel
-	}
-	if req.Provider == "" || req.Model == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no default provider or model configured"})
-		return
-	}
-	if req.Title == "" {
-		req.Title = "New session"
-	}
-	sess := store.Session{ID: newID(), Title: req.Title, Provider: req.Provider, Model: req.Model}
-	if err := s.Store.CreateSession(r.Context(), sess); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusCreated, sessionJSON{ID: sess.ID, Title: sess.Title, Provider: sess.Provider, Model: sess.Model})
-}
-
-func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := s.Store.GetSession(r.Context(), id); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
-		return
-	}
-	rows, err := s.Store.Messages(r.Context(), id, 0)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	out := make([]messageJSON, len(rows))
-	for i, m := range rows {
-		out[i] = messageJSON{m.ID, m.Role, m.Text, json.RawMessage(m.PayloadJSON), m.ToolCallID, m.TokensIn, m.TokensOut, m.CostUSD, m.CreatedAt}
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
