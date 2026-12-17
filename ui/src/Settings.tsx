@@ -44,6 +44,18 @@ function reason(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
+function probeDot(value: string): string {
+  if (value === "ok") return "bg-ok";
+  if (value === "not configured") return "bg-muted";
+  return "bg-err";
+}
+
+function probeText(value: string): string | undefined {
+  if (value === "ok") return undefined;
+  if (value === "not configured") return "text-muted";
+  return "text-err";
+}
+
 export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Props) {
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
   const [status, setStatus] = useState<StatusJSON | null>(null);
@@ -356,26 +368,26 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
               </span>
             </Row>
             <Row>
-              <span className={cx("size-2 rounded-full", status.search === "ok" ? "bg-ok" : "bg-err")} />
+              <span className={cx("size-2 rounded-full", probeDot(status.search))} />
               <span className="min-w-32 font-mono font-semibold">jammy-search</span>
               <span className="hidden flex-1 text-[13px] text-muted sm:block">web search</span>
               <span
                 className={cx(
                   "ml-auto max-w-[60%] break-words text-right font-mono text-xs sm:ml-0",
-                  status.search !== "ok" && "text-err",
+                  probeText(status.search),
                 )}
               >
                 {status.search || "unknown"}
               </span>
             </Row>
             <Row>
-              <span className={cx("size-2 rounded-full", status.browser === "ok" ? "bg-ok" : "bg-err")} />
+              <span className={cx("size-2 rounded-full", probeDot(status.browser))} />
               <span className="min-w-32 font-mono font-semibold">jammy-browser</span>
               <span className="hidden flex-1 text-[13px] text-muted sm:block">headless browser</span>
               <span
                 className={cx(
                   "ml-auto max-w-[60%] break-words text-right font-mono text-xs sm:ml-0",
-                  status.browser !== "ok" && "text-err",
+                  probeText(status.browser),
                 )}
               >
                 {status.browser || "unknown"}
