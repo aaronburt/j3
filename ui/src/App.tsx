@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   createSession,
+  listAudit,
   listSessions,
   logout as apiLogout,
   me,
+  type AuditEntry,
   type ChatItem,
   type Page,
   type Session,
@@ -13,7 +15,7 @@ import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { Crons } from "./Crons";
 import { Login } from "./Login";
-import { Network } from "./Network";
+import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour } from "./Settings";
 import { Header, MobileNav, Sidebar } from "./Shell";
 import { relativeTime } from "./time";
@@ -64,6 +66,7 @@ export function App() {
   const theme = useTheme();
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<AppState>({ sessions: [] });
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [page, setPage] = useState<Page>("chat");
   const [sessionId, setSessionId] = useState("");
   const [terminal, setTerminal] = useState(false);
@@ -93,6 +96,7 @@ export function App() {
     const onUnauthorized = () => {
       setAuthed(false);
       setState({ sessions: [] });
+      setAudit([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -145,6 +149,19 @@ export function App() {
     };
   }, [socket]);
 
+  useEffect(() => {
+    if (!authed) return;
+    let cancel = false;
+    listAudit(100).then(
+      (rows) => {
+        if (!cancel) setAudit(rows);
+      },
+      () => {},
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [authed]);
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
   if (!authed) {
@@ -170,6 +187,7 @@ export function App() {
     void apiLogout().catch(() => {});
     setAuthed(false);
     setState({ sessions: [] });
+    setAudit([]);
     setSessionId("");
     setPage("chat");
     setChats({});
@@ -189,7 +207,7 @@ export function App() {
         pickSession={pickSession}
         newChat={newChat}
         user=""
-        blocked={0}
+        blocked={blockedCount(audit)}
         dark={theme.dark}
         toggleDark={theme.toggleDark}
         logout={logout}
@@ -232,9 +250,7 @@ export function App() {
           </div>
         )}
         {page === "brain" && <Brain snap={{ soul: "", memory: "", skills: [] }} />}
-        {page === "network" && (
-          <Network allow={[]} audit={[]} addDomain={() => {}} removeDomain={() => {}} />
-        )}
+        {page === "network" && <Network audit={audit} setAudit={setAudit} />}
         {page === "crons" && <Crons crons={[]} setEnabled={() => {}} />}
         {page === "settings" && (
           <Settings
