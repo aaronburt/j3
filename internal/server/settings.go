@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/aaronburt/j3/internal/config"
@@ -49,10 +50,22 @@ func keyHint(key string) string {
 		return ""
 	}
 	r := []rune(key)
-	if len(r) <= 4 {
+	if len(r) <= 12 {
 		return "••••"
 	}
 	return "••••" + string(r[len(r)-4:])
+}
+
+func validProviderName(name string) bool {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if r == '/' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
@@ -179,18 +192,21 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	next := cloneRuntime(s.Config.Load())
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	old := s.Config.Load()
+	next := cloneRuntime(old)
 	if err := applySettings(next, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	s.commitSettings(w, r, next)
+	s.commitSettings(w, r, old, next)
 }
 
 func (s *Server) putProvider(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider name is required"})
+	if !validProviderName(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid provider name"})
 		return
 	}
 	var req providerUpdate
@@ -198,7 +214,10 @@ func (s *Server) putProvider(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	next := cloneRuntime(s.Config.Load())
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	old := s.Config.Load()
+	next := cloneRuntime(old)
 	prov, ok := next.Providers[name]
 	if !ok {
 		prov = config.Provider{Name: name}
@@ -218,12 +237,19 @@ func (s *Server) putProvider(w http.ResponseWriter, r *http.Request) {
 		prov.Models = append([]string(nil), (*req.Models)...)
 	}
 	next.Providers[name] = prov
-	s.commitSettings(w, r, next)
+	s.commitSettings(w, r, old, next)
 }
 
 func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	next := cloneRuntime(s.Config.Load())
+	if !validProviderName(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid provider name"})
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	old := s.Config.Load()
+	next := cloneRuntime(old)
 	if _, ok := next.Providers[name]; !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "provider not found"})
 		return
@@ -240,10 +266,10 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		kept = append(kept, f)
 	}
 	next.Fallbacks = kept
-	s.commitSettings(w, r, next)
+	s.commitSettings(w, r, old, next)
 }
 
-func (s *Server) commitSettings(w http.ResponseWriter, r *http.Request, next *config.RuntimeConfig) {
+func (s *Server) commitSettings(w http.ResponseWriter, r *http.Request, old, next *config.RuntimeConfig) {
 	if s.Cipher == nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "settings encryption not configured"})
 		return
@@ -253,6 +279,19 @@ func (s *Server) commitSettings(w http.ResponseWriter, r *http.Request, next *co
 		return
 	}
 	s.Config.Store(next)
+	if s.SyncProviders != nil {
+		if err := s.SyncProviders(next); err != nil {
+			s.Config.Store(old)
+			syncErr := s.SyncProviders(old)
+			saveErr := config.Save(r.Context(), s.Store, s.Cipher, old)
+			if syncErr != nil || saveErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errors.Join(err, syncErr, saveErr).Error()})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, settingsFrom(next))
 }
 
