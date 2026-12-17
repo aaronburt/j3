@@ -15,6 +15,7 @@ export function Crons({ crons, refresh, onOpen }: Props) {
   const [schedule, setSchedule] = useState("");
   const [prompt, setPrompt] = useState("");
   const [maxSteps, setMaxSteps] = useState("15");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const fail = (err: unknown, fallback: string) => setError(err instanceof ApiError ? err.message : fallback);
@@ -49,14 +50,17 @@ export function Crons({ crons, refresh, onOpen }: Props) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const steps = Number(maxSteps);
     if (!Number.isInteger(steps) || steps < 1 || steps > 50) {
       setError("Max steps must be a number between 1 and 50.");
       return;
     }
     setError("");
+    setSaving(true);
     createCron({ name, schedule, prompt, provider: "", model: "", max_steps: steps, enabled: true }).then(
       () => {
+        setSaving(false);
         setOpen(false);
         setName("");
         setSchedule("");
@@ -64,7 +68,10 @@ export function Crons({ crons, refresh, onOpen }: Props) {
         setMaxSteps("15");
         refresh();
       },
-      (err: unknown) => fail(err, "Could not create job."),
+      (err: unknown) => {
+        setSaving(false);
+        fail(err, "Could not create job.");
+      },
     );
   };
 
@@ -134,8 +141,15 @@ export function Crons({ crons, refresh, onOpen }: Props) {
                 />
               </label>
               <div className="ml-auto flex gap-2">
-                <IconButton type="submit" icon="save" label="Save job" tone="primary" />
-                <IconButton icon="x" label="Cancel new job" onClick={closeForm} />
+                <IconButton
+                  type="submit"
+                  icon="save"
+                  label="Save job"
+                  tone="primary"
+                  disabled={saving}
+                  className={cx(saving && "opacity-40")}
+                />
+                <IconButton icon="x" label="Cancel new job" disabled={saving} className={cx(saving && "opacity-40")} onClick={closeForm} />
               </div>
             </div>
           </form>
