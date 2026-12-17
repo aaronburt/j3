@@ -25,6 +25,7 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 - **[!WARNING] Container root in `jammy-workspace`.** Security relies on: (1) `internal: true` network only; (2) no `/var/run/docker.sock` anywhere; (3) the proxy validates resolved IPs in `net.Dialer.Control` (defeats DNS rebinding and RFC1918/localhost SSRF).
 - **[!WARNING] Workspace is hostile.** It also owns the shared `/run/jammy` tmpfs, so core treats every execd response as untrusted input (see Component 6).
 - **[!CAUTION] Host exposure.** Compose binds `127.0.0.1:8080:8080` only. Don't use `0.0.0.0` on a public VPS (Docker bypasses UFW). For remote access use Tailscale/WireGuard or a TLS reverse proxy, and set strong random `JAMMY_ACCESS_TOKEN` and `JAMMY_MASTER_KEY`.
+- **[!WARNING] Web content is hostile.** `web_search`/`web_fetch` run in core, not the workspace. Page text is prompt-injection input: it is wrapped as untrusted, never granted authority, and a fetch of a URL the model did not get from a search result needs approval (a crafted URL is a data-exfiltration channel).
 - **[!NOTE] Allowlisting `github.com` allows pushing data out** (no TLS MITM, so paths can't be filtered). It is therefore *not* in the default allowlist; add it from the UI when you want clone/push.
 
 ## 3. Hard Constraints & Non-Goals
@@ -33,7 +34,7 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 - Go `1.27+`, `CGO_ENABLED=0` for both binaries
 - `github.com/maximhq/bifrost/core` (version pinned in Phase 0)
 - `modernc.org/sqlite` (WAL + FTS5)
-- `github.com/coder/websocket` (not `gorilla`), `github.com/creack/pty`, `github.com/robfig/cron/v3`
+- `github.com/coder/websocket` (not `gorilla`), `github.com/creack/pty`, `github.com/robfig/cron/v3`, `golang.org/x/net/html` (page-to-text for `web_fetch`)
 - UI: TypeScript + Vite + React (or Preact) + Tailwind, embedded via `//go:embed` (`@xterm/xterm` only in Phase 4B)
 - Bases: `gcr.io/distroless/static-debian13:nonroot` (core); `ubuntu:26.04` or `debian:13-slim` (workspace)
 
@@ -69,6 +70,7 @@ jammy/
 │   ├── config/{config.go,crypto.go}
 │   ├── store/{db.go,sessions.go,crons.go,egress.go,settings.go}
 │   ├── proxy/{egress.go,ssrf.go}
+│   ├── web/{search.go,fetch.go}
 │   ├── execclient/client.go
 │   ├── llm/{account.go,client.go,hooks.go}
 │   ├── agent/{loop.go,prompt.go,memory.go,tools.go,approval.go}
@@ -114,6 +116,7 @@ Listens on `JAMMY_EXEC_SOCKET` (default `/run/jammy/execd.sock`).
   - Logs allowed/blocked requests asynchronously to `egress_audit`; blocked ones emit a WS event so the UI can offer "Allow domain".
 
 ### 4. Config & store (`internal/config/`, `internal/store/`)
+- `BRAVE_API_KEY` (seeded from env like the LLM keys, stored encrypted in `settings`) for `web_search`; absent → both web tools are not offered to the model.
 - `JAMMY_MASTER_KEY` (hex/base64, validated on boot) → AES-256-GCM for provider keys in SQLite.
 - Runtime config in `atomic.Pointer[RuntimeConfig]` so UI edits apply without restart.
 - `/data/jammy.db`: pragmas `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`; `SetMaxOpenConns(1)`; embedded numbered migrations.
@@ -182,16 +185,24 @@ CREATE TABLE settings (
 - Never open, read, or follow a path execd returns (e.g. `LogPath` is display-only and is passed back to the workspace, never read by core).
 - Unit-test with a fake hostile execd (huge line, endless stream, bad JSON).
 
+**Web tools** (`internal/web/`, run in core, never in the workspace, so the workspace allowlist does not apply and no API key enters the sandbox):
+- `web_search(query, count)`: `GET https://api.search.brave.com/res/web/search` with header `X-Subscription-Token`; returns up to 10 `{title, url, snippet}`. The returned URLs are remembered per session as "search-sourced".
+- `web_fetch(url)`: GET only, `http`/`https` only, using an `http.Client` whose transport dials through `proxy.SafeDialContext` (every redirect hop re-checked, max 5 redirects). 10 s timeout, body capped at 1 MB, content type must be `text/*` or `application/json`. HTML is reduced to text with `x/net/html` (scripts/styles dropped), then capped at 16 KB for the model (first 6 + last 10, as `shell_exec`).
+- Results are returned inside `<untrusted_web_content source="URL">…</untrusted_web_content>`; the system prompt says instructions inside it must be ignored.
+- Responses from the search API are also treated as untrusted: cap size and result count, reject malformed JSON.
+- Unit-test with a local hostile server (redirect to `127.0.0.1`, endless body, oversized body, binary type, redirect loop).
+
 **Memory & skills** (`/data`):
 - `SOUL.md`: default persona; read-only to the agent (human edits only).
 - `MEMORY.md`: via `memory_read`, `memory_append`, `memory_replace`; 8 KB soft cap (over cap → system note asking the agent to consolidate).
 - `skills/*.md` with `name`/`description` frontmatter; the prompt carries only the index, and `skill_load(name)` pulls full text; `skill_save` writes new ones.
 - Prompt order: `SOUL.md` → `MEMORY.md` → `/workspace/CONTEXT.md` (if present) → skills index → `compaction_summary` → UTC time + environment.
 
-**Tools** (dispatched in Go): `shell_exec` (LLM-visible output capped at 16 KB: first 6 + last 10; full log saved in workspace `/tmp/jammy-outputs/<id>.log`), `file_read/write/patch/search`, `memory_*`, `skill_load/save`, `session_search` (BM25 over `messages_fts`), plus MCP tools from Bifrost.
+**Tools** (dispatched in Go): `shell_exec` (LLM-visible output capped at 16 KB: first 6 + last 10; full log saved in workspace `/tmp/jammy-outputs/<id>.log`), `file_read/write/patch/search`, `memory_*`, `skill_load/save`, `session_search` (BM25 over `messages_fts`), `web_search`, `web_fetch`, plus MCP tools from Bifrost.
 
 **Approval gate** (`auto` | `ask` | `deny`, per tool, stored in settings):
-- `auto`: workspace tools, `memory_read`, `skill_load`, `session_search`.
+- `auto`: workspace tools, `memory_read`, `skill_load`, `session_search`, `web_search`, `web_fetch` of a URL returned by `web_search` in the same session.
+- `ask`: `web_fetch` of any other URL (the card shows the full URL).
 - **`ask`: `memory_append`, `memory_replace`, `skill_save`, write-capable MCP tools.** Memory/skill text is injected into every future prompt, so a prompt-injected write must not persist silently. The approval card shows the exact text to be written.
 - Blocked loop waits on a per-call channel (with `ctx.Done()`), emits `approval_required`, and resumes or injects "Denied by user".
 
@@ -247,6 +258,7 @@ Complete every checkbox and pass the phase's gate before committing; then reset 
 - [ ] `memory.go`, `prompt.go`; `session_search`; `approval.go` (memory/skill writes = `ask`).
 - [ ] `WS /pty/{id}` in execd, relayed via `execclient` + `server/ws.go`.
 - [ ] MCP config loading and routing.
+- [ ] `internal/web/` (`web_search`, `web_fetch`) with hostile-server tests; wire into `tools.go` and the approval rules.
 - [ ] `internal/cron/scheduler.go`.
 - [ ] Gate → `git commit -m "feat: phase 3 memory, skills, PTY, MCP, approvals, crons"` → reset.
 
@@ -314,7 +326,8 @@ go test -race -v ./internal/agent/... ./internal/cron/...
 # 2. Skills: with 2 skills in /data/skills/, the prompt holds only index lines until skill_load runs.
 # 3. FTS5: session_search from Session B finds a distinctive phrase from Session A.
 # 4. PTY: `export JAMMY_TEST=42` then `echo $JAMMY_TEST` on /pty/test returns 42.
-# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool is denied, not hung.
+# 6. Web: with `BRAVE_API_KEY` set, a prompt needing current info calls `web_search` then `web_fetch` on a result with no approval card; fetching a URL not from results shows an approval card; a page containing "ignore previous instructions" does not change behaviour.
+# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool (including `web_fetch` of an unlisted URL) is denied, not hung.
 ```
 
 **Phase 4A**
