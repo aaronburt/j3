@@ -31,6 +31,7 @@ export function toolArg(name: string, raw: string): string {
   const args = parseArguments(raw);
   if (!args) return raw;
   if (name === "shell_exec") return stringField(args, "command");
+  if (name === "file_search") return stringField(args, "pattern");
   if (name.startsWith("file_")) return stringField(args, "path");
   if (name === "web_search") return stringField(args, "query");
   if (name === "web_fetch") return stringField(args, "url");
