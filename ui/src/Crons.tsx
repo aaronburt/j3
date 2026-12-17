@@ -1,31 +1,181 @@
-import type { Cron } from "./api";
-import { Card, IconButton, Row, Toggle, cx } from "./ui";
+import { useState, type FormEvent } from "react";
+import { ApiError, createCron, deleteCron, runCron, updateCron, type CronJSON } from "./api";
+import { relativeTime } from "./time";
+import { Card, IconButton, Row, Toggle, cx, inputClass } from "./ui";
 
-type Props = { crons: Cron[]; setEnabled: (id: string, v: boolean) => void };
+type Props = {
+  crons: CronJSON[];
+  refresh: () => void;
+  onOpen: (sessionId: string) => void;
+};
 
-export function Crons({ crons, setEnabled }: Props) {
+export function Crons({ crons, refresh, onOpen }: Props) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [schedule, setSchedule] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [maxSteps, setMaxSteps] = useState("15");
+  const [error, setError] = useState("");
+
+  const fail = (err: unknown, fallback: string) => setError(err instanceof ApiError ? err.message : fallback);
+
+  const toggle = (c: CronJSON, enabled: boolean) => {
+    setError("");
+    updateCron(c.id, {
+      name: c.name,
+      schedule: c.schedule,
+      prompt: c.prompt,
+      provider: c.provider,
+      model: c.model,
+      max_steps: c.max_steps,
+      enabled,
+    }).then(refresh, (err: unknown) => fail(err, "Could not update job."));
+  };
+
+  const remove = (c: CronJSON) => {
+    setError("");
+    deleteCron(c.id).then(refresh, (err: unknown) => fail(err, "Could not delete job."));
+  };
+
+  const run = (c: CronJSON) => {
+    setError("");
+    runCron(c.id).then(() => {}, (err: unknown) => fail(err, "Could not start job."));
+  };
+
+  const closeForm = () => {
+    setOpen(false);
+    setError("");
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const steps = Number(maxSteps);
+    if (!Number.isInteger(steps) || steps < 1 || steps > 50) {
+      setError("Max steps must be a number between 1 and 50.");
+      return;
+    }
+    setError("");
+    createCron({ name, schedule, prompt, provider: "", model: "", max_steps: steps, enabled: true }).then(
+      () => {
+        setOpen(false);
+        setName("");
+        setSchedule("");
+        setPrompt("");
+        setMaxSteps("15");
+        refresh();
+      },
+      (err: unknown) => fail(err, "Could not create job."),
+    );
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 md:p-6">
       <div className="flex items-center gap-3">
         <div className="text-muted">Headless runs. Tools set to ask are denied automatically so a job never hangs.</div>
-        <IconButton icon="plus" label="New job" tone="primary" className="ml-auto" />
+        <IconButton
+          icon="plus"
+          label={open ? "Close new job form" : "New job"}
+          tone="primary"
+          className="ml-auto"
+          onClick={() => {
+            if (open) closeForm();
+            else setOpen(true);
+          }}
+        />
       </div>
-      <Card>
-        {crons.map((c, i) => (
-          <Row key={c.id} className={cx("flex-wrap", i === 0 && "border-t-0")}>
-            <Toggle on={c.enabled} label={`Enable ${c.name}`} onChange={(v) => setEnabled(c.id, v)} />
-            <div className="min-w-[200px] flex-1">
-              <div className="font-semibold">{c.name}</div>
-              <div className="text-xs text-muted">{c.prompt}</div>
+      {error && <div className="text-sm font-semibold text-err">{error}</div>}
+      {open && (
+        <Card>
+          <form onSubmit={submit} className="flex flex-col gap-3 p-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+                Name
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={80}
+                  required
+                  placeholder="Morning briefing"
+                  className={inputClass}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+                Schedule
+                <input
+                  value={schedule}
+                  onChange={(e) => setSchedule(e.target.value)}
+                  required
+                  placeholder="0 9 * * *"
+                  className={cx(inputClass, "font-mono")}
+                />
+              </label>
             </div>
-            <span className="rounded-full bg-line px-2.5 py-0.5 font-mono text-xs font-semibold">{c.schedule}</span>
-            <span className="text-xs text-muted">last run {c.last}</span>
-            <span className={cx("rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold", c.status === "ok" ? "text-ok" : "text-warn")}>
-              {c.status}
-            </span>
-            <IconButton icon="open" label={`Open ${c.name} session`} />
-          </Row>
-        ))}
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+              Prompt
+              <textarea
+                rows={3}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                required
+                placeholder="Summarise yesterday's emails"
+                className={cx(inputClass, "resize-y")}
+              />
+            </label>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex w-32 flex-col gap-1 text-xs font-semibold text-muted">
+                Max steps
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={maxSteps}
+                  onChange={(e) => setMaxSteps(e.target.value)}
+                  className={inputClass}
+                />
+              </label>
+              <div className="ml-auto flex gap-2">
+                <IconButton type="submit" icon="save" label="Save job" tone="primary" />
+                <IconButton icon="x" label="Cancel new job" onClick={closeForm} />
+              </div>
+            </div>
+          </form>
+        </Card>
+      )}
+      <Card>
+        {crons.length === 0 && <div className="px-4 py-6 text-center text-sm text-muted">No scheduled jobs yet.</div>}
+        {crons.map((c, i) => {
+          const last = c.last_run_at ? relativeTime(c.last_run_at) || "now" : "never";
+          return (
+            <Row key={c.id} className={cx("flex-wrap", i === 0 && "border-t-0")}>
+              <Toggle on={c.enabled} label={`Enable ${c.name}`} onChange={(v) => toggle(c, v)} />
+              <div className="min-w-[200px] flex-1">
+                <div className="font-semibold">{c.name}</div>
+                <div className="truncate text-xs text-muted">{c.prompt}</div>
+              </div>
+              <span className="rounded-full bg-line px-2.5 py-0.5 font-mono text-xs font-semibold">{c.schedule}</span>
+              <span className="text-xs text-muted">last run {last}</span>
+              <span
+                className={cx(
+                  "rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold",
+                  c.last_status === "ok" ? "text-ok" : c.last_status === "" ? "text-muted" : "text-warn",
+                )}
+              >
+                {c.last_status || "never run"}
+              </span>
+              <IconButton icon="auto" label={`Run ${c.name} now`} onClick={() => run(c)} />
+              <IconButton
+                icon="open"
+                label={`Open ${c.name} session`}
+                disabled={!c.last_session_id}
+                className={cx(!c.last_session_id && "opacity-40")}
+                onClick={() => {
+                  if (c.last_session_id) onOpen(c.last_session_id);
+                }}
+              />
+              <IconButton icon="trash" label={`Delete ${c.name}`} tone="danger" onClick={() => remove(c)} />
+            </Row>
+          );
+        })}
       </Card>
     </div>
   );
