@@ -19,6 +19,7 @@ const (
 	maxTitleRunes    = 200
 	maxSnippetRunes  = 400
 	maxQueryRunes    = 300
+	maxURLBytes      = 2048
 	searchTimeout    = 10 * time.Second
 )
 
@@ -116,6 +117,9 @@ func (s *Searcher) Search(ctx context.Context, query string, count int) ([]Resul
 		if len(out) >= count {
 			break
 		}
+		if len(r.URL) > maxURLBytes {
+			continue
+		}
 		u, err := url.Parse(r.URL)
 		if err != nil {
 			continue
@@ -125,7 +129,7 @@ func (s *Searcher) Search(ctx context.Context, query string, count int) ([]Resul
 		}
 		out = append(out, Result{
 			Title:   truncateRunes(sanitize(r.Title), maxTitleRunes),
-			URL:     r.URL,
+			URL:     sanitize(r.URL),
 			Snippet: truncateRunes(sanitize(r.Content), maxSnippetRunes),
 		})
 	}
@@ -139,7 +143,7 @@ func sanitize(s string) string {
 		switch {
 		case r == '\n':
 			b.WriteByte(' ')
-		case unicode.IsControl(r):
+		case unicode.IsControl(r) || (r >= 0x80 && r <= 0x9F):
 		default:
 			b.WriteRune(r)
 		}
@@ -155,7 +159,7 @@ func truncateRunes(s string, max int) string {
 	return string(rs[:max])
 }
 
-var closingTag = regexp.MustCompile(`(?i)</untrusted_web_content>`)
+var closingTag = regexp.MustCompile(`(?i)</untrusted_web_content\s*>`)
 
 func escapeUntrusted(s string) string {
 	return closingTag.ReplaceAllString(s, `<\/untrusted_web_content>`)
