@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type ChatItem, type Snapshot } from "./api";
+import type { ChatItem } from "./api";
 import { Icon } from "./icons";
 import { Card, IconButton, Pill, cx, inputClass } from "./ui";
 
 type Props = {
-  snap: Snapshot;
+  snap: { chats: Record<string, ChatItem[]>; model: string; context: number; tokens: string; cost: string };
   sessionId: string;
   setItems: (id: string, fn: (items: ChatItem[]) => ChatItem[]) => void;
   terminalOpen: boolean;
@@ -14,43 +14,16 @@ type Props = {
 export function Chat({ snap, sessionId, setItems, terminalOpen, closeTerminal }: Props) {
   const items = snap.chats[sessionId] ?? [];
   const [draft, setDraft] = useState("");
-  const [running, setRunning] = useState(false);
-  const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [items, sessionId]);
 
-  useEffect(() => () => abort.current?.abort(), [sessionId]);
-
-  const send = async () => {
+  const send = () => {
     const text = draft.trim();
     if (!text) return;
     setDraft("");
-    setRunning(true);
-    const ctl = new AbortController();
-    abort.current = ctl;
-    setItems(sessionId, (xs) => [...xs, { type: "user", text }, { type: "assistant", text: "" }]);
-    await api.streamReply(
-      text,
-      (t) =>
-        setItems(sessionId, (xs) => {
-          const last = xs[xs.length - 1];
-          return last?.type === "assistant" ? [...xs.slice(0, -1), { ...last, text: last.text + t }] : xs;
-        }),
-      ctl.signal,
-    );
-    setRunning(false);
-  };
-
-  const toggle = () => {
-    if (running) {
-      abort.current?.abort();
-      setRunning(false);
-    } else {
-      void send();
-    }
   };
 
   const decide = (index: number, state: "approved" | "denied") =>
@@ -99,21 +72,15 @@ export function Chat({ snap, sessionId, setItems, terminalOpen, closeTerminal }:
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !running) {
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  void send();
+                  send();
                 }
               }}
               placeholder="Message Jammy"
               className={cx(inputClass, "h-11 min-h-11 flex-1 resize-none")}
             />
-            <IconButton
-              icon={running ? "stop" : "send"}
-              label={running ? "Stop" : "Send"}
-              tone={running ? "danger" : "primary"}
-              size={44}
-              onClick={toggle}
-            />
+            <IconButton icon="send" label="Send" tone="primary" size={44} onClick={send} />
           </div>
         </div>
       </div>
