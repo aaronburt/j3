@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -328,6 +329,98 @@ func TestWebFetchURLNormalization(t *testing.T) {
 	}
 	if len(f.calls) != 1 || f.calls[0] != "https://example.com/a#fragment" {
 		t.Fatalf("fetch calls: %v", f.calls)
+	}
+}
+
+func TestWebFetchAskPolicyStaysAsk(t *testing.T) {
+	for _, sourced := range []bool{true, false} {
+		name := "unsourced"
+		if sourced {
+			name = "sourced"
+		}
+		t.Run(name, func(t *testing.T) {
+			url := "https://example.com/a"
+			script := &scriptedLLM{turns: []llm.Turn{
+				toolTurn("c1", "web_fetch", fmt.Sprintf(`{"url":%q}`, url)),
+				{Text: "done"},
+			}}
+			a, f := webTestAgent(t, script, url)
+			a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "ask"}})
+			if sourced {
+				got := a.RunTool(withSession(context.Background(), "s"), "web_search", `{"query":"golang"}`, "/workspace")
+				if strings.HasPrefix(got, "error:") {
+					t.Fatalf("search failed: %q", got)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			events, errs := startRun(ctx, a, "fetch")
+			req := waitEvent(t, events, "approval_required")
+			if req.ToolCallID != "c1" || req.Name != "web_fetch" || req.Text != url {
+				t.Fatalf("approval event: %+v", req)
+			}
+			if !a.Approvals.Reply("c1", false) {
+				t.Fatal("deny reply not accepted")
+			}
+			if err := waitErr(t, errs); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("fetch ran after deny: %v", f.calls)
+			}
+			tools := toolMessages(t, a)
+			if len(tools) != 1 || tools[0].Text != "Denied by user" {
+				t.Fatalf("tool messages: %+v", tools)
+			}
+		})
+	}
+}
+
+func TestSourcedMapConcurrent(t *testing.T) {
+	urls := []string{
+		"https://example.com/1",
+		"https://example.com/2",
+		"https://example.com/3",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		results := make([]map[string]string, 0, len(urls))
+		for i, u := range urls {
+			results = append(results, map[string]string{"title": fmt.Sprintf("Result %d", i+1), "url": u, "content": "snippet"})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	t.Cleanup(srv.Close)
+	a := &Agent{Search: &web.Searcher{BaseURL: srv.URL, HTTP: srv.Client()}}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		sid := fmt.Sprintf("s%d", i)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			got := a.RunTool(withSession(context.Background(), sid), "web_search", `{"query":"golang"}`, "/workspace")
+			if strings.HasPrefix(got, "error:") {
+				t.Errorf("search in %s: %q", sid, got)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for _, u := range urls {
+				a.isSourced(sid, u+"#frag")
+			}
+		}()
+	}
+	wg.Wait()
+	for i := 0; i < 8; i++ {
+		sid := fmt.Sprintf("s%d", i)
+		for _, u := range urls {
+			if !a.isSourced(sid, u+"#other") {
+				t.Fatalf("url %s not sourced in %s", u, sid)
+			}
+		}
+		if a.isSourced(sid, "https://example.com/other") {
+			t.Fatalf("unexpected url sourced in %s", sid)
+		}
 	}
 }
 
