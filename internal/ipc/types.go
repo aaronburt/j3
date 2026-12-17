@@ -1,0 +1,77 @@
+package ipc
+
+const (
+	StreamStdout = "stdout"
+	StreamStderr = "stderr"
+	StreamExit   = "exit"
+	StreamError  = "error"
+
+	DefaultTimeoutSec = 120
+	MaxTimeoutSec     = 1800
+)
+
+type ExecRequest struct {
+	Command    string            `json:"command"`
+	Cwd        string            `json:"cwd,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	TimeoutSec int               `json:"timeout_sec,omitempty"`
+}
+
+type ExecChunk struct {
+	Stream    string `json:"stream"`
+	Data      string `json:"data,omitempty"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	LogPath   string `json:"log_path,omitempty"`
+}
+
+type FileReadRequest struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+}
+
+type FileReadResponse struct {
+	Content    string `json:"content"`
+	TotalLines int    `json:"total_lines"`
+	IsBinary   bool   `json:"is_binary"`
+}
+
+type FileWriteRequest struct {
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	CreateDirs bool   `json:"create_dirs,omitempty"`
+}
+
+type FilePatchRequest struct {
+	Path    string `json:"path"`
+	OldText string `json:"old_text"`
+	NewText string `json:"new_text"`
+}
+
+type FileSearchRequest struct {
+	Pattern    string `json:"pattern"`
+	Path       string `json:"path,omitempty"`
+	Glob       string `json:"glob,omitempty"`
+	MaxResults int    `json:"max_results,omitempty"`
+}
+
+type FileMatch struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+type FileSearchResponse struct {
+	Matches []FileMatch `json:"matches"`
+}
+
+type HealthResponse struct {
+	Status        string `json:"status"`
+	UptimeSec     int64  `json:"uptime_sec"`
+	DiskFreeBytes uint64 `json:"disk_free_bytes"`
+}
+
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
