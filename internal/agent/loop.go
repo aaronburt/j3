@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -151,9 +152,9 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID stri
 		if a.Approvals == nil {
 			return "Denied: approval is not available", false, nil
 		}
-		a.Approvals.Register(tc.ID)
-		emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc)})
-		approved, err := a.Approvals.Wait(ctx, tc.ID)
+		approvalID := a.Approvals.Register(tc.ID)
+		emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc)})
+		approved, err := a.Approvals.Wait(ctx, approvalID)
 		if err != nil {
 			return "", false, err
 		}
@@ -164,6 +165,26 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID stri
 	default:
 		return "Denied by policy", false, nil
 	}
+}
+
+func (a *Agent) persistToolMessage(ctx context.Context, sessionID, toolCallID, result string) error {
+	msg := textMessage(schemas.ChatMessageRoleTool, result)
+	id := toolCallID
+	msg.ChatToolMessage = &schemas.ChatToolMessage{ToolCallID: &id}
+	return a.persist(context.WithoutCancel(ctx), sessionID, msg, llm.Turn{})
+}
+
+func (a *Agent) abortToolCalls(ctx context.Context, sessionID string, calls []llm.ToolCall, cause error) error {
+	var repairErr error
+	for _, tc := range calls {
+		if err := a.persistToolMessage(ctx, sessionID, tc.ID, "Cancelled"); err != nil && repairErr == nil {
+			repairErr = err
+		}
+	}
+	if repairErr != nil {
+		return errors.Join(cause, repairErr)
+	}
+	return cause
 }
 
 func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) error {
@@ -218,26 +239,23 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			emit(Event{Type: "turn_done", SessionID: sessionID})
 			return nil
 		}
-		for _, tc := range turn.ToolCalls {
+		for i, tc := range turn.ToolCalls {
 			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
 			result, execute, err := a.checkApproval(ctx, opts.headless, sessionID, tc, emit)
 			if err != nil {
-				return err
+				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 			}
 			if execute {
 				if err := ctx.Err(); err != nil {
-					return err
+					return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 				}
 				result = a.RunTool(ctx, tc.Name, tc.Arguments, sess.WorkingDir)
 			}
 			if err := ctx.Err(); err != nil {
-				return err
+				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 			}
 			emit(Event{Type: "tool_output", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Text: result})
-			msg := textMessage(schemas.ChatMessageRoleTool, result)
-			id := tc.ID
-			msg.ChatToolMessage = &schemas.ChatToolMessage{ToolCallID: &id}
-			if err := a.persist(ctx, sessionID, msg, llm.Turn{}); err != nil {
+			if err := a.persistToolMessage(ctx, sessionID, tc.ID, result); err != nil {
 				return err
 			}
 			emit(Event{Type: "tool_end", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name})
