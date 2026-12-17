@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -23,12 +24,17 @@ const (
 var skillNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 type Brain struct {
+	mu  sync.Mutex
 	Dir string
 }
 
 type Skill struct {
 	Name        string
 	Description string
+}
+
+func normalizeNewlines(s string) string {
+	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
 func readOr(path, fallback string) (string, error) {
@@ -80,24 +86,42 @@ func (b *Brain) skillPath(name string) string {
 	return filepath.Join(b.skillsDir(), name+".md")
 }
 
-func (b *Brain) Soul() (string, error) {
+func (b *Brain) soulLocked() (string, error) {
 	return readOr(b.soulPath(), systemPrompt)
 }
 
+func (b *Brain) memoryLocked() (string, error) {
+	return readOr(b.memoryPath(), "")
+}
+
+func (b *Brain) Soul() (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.soulLocked()
+}
+
 func (b *Brain) SetSoul(s string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return writeAtomic(b.soulPath(), []byte(s))
 }
 
 func (b *Brain) Memory() (string, error) {
-	return readOr(b.memoryPath(), "")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.memoryLocked()
 }
 
 func (b *Brain) SetMemory(s string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return writeAtomic(b.memoryPath(), []byte(s))
 }
 
 func (b *Brain) AppendMemory(text string) (bool, error) {
-	cur, err := b.Memory()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, err := b.memoryLocked()
 	if err != nil {
 		return false, err
 	}
@@ -105,7 +129,7 @@ func (b *Brain) AppendMemory(text string) (bool, error) {
 		cur += "\n"
 	}
 	next := cur + text
-	if err := b.SetMemory(next); err != nil {
+	if err := writeAtomic(b.memoryPath(), []byte(next)); err != nil {
 		return false, err
 	}
 	return len(next) > MemoryCap, nil
@@ -115,7 +139,9 @@ func (b *Brain) ReplaceMemory(old, new string) (bool, error) {
 	if old == "" {
 		return false, errors.New("old text must not be empty")
 	}
-	cur, err := b.Memory()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, err := b.memoryLocked()
 	if err != nil {
 		return false, err
 	}
@@ -123,7 +149,7 @@ func (b *Brain) ReplaceMemory(old, new string) (bool, error) {
 		return false, fmt.Errorf("old text matched %d times", n)
 	}
 	next := strings.Replace(cur, old, new, 1)
-	if err := b.SetMemory(next); err != nil {
+	if err := writeAtomic(b.memoryPath(), []byte(next)); err != nil {
 		return false, err
 	}
 	return len(next) > MemoryCap, nil
@@ -145,6 +171,7 @@ func parseSkillMeta(fileName, content string) (Skill, bool) {
 	if !validSkillName(base) {
 		return Skill{}, false
 	}
+	content = normalizeNewlines(content)
 	if !strings.HasPrefix(content, "---\n") {
 		return Skill{}, false
 	}
@@ -183,6 +210,8 @@ func parseSkillMeta(fileName, content string) (Skill, bool) {
 }
 
 func (b *Brain) Skills() ([]Skill, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	entries, err := os.ReadDir(b.skillsDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -211,11 +240,13 @@ func (b *Brain) LoadSkill(name string) (string, error) {
 	if !validSkillName(name) {
 		return "", errors.New(invalidSkillName)
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	data, err := os.ReadFile(b.skillPath(name))
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	return normalizeNewlines(string(data)), nil
 }
 
 func (b *Brain) SaveSkill(name, description, body string) error {
@@ -225,6 +256,8 @@ func (b *Brain) SaveSkill(name, description, body string) error {
 	if !validDescription(description) {
 		return errors.New("invalid skill description")
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	content := "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body
 	return writeAtomic(b.skillPath(name), []byte(content))
 }
@@ -233,5 +266,7 @@ func (b *Brain) DeleteSkill(name string) error {
 	if !validSkillName(name) {
 		return errors.New(invalidSkillName)
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return os.Remove(b.skillPath(name))
 }
