@@ -1,6 +1,6 @@
 FROM golang:1.27-bookworm AS execd
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd/jammy-execd ./cmd/jammy-execd
 COPY internal/ipc ./internal/ipc
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/jammy-execd ./cmd/jammy-execd

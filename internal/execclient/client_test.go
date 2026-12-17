@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/aaronburt/j3/internal/ipc"
 )
 
@@ -164,5 +166,110 @@ func TestUnaryHappyPath(t *testing.T) {
 	}
 	if err := c.FilePatch(context.Background(), ipc.FilePatchRequest{Path: "/x"}); err == nil || !strings.Contains(err.Error(), "no match") {
 		t.Fatalf("patch: %v", err)
+	}
+}
+
+func TestDialPTY(t *testing.T) {
+	textFrames := make(chan string, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /pty/{id}", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			typ, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			switch typ {
+			case websocket.MessageBinary:
+				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				err := conn.Write(ctx, websocket.MessageBinary, append([]byte("echo:"), data...))
+				cancel()
+				if err != nil {
+					return
+				}
+			case websocket.MessageText:
+				textFrames <- string(data)
+			}
+		}
+	})
+	c := fakeExecd(t, mux)
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	conn, err := c.DialPTY(dialCtx, "main")
+	dialCancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageBinary, []byte("ls\n")); err != nil {
+		t.Fatal(err)
+	}
+	typ, data, err := conn.Read(ctx)
+	if err != nil || typ != websocket.MessageBinary || string(data) != "echo:ls\n" {
+		t.Fatalf("%v %q %v", typ, data, err)
+	}
+	resize := `{"type":"resize","cols":100,"rows":30}`
+	if err := conn.Write(ctx, websocket.MessageText, []byte(resize)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-textFrames:
+		if got != resize {
+			t.Fatalf("got %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no resize frame")
+	}
+	for _, id := range []string{"", "bad.id", "has space", strings.Repeat("a", 33)} {
+		if _, err := c.DialPTY(ctx, id); err == nil {
+			t.Fatalf("id %q accepted", id)
+		}
+	}
+}
+
+func TestDialPTYErrorStatus(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /pty/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		json.NewEncoder(w).Encode(ipc.ErrorResponse{Error: "too many pty sessions"})
+	})
+	c := fakeExecd(t, mux)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.DialPTY(ctx, "main"); err == nil || !strings.Contains(err.Error(), "too many pty sessions") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDialPTYHostileFrame(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /pty/{id}", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if err := conn.Write(ctx, websocket.MessageBinary, make([]byte, maxPTYFrameBytes+1)); err != nil {
+			return
+		}
+		conn.Read(ctx)
+	})
+	c := fakeExecd(t, mux)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := c.DialPTY(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if _, _, err := conn.Read(ctx); !errors.Is(err, websocket.ErrMessageTooBig) {
+		t.Fatalf("got %v", err)
 	}
 }

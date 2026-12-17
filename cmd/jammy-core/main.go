@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -17,12 +20,16 @@ import (
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/cron"
 	"github.com/aaronburt/j3/internal/execclient"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/server"
 	"github.com/aaronburt/j3/internal/store"
+	"github.com/aaronburt/j3/internal/web"
 )
+
+const defaultInternalCIDR = "172.30.0.0/24,172.31.0.0/24"
 
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -43,6 +50,44 @@ func parseCIDRs(list string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+func browserProxyAddr() (string, error) {
+	addr := env("JAMMY_BROWSER_PROXY_ADDR", "172.31.0.2:3129")
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("JAMMY_BROWSER_PROXY_ADDR: %w", err)
+	}
+	if host == "" {
+		return "", errors.New("JAMMY_BROWSER_PROXY_ADDR: host must not be empty")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsUnspecified() {
+		return "", fmt.Errorf("JAMMY_BROWSER_PROXY_ADDR: host must not be unspecified: %s", host)
+	}
+	return addr, nil
+}
+
+func parseOrigins(list string) []string {
+	var out []string
+	for _, s := range strings.Split(list, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func sessionKey(masterKey []byte, accessToken string) []byte {
+	h := sha256.New()
+	h.Write([]byte("jammy-session-v1:"))
+	var n [8]byte
+	binary.BigEndian.PutUint64(n[:], uint64(len(masterKey)))
+	h.Write(n[:])
+	h.Write(masterKey)
+	binary.BigEndian.PutUint64(n[:], uint64(len(accessToken)))
+	h.Write(n[:])
+	h.Write([]byte(accessToken))
+	return h.Sum(nil)
+}
+
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
@@ -59,7 +104,7 @@ func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 }
 
 func main() {
-	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", "172.30.0.0/24"))
+	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", defaultInternalCIDR))
 	if err != nil {
 		log.Fatalf("JAMMY_INTERNAL_CIDR: %v", err)
 	}
@@ -89,37 +134,101 @@ func main() {
 	audit := make(chan proxy.Event, 256)
 	go func() {
 		for e := range audit {
-			db.LogEgress(context.Background(), e.Host, e.Method, e.Allowed)
+			db.LogEgress(context.Background(), e.Source, e.Host, e.Method, e.Allowed)
 		}
 	}()
 
-	runtime := config.NewHolder(config.SeedRuntime())
+	cipher, err := config.NewCipher(cfgEnv.MasterKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+	rc, err := config.Load(ctx, db, cipher)
+	switch {
+	case errors.Is(err, config.ErrNoRuntime) && errors.Is(err, store.ErrNotFound):
+		rc, err = config.SeedRuntime()
+		if err != nil {
+			log.Fatal(err)
+		}
+	case err != nil:
+		log.Fatal(err)
+	}
+	config.ApplyEnvKeys(rc)
+	if err := config.ApplyEnvPrices(rc); err != nil {
+		log.Fatal(err)
+	}
+	runtime := config.NewHolder(rc)
 	llmClient, err := llm.New(ctx, runtime)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer llmClient.Close()
-	srv := &server.Server{
-		Store:  db,
-		Config: runtime,
-		Agent:  &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+	brain := &agent.Brain{Dir: cfgEnv.DataDir}
+	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: brain, Approvals: agent.NewApprovals()}
+	if cfgEnv.SearxngURL != "" {
+		ag.Search = &web.Searcher{BaseURL: cfgEnv.SearxngURL, HTTP: &http.Client{Timeout: 12 * time.Second}}
 	}
+	if cfgEnv.BrowserCDP != "" {
+		ag.Fetch = &web.Fetcher{CDPURL: cfgEnv.BrowserCDP}
+	}
+	srv := &server.Server{
+		Store:           db,
+		Config:          runtime,
+		Cipher:          cipher,
+		Agent:           ag,
+		Brain:           brain,
+		Allow:           allow,
+		Hub:             server.NewHub(),
+		Origins:         parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
+		AccessToken:     cfgEnv.AccessToken,
+		SessionKey:      sessionKey(cfgEnv.MasterKey, cfgEnv.AccessToken),
+		WorkspaceHealth: exec.Health,
+		SearxngURL:      cfgEnv.SearxngURL,
+		BrowserCDP:      cfgEnv.BrowserCDP,
+		PTY:             exec.DialPTY,
+		SyncProviders:   llmClient.SyncProviders,
+	}
+	auditHook := func(e proxy.Event) {
+		select {
+		case audit <- e:
+		default:
+		}
+		if !e.Allowed {
+			srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
+		}
+	}
+	scheduler := cron.New(db, srv.Agent, runtime, srv.Hub.Publish)
+	srv.Cron = scheduler
+	if err := scheduler.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
+	defer scheduler.Stop()
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
 		Handler: &proxy.Proxy{
 			Allowlist: allow,
-			Audit: func(e proxy.Event) {
-				select {
-				case audit <- e:
-				default:
-				}
-			},
+			Source:    "workspace",
+			Audit:     auditHook,
 		},
 		ReadHeaderTimeout: 30 * time.Second,
 	}
+	var browserEgress *http.Server
+	if cfgEnv.BrowserCDP != "" {
+		browserAddr, err := browserProxyAddr()
+		if err != nil {
+			log.Fatal(err)
+		}
+		browserEgress = &http.Server{
+			Addr: browserAddr,
+			Handler: &proxy.Proxy{
+				AllowAll: true,
+				Source:   "browser",
+				Audit:    auditHook,
+			},
+			ReadHeaderTimeout: 30 * time.Second,
+		}
+	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/", srv.Handler())
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		resp := map[string]any{"status": "ok"}
 		status := http.StatusOK
@@ -135,6 +244,10 @@ func main() {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(resp)
 	})
+	handler := srv.Handler()
+	mux.Handle("/api/", handler)
+	mux.Handle("/ws", handler)
+	mux.Handle("/", server.SPA())
 	api := &http.Server{
 		Addr:              env("JAMMY_LISTEN_ADDR", ":8080"),
 		Handler:           internalGuard(blocked, mux),
@@ -153,10 +266,16 @@ func main() {
 	}
 	go serve("egress proxy", egress)
 	go serve("api", api)
+	if browserEgress != nil {
+		go serve("browser proxy", browserEgress)
+	}
 
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	egress.Shutdown(shutdown)
 	api.Shutdown(shutdown)
+	if browserEgress != nil {
+		browserEgress.Shutdown(shutdown)
+	}
 }

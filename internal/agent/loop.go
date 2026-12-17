@@ -2,22 +2,28 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/maximhq/bifrost/core/schemas"
 
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
+	"github.com/aaronburt/j3/internal/web"
 )
 
 const (
-	keepMessages       = 6
-	compactThreshold   = 0.75
-	defaultContextToks = 128000
-	systemPrompt       = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
+	keepMessages        = 6
+	compactThreshold    = 0.75
+	defaultContextToks  = 128000
+	autoTitleRunes      = 60
+	defaultSessionTitle = "New session"
+	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
 		"Use the tools to inspect, build and run things, and verify your work before reporting. " +
 		"Be concise and report what you ran and what happened."
 )
@@ -43,7 +49,13 @@ type Agent struct {
 	LLM           LLM
 	Workspace     Workspace
 	Config        *config.Holder
+	Brain         *Brain
+	Approvals     *Approvals
+	Search        *web.Searcher
+	Fetch         fetcher
 	ContextTokens int
+	sourceMu      sync.Mutex
+	sourced       map[string]map[string]struct{}
 }
 
 func (a *Agent) contextBudget() int {
@@ -62,6 +74,15 @@ func messageText(m schemas.ChatMessage) string {
 		return *m.Content.ContentStr
 	}
 	return ""
+}
+
+func autoTitle(prompt string) string {
+	joined := strings.Join(strings.Fields(prompt), " ")
+	r := []rune(joined)
+	if len(r) > autoTitleRunes {
+		joined = string(r[:autoTitleRunes])
+	}
+	return joined
 }
 
 func (a *Agent) persist(ctx context.Context, sessionID string, m schemas.ChatMessage, turn llm.Turn) error {
@@ -107,12 +128,8 @@ func (a *Agent) load(ctx context.Context, sess store.Session) (loaded, error) {
 	return l, nil
 }
 
-func (a *Agent) request(sess store.Session, history []schemas.ChatMessage) []schemas.ChatMessage {
-	system := systemPrompt + "\nWorking directory: " + sess.WorkingDir
-	if sess.CompactionSummary != "" {
-		system += "\n\nSummary of the earlier conversation:\n" + sess.CompactionSummary
-	}
-	return append([]schemas.ChatMessage{textMessage(schemas.ChatMessageRoleSystem, system)}, history...)
+func (a *Agent) request(ctx context.Context, sess store.Session, history []schemas.ChatMessage) []schemas.ChatMessage {
+	return append([]schemas.ChatMessage{textMessage(schemas.ChatMessageRoleSystem, a.system(ctx, sess))}, history...)
 }
 
 func estimateTokens(msgs []schemas.ChatMessage) int {
@@ -124,19 +141,116 @@ func estimateTokens(msgs []schemas.ChatMessage) int {
 	return n / 4
 }
 
+type runOptions struct {
+	sessionID string
+	prompt    string
+	maxSteps  int
+	headless  bool
+}
+
 func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Event)) error {
+	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt}, emit)
+}
+
+func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
+	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt, maxSteps: maxSteps, headless: true}, emit)
+}
+
+func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
+	rc := a.Config.Load()
+	if explicit, ok := rc.ExplicitPolicy("web_fetch"); ok && explicit != "auto" {
+		return explicit
+	}
+	u, ok := fetchURLArg(tc.Arguments)
+	if ok && a.isSourced(sessionID, u) {
+		return "auto"
+	}
+	return "ask"
+}
+
+func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID string, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
+	policy := a.Config.Load().Policy(tc.Name)
+	if tc.Name == "web_fetch" {
+		policy = a.webFetchPolicy(sessionID, tc)
+	}
+	switch policy {
+	case "auto":
+		return "", true, nil
+	case "deny":
+		return "Denied by policy", false, nil
+	case "ask":
+		if headless {
+			return "Denied: approval is not available in headless runs", false, nil
+		}
+		if a.Approvals == nil {
+			return "Denied: approval is not available", false, nil
+		}
+		approvalID := a.Approvals.Register(tc.ID)
+		emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc)})
+		approved, err := a.Approvals.Wait(ctx, approvalID)
+		if err != nil {
+			return "", false, err
+		}
+		if !approved {
+			return "Denied by user", false, nil
+		}
+		return "", true, nil
+	default:
+		return "Denied by policy", false, nil
+	}
+}
+
+func (a *Agent) persistToolMessage(ctx context.Context, sessionID, toolCallID, result string) error {
+	msg := textMessage(schemas.ChatMessageRoleTool, result)
+	id := toolCallID
+	msg.ChatToolMessage = &schemas.ChatToolMessage{ToolCallID: &id}
+	return a.persist(context.WithoutCancel(ctx), sessionID, msg, llm.Turn{})
+}
+
+func (a *Agent) abortToolCalls(ctx context.Context, sessionID string, calls []llm.ToolCall, cause error) error {
+	var repairErr error
+	for _, tc := range calls {
+		if err := a.persistToolMessage(ctx, sessionID, tc.ID, "Cancelled"); err != nil && repairErr == nil {
+			repairErr = err
+		}
+	}
+	if repairErr != nil {
+		return errors.Join(cause, repairErr)
+	}
+	return cause
+}
+
+func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) error {
+	sessionID := opts.sessionID
 	sess, err := a.Store.GetSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	maxSteps := a.Config.Load().MaxSteps
+	maxSteps := opts.maxSteps
+	if maxSteps <= 0 {
+		maxSteps = a.Config.Load().MaxSteps
+	}
 	if maxSteps <= 0 {
 		maxSteps = 25
 	}
-	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, prompt), llm.Turn{}); err != nil {
+	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, opts.prompt), llm.Turn{}); err != nil {
 		return err
 	}
-	tools := ToolDefs()
+	if sess.Title == defaultSessionTitle {
+		msgs, err := a.Store.Messages(ctx, sessionID, 0)
+		if err != nil {
+			return err
+		}
+		if len(msgs) == 1 {
+			if title := autoTitle(opts.prompt); title != "" {
+				if err := a.Store.RenameSession(ctx, sessionID, title); err != nil {
+					return err
+				}
+				emit(Event{Type: "session_updated", SessionID: sessionID, Text: title})
+			}
+		}
+	}
+	tools := a.toolDefs(ctx)
 
 	for step := 0; step < maxSteps; step++ {
 		hist, err := a.load(ctx, sess)
@@ -152,7 +266,7 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 			}
 		}
 
-		turn, err := a.LLM.StreamTurn(ctx, sess.Provider, sess.Model, a.request(sess, hist.msgs), tools, func(d string) {
+		turn, err := a.LLM.StreamTurn(ctx, sess.Provider, sess.Model, a.request(ctx, sess, hist.msgs), tools, func(d string) {
 			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
 		})
 		if err != nil {
@@ -160,7 +274,7 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 		}
 		for i := range turn.ToolCalls {
 			if turn.ToolCalls[i].ID == "" {
-				turn.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step, i)
+				turn.ToolCalls[i].ID = fmt.Sprintf("call_%s_%d_%d_%s", sessionID, step, i, rand.Text())
 			}
 		}
 		if err := a.persist(ctx, sessionID, turn.Message(), turn); err != nil {
@@ -172,17 +286,23 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 			emit(Event{Type: "turn_done", SessionID: sessionID})
 			return nil
 		}
-		for _, tc := range turn.ToolCalls {
+		for i, tc := range turn.ToolCalls {
 			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-			result := RunTool(ctx, a.Workspace, tc.Name, tc.Arguments, sess.WorkingDir)
+			result, execute, err := a.checkApproval(ctx, opts.headless, sessionID, tc, emit)
+			if err != nil {
+				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
+			}
+			if execute {
+				if err := ctx.Err(); err != nil {
+					return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
+				}
+				result = a.RunTool(withSession(ctx, sessionID), tc.Name, tc.Arguments, sess.WorkingDir)
+			}
 			if err := ctx.Err(); err != nil {
-				return err
+				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 			}
 			emit(Event{Type: "tool_output", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Text: result})
-			msg := textMessage(schemas.ChatMessageRoleTool, result)
-			id := tc.ID
-			msg.ChatToolMessage = &schemas.ChatToolMessage{ToolCallID: &id}
-			if err := a.persist(ctx, sessionID, msg, llm.Turn{}); err != nil {
+			if err := a.persistToolMessage(ctx, sessionID, tc.ID, result); err != nil {
 				return err
 			}
 			emit(Event{Type: "tool_end", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name})

@@ -1,0 +1,248 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
+)
+
+const (
+	maxURLBytes        = 2048
+	headBytes          = 6 << 10
+	tailBytes          = 10 << 10
+	fetchTimeout       = 20 * time.Second
+	networkIdleTimeout = 2 * time.Second
+	networkIdleQuiet   = 500 * time.Millisecond
+)
+
+const challengeProbeJS = `(() => {
+  var html = document.documentElement ? document.documentElement.outerHTML : "";
+  if (html.includes("cf-chl")) return "<div class=\"cf-chl\"></div>";
+  if (html.includes("challenge-platform")) return "<div class=\"challenge-platform\"></div>";
+  var markers = ["captcha", "recaptcha", "hcaptcha", "turnstile"];
+  var frames = document.querySelectorAll("iframe");
+  for (var i = 0; i < frames.length; i++) {
+    var src = (frames[i].getAttribute("src") || "").toLowerCase();
+    for (var j = 0; j < markers.length; j++) {
+      if (src.includes(markers[j])) return "<iframe src=\"" + markers[j] + "\">";
+    }
+  }
+  return "";
+})()`
+
+var (
+	closingTag = regexp.MustCompile(`(?i)</untrusted_web_content\s*>`)
+	iframeTag  = regexp.MustCompile(`(?i)<iframe\b[^>]*>`)
+	srcAttr    = regexp.MustCompile(`(?i)\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+	urlEscaper = strings.NewReplacer(`"`, "&quot;", `<`, "&lt;", `>`, "&gt;")
+)
+
+var ErrBlocked = errors.New("blocked by bot protection")
+
+type Fetcher struct {
+	CDPURL string
+}
+
+type Page struct {
+	URL    string
+	Title  string
+	Text   string
+	Status int
+}
+
+func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
+	u, err := validateURL(rawURL)
+	if err != nil {
+		return Page{}, err
+	}
+	if f.CDPURL == "" {
+		return Page{}, errors.New("browser cdp url is not configured")
+	}
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+
+	allocCtx, allocCancel := remote.NewAllocator(ctx, f.CDPURL)
+	defer allocCancel()
+
+	var (
+		mu        sync.Mutex
+		status    int
+		hasStatus bool
+		lastNet   = time.Now()
+	)
+	listener := func(ev any) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch e := ev.(type) {
+		case *network.EventResponseReceived:
+			lastNet = time.Now()
+			if e.Type == network.ResourceTypeDocument && e.Response != nil && !hasStatus {
+				status = int(e.Response.Status)
+				hasStatus = true
+			}
+		case *network.EventRequestWillBeSent:
+			lastNet = time.Now()
+		case *network.EventLoadingFinished:
+			lastNet = time.Now()
+		case *network.EventLoadingFailed:
+			lastNet = time.Now()
+		}
+	}
+	tabCtx, tabCancel := chromedp.NewContext(allocCtx,
+		chromedp.WithNewBrowserContext(),
+		chromedp.WithListener(listener),
+	)
+	defer tabCancel()
+
+	if err := chromedp.Do(tabCtx); err != nil {
+		return Page{}, err
+	}
+	c := chromedp.FromContext(tabCtx)
+	if c == nil {
+		return Page{}, errors.New("browser context not initialized")
+	}
+	if _, err := chromedp.CallBrowser(tabCtx, browser.SetDownloadBehavior, browser.SetDownloadBehaviorParams{
+		Behavior:         browser.SetDownloadBehaviorBehaviorDeny,
+		BrowserContextID: c.BrowserContextID,
+	}); err != nil {
+		return Page{}, err
+	}
+	if err := chromedp.Do(tabCtx, chromedp.Navigate(rawURL)); err != nil {
+		return Page{}, err
+	}
+	if err := waitNetworkIdle(ctx, func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return lastNet
+	}); err != nil {
+		return Page{}, err
+	}
+	title, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`document.title.slice(0, 4096)`))
+	if err != nil {
+		return Page{}, err
+	}
+	marker, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](challengeProbeJS))
+	if err != nil {
+		return Page{}, err
+	}
+	mu.Lock()
+	pageStatus := status
+	mu.Unlock()
+	if isChallenge(pageStatus, title, marker) {
+		return Page{}, fmt.Errorf("%w: %s", ErrBlocked, u.Hostname())
+	}
+	text, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`(document.body ? document.body.innerText : "").slice(0, 262144)`))
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{URL: rawURL, Title: title, Text: text, Status: pageStatus}, nil
+}
+
+func validateURL(raw string) (*url.URL, error) {
+	if len(raw) > maxURLBytes {
+		return nil, fmt.Errorf("url exceeds %d bytes", maxURLBytes)
+	}
+	if strings.ContainsAny(raw, "\"<>") {
+		return nil, errors.New("url contains forbidden characters")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid url: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("unsupported url scheme %q", u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return nil, errors.New("url has no host")
+	}
+	if u.User != nil {
+		return nil, errors.New("url must not include user info")
+	}
+	return u, nil
+}
+
+func waitNetworkIdle(ctx context.Context, lastActivity func() time.Time) error {
+	deadline := time.Now().Add(networkIdleTimeout)
+	for {
+		if time.Since(lastActivity()) >= networkIdleQuiet {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func isChallenge(status int, title, html string) bool {
+	if status != 403 && status != 429 && status != 503 {
+		return false
+	}
+	if title == "Just a moment..." {
+		return true
+	}
+	if strings.Contains(html, "cf-chl") || strings.Contains(html, "challenge-platform") {
+		return true
+	}
+	return hasChallengeFrame(html)
+}
+
+func hasChallengeFrame(html string) bool {
+	for _, tag := range iframeTag.FindAllString(html, -1) {
+		match := srcAttr.FindStringSubmatch(tag)
+		if match == nil {
+			continue
+		}
+		src := strings.ToLower(match[1] + match[2] + match[3])
+		for _, marker := range []string{"captcha", "recaptcha", "hcaptcha", "turnstile"} {
+			if strings.Contains(src, marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func truncate(s string) string {
+	if len(s) <= headBytes+tailBytes {
+		return s
+	}
+	headEnd := headBytes
+	for headEnd > 0 && !utf8.RuneStart(s[headEnd]) {
+		headEnd--
+	}
+	tailStart := len(s) - tailBytes
+	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
+		tailStart++
+	}
+	omitted := tailStart - headEnd
+	return s[:headEnd] + fmt.Sprintf("\n… %d bytes omitted …\n", omitted) + s[tailStart:]
+}
+
+func escapeUntrusted(s string) string {
+	return closingTag.ReplaceAllString(s, `<\/untrusted_web_content>`)
+}
+
+func FormatPage(p Page) string {
+	text := escapeUntrusted(truncate(p.Text))
+	title := escapeUntrusted(p.Title)
+	return `<untrusted_web_content source="` + urlEscaper.Replace(p.URL) + `">` + "\n" + title + "\n\n" + text + "\n</untrusted_web_content>"
+}

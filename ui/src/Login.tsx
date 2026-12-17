@@ -1,16 +1,35 @@
 import { useState } from "react";
+import { ApiError, login } from "./api";
 import { Icon, Logo } from "./icons";
 import { cx, inputClass } from "./ui";
 
 export function Login({ onLogin }: { onLogin: () => void }) {
   const [token, setToken] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const submit = async () => {
+    const value = token.trim();
+    if (!value || pending) return;
+    setPending(true);
+    setError("");
+    try {
+      await login(value);
+      onLogin();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "login failed");
+    } finally {
+      setPending(false);
+    }
+  };
+
   return (
     <div className="flex h-full items-center justify-center p-4">
       <form
         className="flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-line bg-surface p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (token.trim()) onLogin();
+          void submit();
         }}
       >
         <div className="flex items-center gap-2.5">
@@ -28,8 +47,14 @@ export function Login({ onLogin }: { onLogin: () => void }) {
           onChange={(e) => setToken(e.target.value)}
           className={cx(inputClass, "font-mono")}
         />
+        {error && (
+          <div role="alert" className="text-[13px] text-err">
+            {error}
+          </div>
+        )}
         <button
           type="submit"
+          disabled={pending}
           aria-label="Log in"
           title="Log in"
           className="flex h-11 items-center justify-center rounded-[10px] bg-accent font-semibold text-on"

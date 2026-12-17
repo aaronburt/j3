@@ -1,13 +1,29 @@
-import { useEffect, useState } from "react";
-import { api, type ChatItem, type Page, type Policy, type Snapshot } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ApiError,
+  createSession,
+  listAudit,
+  listCrons,
+  listSessions,
+  logout as apiLogout,
+  me,
+  type AuditEntry,
+  type ChatItem,
+  type CronJSON,
+  type Page,
+  type Session,
+  type SessionJSON,
+} from "./api";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { Crons } from "./Crons";
 import { Login } from "./Login";
-import { Network } from "./Network";
+import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour } from "./Settings";
 import { Header, MobileNav, Sidebar } from "./Shell";
+import { relativeTime } from "./time";
 import { Card, IconButton, Row } from "./ui";
+import { Socket } from "./ws";
 
 const titles: Partial<Record<Page, string>> = {
   brain: "Brain",
@@ -16,6 +32,41 @@ const titles: Partial<Record<Page, string>> = {
   settings: "Settings",
   sessions: "Sessions",
 };
+
+type SessionRow = Session & { provider: string; model: string };
+
+export type AppState = { sessions: SessionRow[] };
+
+const noItems: ChatItem[] = [];
+
+function cancelPending(items: ChatItem[]): ChatItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.type === "approval" && item.state === "pending") {
+      changed = true;
+      return { ...item, state: "cancelled" as const };
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
+function cancelPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatItem[]> {
+  let changed = false;
+  const next: Record<string, ChatItem[]> = {};
+  for (const [id, items] of Object.entries(all)) {
+    const updated = cancelPending(items);
+    if (updated !== items) changed = true;
+    next[id] = updated;
+  }
+  return changed ? next : all;
+}
+
+function toSession(s: SessionJSON): SessionRow {
+  const when = relativeTime(s.updated_at) || "now";
+  const meta = s.provider ? `${when} · ${s.provider}` : when;
+  return { id: s.id, title: s.title, meta, snippet: "", provider: s.provider, model: s.model };
+}
 
 function useTheme() {
   const [dark, setDark] = useState(
@@ -39,99 +90,246 @@ function useTheme() {
 
 export function App() {
   const theme = useTheme();
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem("authed") === "1");
-  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [state, setState] = useState<AppState>({ sessions: [] });
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [crons, setCrons] = useState<CronJSON[]>([]);
   const [page, setPage] = useState<Page>("chat");
-  const [sessionId, setSessionId] = useState("s1");
+  const [sessionId, setSessionId] = useState("");
   const [terminal, setTerminal] = useState(false);
+  const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [actionError, setActionError] = useState("");
+  const [connected, setConnected] = useState(false);
+
+  const setChatItems = useCallback((id: string, fn: (items: ChatItem[]) => ChatItem[]) => {
+    setChats((all) => ({ ...all, [id]: fn(all[id] ?? []) }));
+  }, []);
+
+  const refreshCrons = useCallback(() => {
+    listCrons().then(setCrons, () => {});
+  }, []);
+
+  const refreshSessions = useCallback(() => {
+    listSessions().then(
+      (list) => setState({ sessions: list.map(toSession) }),
+      () => {},
+    );
+  }, []);
+
+  const refreshAudit = useCallback(() => {
+    listAudit(100).then(setAudit, () => {});
+  }, []);
 
   useEffect(() => {
-    if (authed) void api.load().then(setSnap);
+    let cancel = false;
+    me().then(
+      () => {
+        if (!cancel) setAuthed(true);
+      },
+      () => {
+        if (!cancel) setAuthed(false);
+      },
+    );
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setAuthed(false);
+      setState({ sessions: [] });
+      setAudit([]);
+      setCrons([]);
+      setSessionId("");
+      setPage("chat");
+      setChats({});
+      setActionError("");
+    };
+    window.addEventListener("jammy:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("jammy:unauthorized", onUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    if (!authed) return;
+    let cancel = false;
+    listSessions().then(
+      (list) => {
+        if (cancel) return;
+        const sessions = list.map(toSession);
+        setState({ sessions });
+        setSessionId((current) => current || sessions[0]?.id || "");
+      },
+      () => {
+        if (!cancel) setState({ sessions: [] });
+      },
+    );
+    return () => {
+      cancel = true;
+    };
   }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
+    const sock = new Socket();
+    setSocket(sock);
+    return () => {
+      sock.close();
+      setSocket(null);
+    };
+  }, [authed]);
+
+  useEffect(() => {
+    if (!socket) {
+      setConnected(false);
+      return;
+    }
+    const apply = (open: boolean) => {
+      setConnected(open);
+      setChats((all) => cancelPendingChats(all));
+    };
+    apply(socket.status === "open");
+    return socket.onStatus((status) => apply(status === "open"));
+  }, [socket]);
+
+  useEffect(() => {
+    if (!socket) return;
+    let cancel = false;
+    const off = socket.onEvent((event) => {
+      if (event.type === "session_updated" || event.type === "turn_done") {
+        listSessions().then(
+          (list) => {
+            if (!cancel) setState({ sessions: list.map(toSession) });
+          },
+          () => {},
+        );
+      } else if (event.type === "cron_completed") {
+        refreshCrons();
+        refreshSessions();
+      } else if (event.type === "egress_blocked") {
+        refreshAudit();
+      }
+    });
+    return () => {
+      cancel = true;
+      off();
+    };
+  }, [socket, refreshCrons, refreshSessions, refreshAudit]);
+
+  useEffect(() => {
+    if (!authed) return;
+    let cancel = false;
+    listAudit(100).then(
+      (rows) => {
+        if (!cancel) setAudit(rows);
+      },
+      () => {},
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
+    refreshCrons();
+  }, [authed, refreshCrons]);
+  if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
   if (!authed) {
     return (
       <Login
         onLogin={() => {
-          sessionStorage.setItem("authed", "1");
+          setActionError("");
           setAuthed(true);
         }}
       />
     );
   }
 
-  if (!snap) return <div className="p-6 text-muted">Loading…</div>;
-
-  const update = (fn: (s: Snapshot) => Snapshot) => setSnap((s) => (s ? fn(s) : s));
-
-  const setItems = (id: string, fn: (items: ChatItem[]) => ChatItem[]) =>
-    update((s) => ({ ...s, chats: { ...s.chats, [id]: fn(s.chats[id] ?? []) } }));
-
   const pickSession = (id: string) => {
+    setActionError("");
     setSessionId(id);
     setPage("chat");
   };
 
   const newChat = () => {
-    const id = `s${Date.now()}`;
-    update((s) => ({
-      ...s,
-      sessions: [{ id, title: "New session", meta: "now", snippet: "" }, ...s.sessions],
-      chats: { ...s.chats, [id]: [] },
-    }));
-    pickSession(id);
+    setActionError("");
+    void createSession().then(
+      (created) => {
+        setState((s) => ({ ...s, sessions: [toSession(created), ...s.sessions] }));
+        pickSession(created.id);
+      },
+      (err: unknown) => {
+        setActionError(err instanceof ApiError ? err.message : "Could not create session.");
+      },
+    );
   };
 
-  const addDomain = (domain: string) =>
-    update((s) => ({
-      ...s,
-      allow: s.allow.some((a) => a.domain === domain) ? s.allow : [...s.allow, { domain, by: "you" }],
-      audit: s.audit.map((e) => (e.domain === domain ? { ...e, ok: true } : e)),
-    }));
-
-  const removeDomain = (domain: string) => update((s) => ({ ...s, allow: s.allow.filter((a) => a.domain !== domain) }));
-
-  const setEnabled = (id: string, enabled: boolean) =>
-    update((s) => ({ ...s, crons: s.crons.map((c) => (c.id === id ? { ...c, enabled } : c)) }));
-
-  const setPolicy = (tool: string, p: Policy) => update((s) => ({ ...s, policies: { ...s.policies, [tool]: p } }));
-
-  const logout = () => {
-    sessionStorage.removeItem("authed");
+  const logout = async () => {
+    setActionError("");
+    try {
+      await apiLogout();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setActionError(err instanceof ApiError ? err.message : "Log out failed.");
+        return;
+      }
+    }
     setAuthed(false);
-    setSnap(null);
+    setState({ sessions: [] });
+    setAudit([]);
+    setCrons([]);
+    setSessionId("");
     setPage("chat");
+    setChats({});
   };
 
-  const blocked = snap.audit.filter((a) => !a.ok).length;
   const isChat = page === "chat";
+  const session = state.sessions.find((s) => s.id === sessionId);
+  const items = sessionId ? (chats[sessionId] ?? noItems) : noItems;
 
   return (
     <div className="flex h-dvh bg-bg text-fg">
       <Sidebar
         page={page}
         setPage={setPage}
-        sessions={snap.sessions}
+        sessions={state.sessions}
         sessionId={sessionId}
         pickSession={pickSession}
         newChat={newChat}
-        user={snap.user}
-        blocked={blocked}
+        user=""
+        blocked={blockedCount(audit)}
         dark={theme.dark}
         toggleDark={theme.toggleDark}
         logout={logout}
       />
       <main className="flex min-w-0 flex-1 flex-col">
         <Header
-          sessions={snap.sessions}
+          sessions={state.sessions}
           pickSession={pickSession}
           title={titles[page] ?? null}
           terminalOpen={terminal}
           toggleTerminal={() => setTerminal(!terminal)}
           showTerminal={isChat}
         />
+        {actionError && (
+          <div role="alert" className="border-b border-line bg-surface px-4 py-2 text-[13px] text-err md:px-6">
+            {actionError}
+          </div>
+        )}
         {isChat && (
-          <Chat snap={snap} sessionId={sessionId} setItems={setItems} terminalOpen={terminal} closeTerminal={() => setTerminal(false)} />
+          <Chat
+            sessionId={sessionId}
+            session={session}
+            items={items}
+            setItems={setChatItems}
+            socket={socket}
+            connected={connected}
+            terminalOpen={terminal}
+            closeTerminal={() => setTerminal(false)}
+          />
         )}
         {page === "sessions" && (
           <div className="min-h-0 flex-1 overflow-auto p-4">
@@ -139,7 +337,7 @@ export function App() {
               <IconButton icon="plus" label="New session" tone="primary" size={44} wide className="w-full" onClick={newChat} />
             </div>
             <Card>
-              {snap.sessions.map((s, i) => (
+              {state.sessions.map((s, i) => (
                 <Row key={s.id} className={i === 0 ? "border-t-0" : undefined}>
                   <button type="button" onClick={() => pickSession(s.id)} className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left">
                     <div className="truncate font-semibold">{s.title}</div>
@@ -150,13 +348,11 @@ export function App() {
             </Card>
           </div>
         )}
-        {page === "brain" && <Brain snap={snap} />}
-        {page === "network" && <Network allow={snap.allow} audit={snap.audit} addDomain={addDomain} removeDomain={removeDomain} />}
-        {page === "crons" && <Crons crons={snap.crons} setEnabled={setEnabled} />}
+        {page === "brain" && <Brain />}
+        {page === "network" && <Network audit={audit} setAudit={setAudit} />}
+        {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
         {page === "settings" && (
           <Settings
-            snap={snap}
-            setPolicy={setPolicy}
             flavour={theme.flavour}
             setFlavour={theme.setFlavour}
             dark={theme.dark}

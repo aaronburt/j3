@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -14,49 +15,82 @@ import (
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/ipc"
+	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/store"
 )
 
 type Server struct {
-	Store   *store.Store
-	Agent   *agent.Agent
-	Config  *config.Holder
-	Origins []string
+	Store           *store.Store
+	Agent           *agent.Agent
+	Brain           *agent.Brain
+	Config          *config.Holder
+	Cipher          *config.Cipher
+	WorkspaceHealth func(ctx context.Context) (ipc.HealthResponse, error)
+	SearxngURL      string
+	BrowserCDP      string
+	Allow           *proxy.Allowlist
+	Hub             *Hub
+	Cron            CronControl
+	SyncProviders   func(rc *config.RuntimeConfig) error
+	settingsMu      sync.Mutex
+	Origins         []string
+	AccessToken     string
+	SessionKey      []byte
+	PTY             func(ctx context.Context, id string) (*websocket.Conn, error)
 }
 
 type clientMessage struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	Prompt    string `json:"prompt"`
-}
-
-type sessionJSON struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Provider  string    `json:"provider"`
-	Model     string    `json:"model"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type messageJSON struct {
-	ID         int64           `json:"id"`
-	Role       string          `json:"role"`
-	Text       string          `json:"text"`
-	Payload    json.RawMessage `json:"payload"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	TokensIn   int             `json:"tokens_in"`
-	TokensOut  int             `json:"tokens_out"`
-	CostUSD    float64         `json:"cost_usd"`
-	CreatedAt  time.Time       `json:"created_at"`
+	Type       string `json:"type"`
+	SessionID  string `json:"session_id"`
+	Prompt     string `json:"prompt"`
+	ToolCallID string `json:"tool_call_id"`
+	Approve    bool   `json:"approve"`
+	ID         string `json:"id"`
+	Data       string `json:"data"`
+	Cols       int    `json:"cols"`
+	Rows       int    `json:"rows"`
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
+	mux.HandleFunc("GET /api/auth/me", s.authMe)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
+	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
+	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
+	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /api/search", s.search)
+	mux.HandleFunc("GET /api/egress/allowlist", s.listEgressAllowlist)
+	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)
+	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
+	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
+	mux.HandleFunc("GET /api/soul", s.getSoul)
+	mux.HandleFunc("PUT /api/soul", s.putSoul)
+	mux.HandleFunc("GET /api/memory", s.getMemory)
+	mux.HandleFunc("PUT /api/memory", s.putMemory)
+	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("GET /api/skills/{name}", s.getSkill)
+	mux.HandleFunc("PUT /api/skills/{name}", s.putSkill)
+	mux.HandleFunc("DELETE /api/skills/{name}", s.deleteSkill)
+	mux.HandleFunc("PUT /api/mcp", s.putMCP)
+	mux.HandleFunc("GET /api/crons", s.listCrons)
+	mux.HandleFunc("POST /api/crons", s.createCron)
+	mux.HandleFunc("PUT /api/crons/{id}", s.updateCron)
+	mux.HandleFunc("DELETE /api/crons/{id}", s.deleteCron)
+	mux.HandleFunc("POST /api/crons/{id}/run", s.runCron)
 	mux.HandleFunc("GET /ws", s.ws)
-	return mux
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	})
+	return s.requireAuth(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -71,88 +105,53 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Store.ListSessions(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	out := make([]sessionJSON, len(list))
-	for i, x := range list {
-		out[i] = sessionJSON{x.ID, x.Title, x.Provider, x.Model, x.UpdatedAt}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Title    string `json:"title"`
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
-	}
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-	}
-	rc := s.Config.Load()
-	if req.Provider == "" {
-		req.Provider = rc.DefaultProvider
-	}
-	if req.Model == "" {
-		req.Model = rc.DefaultModel
-	}
-	if req.Provider == "" || req.Model == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no default provider or model configured"})
-		return
-	}
-	if req.Title == "" {
-		req.Title = "New session"
-	}
-	sess := store.Session{ID: newID(), Title: req.Title, Provider: req.Provider, Model: req.Model}
-	if err := s.Store.CreateSession(r.Context(), sess); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusCreated, sessionJSON{ID: sess.ID, Title: sess.Title, Provider: sess.Provider, Model: sess.Model})
-}
-
-func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := s.Store.GetSession(r.Context(), id); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
-		return
-	}
-	rows, err := s.Store.Messages(r.Context(), id, 0)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	out := make([]messageJSON, len(rows))
-	for i, m := range rows {
-		out[i] = messageJSON{m.ID, m.Role, m.Text, json.RawMessage(m.PayloadJSON), m.ToolCallID, m.TokensIn, m.TokensOut, m.CostUSD, m.CreatedAt}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.Origins})
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(1 << 20)
 	defer conn.CloseNow()
-	ctx := r.Context()
+	ctx, cancelWS := context.WithCancel(r.Context())
+	defer cancelWS()
 
 	var (
 		cancelTurn context.CancelFunc
 		done       chan struct{}
+		writeMu    sync.Mutex
 	)
-	send := func(v any) {
+	send := func(v any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		wsjson.Write(wctx, conn, v)
+		return wsjson.Write(wctx, conn, v)
 	}
+	if s.Hub != nil {
+		events, unsubscribe := s.Hub.Subscribe()
+		doneForward := make(chan struct{})
+		go func() {
+			defer close(doneForward)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case e, ok := <-events:
+					if !ok {
+						return
+					}
+					send(e)
+				}
+			}
+		}()
+		defer func() {
+			unsubscribe()
+			cancelWS()
+			<-doneForward
+		}()
+	}
+	pty := newPTYHub(ctx, s.PTY, send)
+	defer pty.closeAll()
 	defer func() {
 		if cancelTurn != nil {
 			cancelTurn()
@@ -195,6 +194,18 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if cancelTurn != nil {
 				cancelTurn()
 			}
+		case "approval_reply":
+			if s.Agent.Approvals != nil {
+				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
+			}
+		case "pty_attach":
+			pty.attach(msg.ID)
+		case "pty_input":
+			pty.input(msg.ID, msg.Data)
+		case "pty_resize":
+			pty.resize(msg.ID, msg.Cols, msg.Rows)
+		case "pty_detach":
+			pty.detach(msg.ID)
 		}
 	}
 }

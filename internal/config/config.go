@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync/atomic"
 )
@@ -10,6 +12,8 @@ type Env struct {
 	MasterKey   []byte
 	AccessToken string
 	DataDir     string
+	SearxngURL  string
+	BrowserCDP  string
 }
 
 func LoadEnv() (Env, error) {
@@ -25,16 +29,31 @@ func LoadEnv() (Env, error) {
 	if dir == "" {
 		dir = "/data"
 	}
-	return Env{MasterKey: key, AccessToken: token, DataDir: dir}, nil
+	return Env{
+		MasterKey:   key,
+		AccessToken: token,
+		DataDir:     dir,
+		SearxngURL:  os.Getenv("JAMMY_SEARXNG_URL"),
+		BrowserCDP:  os.Getenv("JAMMY_BROWSER_CDP"),
+	}, nil
 }
 
 type Provider struct {
-	Name             string   `json:"name"`
-	APIKey           string   `json:"api_key"`
-	BaseURL          string   `json:"base_url,omitempty"`
-	Models           []string `json:"models,omitempty"`
-	InputUSDPerMTok  float64  `json:"input_usd_per_mtok,omitempty"`
-	OutputUSDPerMTok float64  `json:"output_usd_per_mtok,omitempty"`
+	Name    string   `json:"name"`
+	APIKey  string   `json:"api_key"`
+	BaseURL string   `json:"base_url,omitempty"`
+	Models  []string `json:"models,omitempty"`
+}
+
+type Price struct {
+	InUSDPerMTok  float64 `json:"in_usd_per_mtok"`
+	OutUSDPerMTok float64 `json:"out_usd_per_mtok"`
+}
+
+type MCPServer struct {
+	Name    string            `json:"name"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type RuntimeConfig struct {
@@ -44,6 +63,53 @@ type RuntimeConfig struct {
 	Fallbacks       []string            `json:"fallbacks,omitempty"`
 	MaxSteps        int                 `json:"max_steps"`
 	Approvals       map[string]string   `json:"approvals,omitempty"`
+	Prices          map[string]Price    `json:"prices,omitempty"`
+	MCPServers      []MCPServer         `json:"mcp_servers,omitempty"`
+}
+
+var DefaultApprovals = map[string]string{
+	"shell_exec":     "auto",
+	"file_read":      "auto",
+	"file_write":     "auto",
+	"file_patch":     "auto",
+	"file_search":    "auto",
+	"memory_read":    "auto",
+	"skill_load":     "auto",
+	"session_search": "auto",
+	"web_search":     "auto",
+	"web_fetch":      "ask",
+	"memory_append":  "ask",
+	"memory_replace": "ask",
+	"skill_save":     "ask",
+}
+
+func (rc *RuntimeConfig) Policy(tool string) string {
+	if v, ok := rc.ExplicitPolicy(tool); ok {
+		return v
+	}
+	if v, ok := DefaultApprovals[tool]; ok {
+		switch v {
+		case "auto", "ask", "deny":
+			return v
+		}
+	}
+	return "ask"
+}
+
+func (rc *RuntimeConfig) ExplicitPolicy(tool string) (string, bool) {
+	if rc == nil {
+		return "", false
+	}
+	v, ok := rc.Approvals[tool]
+	if !ok {
+		return "", false
+	}
+	switch v {
+	case "auto", "ask", "deny":
+		return v, true
+	default:
+		return "ask", true
+	}
 }
 
 var envProviders = []struct{ name, env string }{
@@ -53,7 +119,7 @@ var envProviders = []struct{ name, env string }{
 	{"opencode-go", "OPENCODE_API_KEY"},
 }
 
-func SeedRuntime() *RuntimeConfig {
+func SeedRuntime() (*RuntimeConfig, error) {
 	rc := &RuntimeConfig{Providers: map[string]Provider{}, MaxSteps: 25}
 	for _, p := range envProviders {
 		if key := os.Getenv(p.env); key != "" {
@@ -63,8 +129,43 @@ func SeedRuntime() *RuntimeConfig {
 			}
 		}
 	}
+	if raw := os.Getenv("JAMMY_MODEL_PRICES"); raw != "" {
+		var parsed map[string]Price
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %w", err)
+		}
+		rc.Prices = parsed
+		for model, p := range rc.Prices {
+			if p.InUSDPerMTok < 0 || p.OutUSDPerMTok < 0 {
+				return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %q has negative price", model)
+			}
+		}
+	}
 	rc.DefaultModel = os.Getenv("JAMMY_DEFAULT_MODEL")
-	return rc
+	return rc, nil
+}
+
+func ApplyEnvPrices(rc *RuntimeConfig) error {
+	raw := os.Getenv("JAMMY_MODEL_PRICES")
+	if raw == "" || rc == nil {
+		return nil
+	}
+	var parsed map[string]Price
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return fmt.Errorf("JAMMY_MODEL_PRICES: %w", err)
+	}
+	for model, p := range parsed {
+		if p.InUSDPerMTok < 0 || p.OutUSDPerMTok < 0 {
+			return fmt.Errorf("JAMMY_MODEL_PRICES: %q has negative price", model)
+		}
+	}
+	if rc.Prices == nil {
+		rc.Prices = make(map[string]Price, len(parsed))
+	}
+	for model, p := range parsed {
+		rc.Prices[model] = p
+	}
+	return nil
 }
 
 type Holder struct {
