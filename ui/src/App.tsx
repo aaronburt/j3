@@ -177,7 +177,7 @@ export function App() {
             </Card>
           </div>
         )}
-        {page === "brain" && <Brain snap={{ soul: "", memory: "", skills: [] }} />}
+        {page === "brain" && <Brain />}
         {page === "network" && (
           <Network allow={[]} audit={[]} addDomain={() => {}} removeDomain={() => {}} />
         )}
