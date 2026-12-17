@@ -101,10 +101,12 @@ func main() {
 	}
 	defer llmClient.Close()
 	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
+	brain := &agent.Brain{Dir: cfgEnv.DataDir}
 	srv := &server.Server{
 		Store:       db,
 		Config:      runtime,
-		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}},
+		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: brain},
+		Brain:       brain,
 		AccessToken: cfgEnv.AccessToken,
 		SessionKey:  sessionKey[:],
 	}
