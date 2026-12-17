@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestBrowserProxyAddr(t *testing.T) {
 	cases := []struct {
@@ -32,5 +36,36 @@ func TestBrowserProxyAddr(t *testing.T) {
 				t.Fatalf("expected error, got %q", got)
 			}
 		})
+	}
+}
+
+func TestDefaultInternalCIDR(t *testing.T) {
+	blocked, err := parseCIDRs(defaultInternalCIDR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := internalGuard(blocked, next)
+	cases := []struct {
+		remote string
+		want   int
+	}{
+		{"172.30.0.2:1234", http.StatusForbidden},
+		{"172.30.0.9:54321", http.StatusForbidden},
+		{"172.31.0.2:1234", http.StatusForbidden},
+		{"172.31.0.9:54321", http.StatusForbidden},
+		{"172.32.0.2:1234", http.StatusNoContent},
+		{"10.0.0.5:1234", http.StatusNoContent},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+		req.RemoteAddr = tc.remote
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: got %d want %d", tc.remote, rec.Code, tc.want)
+		}
 	}
 }
