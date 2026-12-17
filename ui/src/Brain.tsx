@@ -1,10 +1,10 @@
 import { useState } from "react";
-import type { Snapshot } from "./api";
+import type { Skill } from "./api";
 import { Card, IconButton, Pill, Row, cx, inputClass } from "./ui";
 
 const LIMIT = 8192;
 
-export function Brain({ snap }: { snap: Snapshot }) {
+export function Brain({ snap }: { snap: { soul: string; memory: string; skills: Skill[] } }) {
   const [soul, setSoul] = useState(snap.soul);
   const [mem, setMem] = useState(snap.memory);
   const bytes = new TextEncoder().encode(mem).length;

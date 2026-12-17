@@ -1,57 +1,149 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type ChatItem, type Snapshot } from "./api";
+import { listMessages, type ChatItem } from "./api";
 import { Icon } from "./icons";
+import { outputOk, outputSummary, toChatItems, toolItem, type ToolItem } from "./messages";
 import { Card, IconButton, Pill, cx, inputClass } from "./ui";
+import type { Socket } from "./ws";
 
 type Props = {
-  snap: Snapshot;
   sessionId: string;
+  session?: { provider: string; model: string };
+  items: ChatItem[];
   setItems: (id: string, fn: (items: ChatItem[]) => ChatItem[]) => void;
+  socket: Socket | null;
   terminalOpen: boolean;
   closeTerminal: () => void;
 };
 
-export function Chat({ snap, sessionId, setItems, terminalOpen, closeTerminal }: Props) {
-  const items = snap.chats[sessionId] ?? [];
+type Totals = { tokensIn: number; tokensOut: number; cost: number };
+
+const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
+
+function sumTotals(rows: { tokens_in: number; tokens_out: number; cost_usd: number }[]): Totals {
+  let tokensIn = 0;
+  let tokensOut = 0;
+  let cost = 0;
+  for (const row of rows) {
+    tokensIn += row.tokens_in;
+    tokensOut += row.tokens_out;
+    cost += row.cost_usd;
+  }
+  return { tokensIn, tokensOut, cost };
+}
+
+export function Chat({ sessionId, session, items, setItems, socket, terminalOpen, closeTerminal }: Props) {
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
-  const abort = useRef<AbortController | null>(null);
+  const [error, setError] = useState("");
+  const [historyTotals, setHistoryTotals] = useState<Totals>(noTotals);
+  const [liveTotals, setLiveTotals] = useState<Totals>(noTotals);
+  const [lastTokensIn, setLastTokensIn] = useState(0);
   const end = useRef<HTMLDivElement>(null);
+  const toolItems = useRef(new Map<string, ToolItem>());
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [items, sessionId]);
 
-  useEffect(() => () => abort.current?.abort(), [sessionId]);
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    setRunning(true);
-    const ctl = new AbortController();
-    abort.current = ctl;
-    setItems(sessionId, (xs) => [...xs, { type: "user", text }, { type: "assistant", text: "" }]);
-    await api.streamReply(
-      text,
-      (t) =>
-        setItems(sessionId, (xs) => {
-          const last = xs[xs.length - 1];
-          return last?.type === "assistant" ? [...xs.slice(0, -1), { ...last, text: last.text + t }] : xs;
-        }),
-      ctl.signal,
-    );
+  useEffect(() => {
+    toolItems.current.clear();
     setRunning(false);
+    setError("");
+    setHistoryTotals(noTotals);
+    setLiveTotals(noTotals);
+    setLastTokensIn(0);
+    if (!sessionId) return;
+    let cancel = false;
+    listMessages(sessionId).then(
+      (rows) => {
+        if (cancel) return;
+        setHistoryTotals(sumTotals(rows));
+        setItems(sessionId, () => toChatItems(rows));
+      },
+      () => {
+        if (!cancel) setItems(sessionId, () => []);
+      },
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [sessionId, setItems]);
+
+  useEffect(() => {
+    if (!socket) return;
+    return socket.onEvent((event) => {
+      if (event.session_id !== sessionId) return;
+      switch (event.type) {
+        case "token_delta": {
+          const delta = event.text ?? "";
+          setItems(sessionId, (xs) => {
+            const last = xs[xs.length - 1];
+            if (last && last.type === "assistant") {
+              return [...xs.slice(0, -1), { ...last, text: last.text + delta }];
+            }
+            return [...xs, { type: "assistant", text: delta }];
+          });
+          break;
+        }
+        case "tool_start": {
+          const item = toolItem(event.name ?? "", event.arguments ?? "");
+          if (event.tool_call_id) {
+            toolItems.current.set(event.tool_call_id, item);
+          }
+          setItems(sessionId, (xs) => [...xs, item]);
+          break;
+        }
+        case "tool_output": {
+          const id = event.tool_call_id ?? "";
+          const current = toolItems.current.get(id);
+          if (!current) break;
+          const text = event.text ?? "";
+          const updated: ToolItem = {
+            ...current,
+            body: text.split("\n"),
+            ok: outputOk(text),
+            summary: outputSummary(current.kind, text),
+          };
+          toolItems.current.set(id, updated);
+          setItems(sessionId, (xs) => xs.map((x) => (x === current ? updated : x)));
+          break;
+        }
+        case "cost_update": {
+          setLiveTotals((t) => ({
+            tokensIn: t.tokensIn + (event.tokens_in ?? 0),
+            tokensOut: t.tokensOut + (event.tokens_out ?? 0),
+            cost: t.cost + (event.cost_usd ?? 0),
+          }));
+          setLastTokensIn(event.tokens_in ?? 0);
+          break;
+        }
+        case "turn_done":
+          setRunning(false);
+          break;
+        case "error":
+          setError(event.text || "Something went wrong.");
+          setRunning(false);
+          break;
+      }
+    });
+  }, [socket, sessionId, setItems]);
+
+  const send = () => {
+    const text = draft.trim();
+    if (!text || !sessionId || running || !socket) return;
+    setDraft("");
+    setError("");
+    setRunning(true);
+    setItems(sessionId, (xs) => [...xs, { type: "user", text }, { type: "assistant", text: "" }]);
+    socket.send({ type: "prompt_send", session_id: sessionId, prompt: text });
   };
 
-  const toggle = () => {
-    if (running) {
-      abort.current?.abort();
-      setRunning(false);
-    } else {
-      void send();
-    }
+  const totals = {
+    tokensIn: historyTotals.tokensIn + liveTotals.tokensIn,
+    tokensOut: historyTotals.tokensOut + liveTotals.tokensOut,
+    cost: historyTotals.cost + liveTotals.cost,
   };
+  const context = Math.min(100, Math.round((lastTokensIn / 128000) * 100));
 
   const decide = (index: number, state: "approved" | "denied") =>
     setItems(sessionId, (xs) => xs.map((x, i) => (i === index && x.type === "approval" ? { ...x, state } : x)));
@@ -63,6 +155,7 @@ export function Chat({ snap, sessionId, setItems, terminalOpen, closeTerminal }:
           {items.map((item, i) => (
             <Item key={i} item={item} onDecide={(s) => decide(i, s)} />
           ))}
+          {error && <div className="whitespace-pre-wrap text-err">{error}</div>}
           <div ref={end} />
         </div>
       </div>
@@ -77,15 +170,15 @@ export function Chat({ snap, sessionId, setItems, terminalOpen, closeTerminal }:
               aria-haspopup="listbox"
               className="inline-flex items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-1 font-mono text-xs font-semibold"
             >
-              {snap.model}
+              {session ? `${session.provider} / ${session.model}` : ""}
               <Icon name="chevron" size={12} />
             </button>
             <div className="ml-auto flex items-center gap-2.5 text-xs text-muted">
-              <div role="img" aria-label={`Context ${snap.context} percent used`} className="h-1.5 w-24 overflow-hidden rounded-full bg-line">
-                <div className="h-full bg-accent" style={{ width: `${snap.context}%` }} />
+              <div role="img" aria-label={`Context ${context} percent used`} className="h-1.5 w-24 overflow-hidden rounded-full bg-line">
+                <div className="h-full bg-accent" style={{ width: `${context}%` }} />
               </div>
               <span>
-                {snap.tokens} · {snap.cost}
+                {totals.tokensIn + totals.tokensOut} tokens · ${totals.cost.toFixed(4)}
               </span>
             </div>
           </div>
@@ -99,21 +192,19 @@ export function Chat({ snap, sessionId, setItems, terminalOpen, closeTerminal }:
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !running) {
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  void send();
+                  send();
                 }
               }}
               placeholder="Message Jammy"
               className={cx(inputClass, "h-11 min-h-11 flex-1 resize-none")}
             />
-            <IconButton
-              icon={running ? "stop" : "send"}
-              label={running ? "Stop" : "Send"}
-              tone={running ? "danger" : "primary"}
-              size={44}
-              onClick={toggle}
-            />
+            {running ? (
+              <IconButton icon="stop" label="Stop" tone="danger" size={44} onClick={() => socket?.send({ type: "turn_cancel" })} />
+            ) : (
+              <IconButton icon="send" label="Send" tone="primary" size={44} onClick={send} />
+            )}
           </div>
         </div>
       </div>
