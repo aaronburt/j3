@@ -6,7 +6,13 @@ import (
 	"errors"
 )
 
-var ErrNotFound = errors.New("not found")
+type notFoundError struct{}
+
+func (notFoundError) Error() string { return "not found" }
+
+func (notFoundError) NotFound() bool { return true }
+
+var ErrNotFound error = notFoundError{}
 
 func (s *Store) SetSetting(ctx context.Context, key string, value []byte, encrypted bool) error {
 	_, err := s.db.ExecContext(ctx,
