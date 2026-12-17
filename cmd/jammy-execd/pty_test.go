@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -136,6 +137,92 @@ func waitPrompt(t *testing.T, conn *websocket.Conn) {
 			return
 		}
 	}
+}
+
+func TestPTYDefaultDir(t *testing.T) {
+	dir := defaultPTYDir()
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("default pty dir %q is not a directory: %v", dir, err)
+	}
+	if info, err := os.Stat(defaultCwd); err == nil && info.IsDir() && dir != defaultCwd {
+		t.Fatalf("default pty dir = %q, want %q when it exists", dir, defaultCwd)
+	}
+}
+
+func TestPTYWorkingDirectory(t *testing.T) {
+	srv, d := newPTYTestServer(t)
+	dir := t.TempDir()
+	d.ptys.dir = dir
+	conn := dialPTY(t, srv, "cwd")
+	waitPrompt(t, conn)
+	writePTY(t, conn, "pwd -P\n")
+	readPTYUntil(t, conn, dir)
+}
+
+func TestPTYLargeInputFrame(t *testing.T) {
+	srv, _ := newPTYTestServer(t)
+	conn := dialPTY(t, srv, "paste")
+	waitPrompt(t, conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	payload := make([]byte, 64<<10)
+	if err := conn.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		t.Fatalf("write large frame: %v", err)
+	}
+	writePTY(t, conn, "echo $((6*7))\n")
+	readPTYUntil(t, conn, "42")
+}
+
+func TestPTYPlainGETDoesNotStartSession(t *testing.T) {
+	srv, d := newPTYTestServer(t)
+	resp, err := http.Get(srv.URL + "/pty/plain")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUpgradeRequired {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusUpgradeRequired)
+	}
+	if n := d.ptys.count(); n != 0 {
+		t.Fatalf("active ptys = %d, want 0", n)
+	}
+	conn := dialPTY(t, srv, "plain")
+	waitPrompt(t, conn)
+	if n := d.ptys.count(); n != 1 {
+		t.Fatalf("active ptys = %d, want 1", n)
+	}
+}
+
+func TestPTYBackgroundChildDoesNotHoldSlot(t *testing.T) {
+	srv, d := newPTYTestServer(t)
+	conn := dialPTY(t, srv, "bg")
+	waitPrompt(t, conn)
+	writePTY(t, conn, "trap '' HUP\n")
+	waitPrompt(t, conn)
+	writePTY(t, conn, "sleep 2 &\n")
+	waitPrompt(t, conn)
+	writePTY(t, conn, "disown\n")
+	waitPrompt(t, conn)
+	writePTY(t, conn, "exit\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		_, _, err := conn.Read(ctx)
+		if err != nil {
+			if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure {
+				t.Fatalf("close status = %v, err = %v", status, err)
+			}
+			break
+		}
+	}
+	if n := d.ptys.count(); n != 0 {
+		t.Fatalf("active ptys = %d, want 0", n)
+	}
+	conn2 := dialPTY(t, srv, "bg")
+	waitPrompt(t, conn2)
+	writePTY(t, conn2, "echo $((6*7))\n")
+	readPTYUntil(t, conn2, "42")
 }
 
 func TestPTYAttachAndReconnect(t *testing.T) {
