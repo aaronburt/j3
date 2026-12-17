@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"slices"
 	"testing"
 )
 
@@ -56,5 +57,25 @@ func TestSessionKey(t *testing.T) {
 	}
 	if bytes.Equal(sessionKey([]byte("ab"), "c"), sessionKey([]byte("a"), "bc")) {
 		t.Fatal("session key derivation is not length-safe")
+	}
+}
+
+func TestParseOrigins(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"empty", "", nil},
+		{"comma separated", "a.example,b.example", []string{"a.example", "b.example"}},
+		{"trim and drop empties", " jammy.example.com , , other.example ,", []string{"jammy.example.com", "other.example"}},
+		{"only separators", " , ,, ", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseOrigins(tc.in); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+		})
 	}
 }

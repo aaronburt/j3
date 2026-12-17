@@ -134,6 +134,7 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 		delete(c.applied, name)
 	}
 	return nil
+}
 
 func (c *Client) Close() {
 	c.mu.Lock()
