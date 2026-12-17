@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log"
@@ -99,10 +100,13 @@ func main() {
 		log.Fatal(err)
 	}
 	defer llmClient.Close()
+	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
 	srv := &server.Server{
-		Store:  db,
-		Config: runtime,
-		Agent:  &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+		Store:       db,
+		Config:      runtime,
+		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+		AccessToken: cfgEnv.AccessToken,
+		SessionKey:  sessionKey[:],
 	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
