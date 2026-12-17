@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -66,17 +65,22 @@ func newTestServer(t *testing.T, l agent.LLM) (*httptest.Server, *Server) {
 
 func newTestServerWith(t *testing.T, l agent.LLM, configure func(*Server)) (*httptest.Server, *Server) {
 	t.Helper()
-	ts, srv, _ := newTestServerWithStore(t, l)
+	ts, srv, _ := newTestServerConfigured(t, l, configure)
 	return ts, srv
 }
 
 func newServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *store.Store) {
 	t.Helper()
-	ts, _, st := newTestServerWithStore(t, l)
+	ts, _, st := newTestServerConfigured(t, l, nil)
 	return ts, st
 }
 
 func newTestServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *Server, *store.Store) {
+	t.Helper()
+	return newTestServerConfigured(t, l, nil)
+}
+
+func newTestServerConfigured(t *testing.T, l agent.LLM, configure func(*Server)) (*httptest.Server, *Server, *store.Store) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {

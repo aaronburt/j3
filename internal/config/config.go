@@ -130,9 +130,11 @@ func SeedRuntime() (*RuntimeConfig, error) {
 		}
 	}
 	if raw := os.Getenv("JAMMY_MODEL_PRICES"); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &rc.Prices); err != nil {
+		var parsed map[string]Price
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 			return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %w", err)
 		}
+		rc.Prices = parsed
 		for model, p := range rc.Prices {
 			if p.InUSDPerMTok < 0 || p.OutUSDPerMTok < 0 {
 				return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %q has negative price", model)
@@ -141,6 +143,29 @@ func SeedRuntime() (*RuntimeConfig, error) {
 	}
 	rc.DefaultModel = os.Getenv("JAMMY_DEFAULT_MODEL")
 	return rc, nil
+}
+
+func ApplyEnvPrices(rc *RuntimeConfig) error {
+	raw := os.Getenv("JAMMY_MODEL_PRICES")
+	if raw == "" || rc == nil {
+		return nil
+	}
+	var parsed map[string]Price
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return fmt.Errorf("JAMMY_MODEL_PRICES: %w", err)
+	}
+	for model, p := range parsed {
+		if p.InUSDPerMTok < 0 || p.OutUSDPerMTok < 0 {
+			return fmt.Errorf("JAMMY_MODEL_PRICES: %q has negative price", model)
+		}
+	}
+	if rc.Prices == nil {
+		rc.Prices = make(map[string]Price, len(parsed))
+	}
+	for model, p := range parsed {
+		rc.Prices[model] = p
+	}
+	return nil
 }
 
 type Holder struct {

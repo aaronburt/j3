@@ -38,7 +38,6 @@ type Server struct {
 	AccessToken     string
 	SessionKey      []byte
 	PTY             func(ctx context.Context, id string) (*websocket.Conn, error)
-	configMu        sync.Mutex
 }
 
 type clientMessage struct {

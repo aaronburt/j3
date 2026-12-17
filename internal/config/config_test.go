@@ -176,3 +176,25 @@ func TestSeedRuntimePrices(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyEnvPrices(t *testing.T) {
+	t.Setenv("JAMMY_MODEL_PRICES", `{"openai/gpt-4o":{"in_usd_per_mtok":1.5,"out_usd_per_mtok":2.5}}`)
+	rc := &RuntimeConfig{Prices: map[string]Price{"saved/model": {InUSDPerMTok: 1, OutUSDPerMTok: 1}}}
+	if err := ApplyEnvPrices(rc); err != nil {
+		t.Fatal(err)
+	}
+	if rc.Prices["openai/gpt-4o"].OutUSDPerMTok != 2.5 || rc.Prices["saved/model"].InUSDPerMTok != 1 {
+		t.Fatalf("prices %+v", rc.Prices)
+	}
+	t.Setenv("JAMMY_MODEL_PRICES", "")
+	rc2 := &RuntimeConfig{Prices: map[string]Price{"keep/model": {InUSDPerMTok: 3, OutUSDPerMTok: 4}}}
+	if err := ApplyEnvPrices(rc2); err != nil || len(rc2.Prices) != 1 || rc2.Prices["keep/model"].InUSDPerMTok != 3 {
+		t.Fatalf("saved prices changed: %+v %v", rc2.Prices, err)
+	}
+	for _, raw := range []string{`not json`, `{"x/y":{"in_usd_per_mtok":-1}}`} {
+		t.Setenv("JAMMY_MODEL_PRICES", raw)
+		if err := ApplyEnvPrices(&RuntimeConfig{}); err == nil {
+			t.Fatalf("expected error for %q", raw)
+		}
+	}
+}

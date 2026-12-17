@@ -250,7 +250,7 @@ func TestSyncProvidersUpdatesAndRemoves(t *testing.T) {
 
 	rc := &config.RuntimeConfig{
 		Providers: map[string]config.Provider{
-			"openai": {Name: "openai", APIKey: "old-key", BaseURL: srvA.URL, InputUSDPerMTok: 1, OutputUSDPerMTok: 2},
+			"openai": {Name: "openai", APIKey: "old-key", BaseURL: srvA.URL},
 		},
 		DefaultProvider: "openai",
 		DefaultModel:    "m",
@@ -269,7 +269,7 @@ func TestSyncProvidersUpdatesAndRemoves(t *testing.T) {
 
 	next := &config.RuntimeConfig{
 		Providers: map[string]config.Provider{
-			"openai": {Name: "openai", APIKey: "new-key", BaseURL: srvB.URL, InputUSDPerMTok: 1, OutputUSDPerMTok: 2},
+			"openai": {Name: "openai", APIKey: "new-key", BaseURL: srvB.URL},
 			"gemini": {Name: "gemini", APIKey: "gem-key"},
 		},
 		DefaultProvider: "openai",

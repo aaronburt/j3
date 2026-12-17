@@ -160,6 +160,7 @@ export function Network({ audit, setAudit }: Props) {
                 <span className="min-w-0 flex-1 truncate font-mono">
                   {e.method} {e.domain}
                 </span>
+                <span className="text-[11px] text-muted">{e.source || "workspace"}</span>
                 <span className="text-xs text-muted">{relativeTime(e.created_at)}</span>
                 {!e.allowed && !listed ? (
                   <IconButton icon="shield" label={`Allow ${e.domain}`} tone="primary" onClick={() => add(e.domain, false)} />

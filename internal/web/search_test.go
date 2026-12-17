@@ -287,9 +287,9 @@ func TestFormatResultsEscapesClosingTag(t *testing.T) {
 
 func TestSearchDropsOversizedURL(t *testing.T) {
 	tooLong := "https://example.com/" + strings.Repeat("a", 2048)
-	boundary := "https://example.com/" + strings.Repeat("b", maxURLBytes-len("https://example.com/"))
-	if len(boundary) != maxURLBytes {
-		t.Fatalf("boundary URL length = %d, want %d", len(boundary), maxURLBytes)
+	boundary := "https://example.com/" + strings.Repeat("b", maxSearchURLBytes-len("https://example.com/"))
+	if len(boundary) != maxSearchURLBytes {
+		t.Fatalf("boundary URL length = %d, want %d", len(boundary), maxSearchURLBytes)
 	}
 	s := newSearchServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

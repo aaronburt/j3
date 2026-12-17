@@ -135,11 +135,18 @@ func (s *Server) putMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	s.configMu.Lock()
-	next := *s.Config.Load()
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	old := s.Config.Load()
+	next := cloneRuntime(old)
 	next.MCPServers = cloneMCPServers(servers)
-	s.Config.Store(&next)
-	s.configMu.Unlock()
+	if s.Cipher != nil && s.Store != nil {
+		if err := config.Save(r.Context(), s.Store, s.Cipher, next); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	s.Config.Store(next)
 	out := make([]mcpServerJSON, len(next.MCPServers))
 	for i, srv := range next.MCPServers {
 		out[i] = mcpServerJSON{Name: srv.Name, URL: srv.URL}
