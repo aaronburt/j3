@@ -20,6 +20,7 @@ import (
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/ipc"
 	"github.com/aaronburt/j3/internal/llm"
+	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -57,7 +58,7 @@ var testSessionKey = func() []byte {
 	return sum[:]
 }()
 
-func newServer(t *testing.T, l agent.LLM) *httptest.Server {
+func newTestServer(t *testing.T, l agent.LLM) (*httptest.Server, *Server) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {
@@ -69,11 +70,19 @@ func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 		Store:       st,
 		Config:      cfg,
 		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg},
+		Allow:       proxy.NewAllowlist(),
+		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	return ts, srv
+}
+
+func newServer(t *testing.T, l agent.LLM) *httptest.Server {
+	t.Helper()
+	ts, _ := newTestServer(t, l)
 	return ts
 }
 
