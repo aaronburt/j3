@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"sync"
 
@@ -21,7 +22,7 @@ func NewApprovals() *Approvals {
 	}
 }
 
-func (a *Approvals) Register(id string) {
+func (a *Approvals) Register(_ string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.pending == nil {
@@ -30,8 +31,14 @@ func (a *Approvals) Register(id string) {
 	if a.replied == nil {
 		a.replied = map[string]bool{}
 	}
-	a.pending[id] = make(chan bool, 1)
-	delete(a.replied, id)
+	for {
+		id := "approval_" + rand.Text()
+		if _, exists := a.pending[id]; exists {
+			continue
+		}
+		a.pending[id] = make(chan bool, 1)
+		return id
+	}
 }
 
 func (a *Approvals) Wait(ctx context.Context, id string) (bool, error) {
