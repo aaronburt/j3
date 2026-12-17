@@ -1,0 +1,206 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/maximhq/bifrost/core/schemas"
+
+	"github.com/aaronburt/j3/internal/execclient"
+	"github.com/aaronburt/j3/internal/ipc"
+)
+
+const (
+	headBytes = 6 << 10
+	tailBytes = 10 << 10
+)
+
+type Workspace interface {
+	ExecStream(ctx context.Context, req ipc.ExecRequest, onChunk func(ipc.ExecChunk)) (ipc.ExecChunk, error)
+	FileRead(ctx context.Context, req ipc.FileReadRequest) (ipc.FileReadResponse, error)
+	FileWrite(ctx context.Context, req ipc.FileWriteRequest) error
+	FilePatch(ctx context.Context, req ipc.FilePatchRequest) error
+	FileSearch(ctx context.Context, req ipc.FileSearchRequest) (ipc.FileSearchResponse, error)
+}
+
+var _ Workspace = (*execclient.Client)(nil)
+
+type tool struct {
+	def schemas.ChatTool
+	run func(ctx context.Context, w Workspace, args json.RawMessage, cwd string) (string, error)
+}
+
+func Truncate(s string) string {
+	if len(s) <= headBytes+tailBytes {
+		return s
+	}
+	omitted := len(s) - headBytes - tailBytes
+	return s[:headBytes] + fmt.Sprintf("\n… %d bytes omitted …\n", omitted) + s[len(s)-tailBytes:]
+}
+
+func def(name, desc string, required []string, props ...schemas.Pair) schemas.ChatTool {
+	return schemas.ChatTool{Type: schemas.ChatToolTypeFunction, Function: &schemas.ChatToolFunction{
+		Name:        name,
+		Description: &desc,
+		Parameters: &schemas.ToolFunctionParameters{
+			Type:       "object",
+			Properties: schemas.NewOrderedMapFromPairs(props...),
+			Required:   required,
+		},
+	}}
+}
+
+func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func integer(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
+
+var toolTable = map[string]tool{
+	"shell_exec": {
+		def: def("shell_exec", "Run a bash command in the sandboxed workspace and return its output and exit code.", []string{"command"},
+			schemas.KV("command", str("Command to run with bash -lc")),
+			schemas.KV("timeout_sec", integer("Timeout in seconds, default 120, max 1800"))),
+		run: shellExec,
+	},
+	"file_read": {
+		def: def("file_read", "Read a text file from the workspace, optionally a line range (1-based, inclusive).", []string{"path"},
+			schemas.KV("path", str("File path")),
+			schemas.KV("start_line", integer("First line")),
+			schemas.KV("end_line", integer("Last line"))),
+		run: fileRead,
+	},
+	"file_write": {
+		def: def("file_write", "Write a file in the workspace, replacing it if it exists. Parent directories are created.", []string{"path", "content"},
+			schemas.KV("path", str("File path")),
+			schemas.KV("content", str("Full file content"))),
+		run: fileWrite,
+	},
+	"file_patch": {
+		def: def("file_patch", "Replace one exact, unique occurrence of old_text in a file with new_text.", []string{"path", "old_text", "new_text"},
+			schemas.KV("path", str("File path")),
+			schemas.KV("old_text", str("Exact text to replace; must match once")),
+			schemas.KV("new_text", str("Replacement text"))),
+		run: filePatch,
+	},
+	"file_search": {
+		def: def("file_search", "Search file contents in the workspace with a ripgrep pattern.", []string{"pattern"},
+			schemas.KV("pattern", str("Regular expression")),
+			schemas.KV("path", str("Directory or file to search")),
+			schemas.KV("glob", str("Glob filter such as *.go")),
+			schemas.KV("max_results", integer("Maximum matches"))),
+		run: fileSearch,
+	},
+}
+
+var toolOrder = []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search"}
+
+func ToolDefs() []schemas.ChatTool {
+	out := make([]schemas.ChatTool, len(toolOrder))
+	for i, name := range toolOrder {
+		out[i] = toolTable[name].def
+	}
+	return out
+}
+
+func RunTool(ctx context.Context, w Workspace, name, arguments, cwd string) string {
+	t, ok := toolTable[name]
+	if !ok {
+		return "error: unknown tool " + name
+	}
+	out, err := t.run(ctx, w, json.RawMessage(arguments), cwd)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return out
+}
+
+func shellExec(ctx context.Context, w Workspace, raw json.RawMessage, cwd string) (string, error) {
+	var a struct {
+		Command    string `json:"command"`
+		TimeoutSec int    `json:"timeout_sec"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	final, err := w.ExecStream(ctx, ipc.ExecRequest{Command: a.Command, Cwd: cwd, TimeoutSec: a.TimeoutSec}, func(c ipc.ExecChunk) {
+		out.WriteString(c.Data)
+	})
+	if err != nil {
+		return "", err
+	}
+	out.WriteString(final.Data)
+	text := Truncate(out.String())
+	switch {
+	case final.Stream == ipc.StreamError:
+		text += "\n[" + final.Data + "]"
+	case final.ExitCode != nil:
+		text += fmt.Sprintf("\n[exit %d]", *final.ExitCode)
+	}
+	if final.Truncated {
+		text += "\n[output truncated by workspace]"
+	}
+	if final.LogPath != "" {
+		text += "\n[full log in workspace: " + final.LogPath + "]"
+	}
+	return text, nil
+}
+
+func fileRead(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+	var req ipc.FileReadRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return "", err
+	}
+	resp, err := w.FileRead(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	if resp.IsBinary {
+		return "binary file", nil
+	}
+	return Truncate(resp.Content) + fmt.Sprintf("\n[%d lines total]", resp.TotalLines), nil
+}
+
+func fileWrite(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+	var req ipc.FileWriteRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return "", err
+	}
+	req.CreateDirs = true
+	if err := w.FileWrite(ctx, req); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("wrote %d bytes to %s", len(req.Content), req.Path), nil
+}
+
+func filePatch(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+	var req ipc.FilePatchRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return "", err
+	}
+	if err := w.FilePatch(ctx, req); err != nil {
+		return "", err
+	}
+	return "patched " + req.Path, nil
+}
+
+func fileSearch(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+	var req ipc.FileSearchRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return "", err
+	}
+	resp, err := w.FileSearch(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, m := range resp.Matches {
+		fmt.Fprintf(&b, "%s:%d:%s\n", m.Path, m.Line, m.Text)
+	}
+	if b.Len() == 0 {
+		return "no matches", nil
+	}
+	return Truncate(b.String()), nil
+}

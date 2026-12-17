@@ -29,10 +29,12 @@ func LoadEnv() (Env, error) {
 }
 
 type Provider struct {
-	Name    string   `json:"name"`
-	APIKey  string   `json:"api_key"`
-	BaseURL string   `json:"base_url,omitempty"`
-	Models  []string `json:"models,omitempty"`
+	Name             string   `json:"name"`
+	APIKey           string   `json:"api_key"`
+	BaseURL          string   `json:"base_url,omitempty"`
+	Models           []string `json:"models,omitempty"`
+	InputUSDPerMTok  float64  `json:"input_usd_per_mtok,omitempty"`
+	OutputUSDPerMTok float64  `json:"output_usd_per_mtok,omitempty"`
 }
 
 type RuntimeConfig struct {
@@ -61,6 +63,7 @@ func SeedRuntime() *RuntimeConfig {
 			}
 		}
 	}
+	rc.DefaultModel = os.Getenv("JAMMY_DEFAULT_MODEL")
 	return rc
 }
 

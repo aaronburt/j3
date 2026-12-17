@@ -1,0 +1,232 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/maximhq/bifrost/core/schemas"
+
+	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/ipc"
+	"github.com/aaronburt/j3/internal/llm"
+	"github.com/aaronburt/j3/internal/store"
+)
+
+type scriptedLLM struct {
+	mu    sync.Mutex
+	turns []llm.Turn
+	calls [][]schemas.ChatMessage
+	err   error
+}
+
+func (s *scriptedLLM) StreamTurn(ctx context.Context, _, _ string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, msgs)
+	if s.err != nil {
+		return llm.Turn{}, s.err
+	}
+	t := s.turns[0]
+	s.turns = s.turns[1:]
+	if t.Text != "" {
+		onDelta(t.Text)
+	}
+	return t, nil
+}
+
+type fakeWorkspace struct {
+	files map[string]string
+	ran   []string
+}
+
+func (f *fakeWorkspace) ExecStream(_ context.Context, req ipc.ExecRequest, on func(ipc.ExecChunk)) (ipc.ExecChunk, error) {
+	f.ran = append(f.ran, req.Command)
+	on(ipc.ExecChunk{Stream: ipc.StreamStdout, Data: "ran: " + req.Command})
+	code := 0
+	return ipc.ExecChunk{Stream: ipc.StreamExit, ExitCode: &code, LogPath: "/tmp/jammy-outputs/x.log"}, nil
+}
+func (f *fakeWorkspace) FileRead(_ context.Context, r ipc.FileReadRequest) (ipc.FileReadResponse, error) {
+	c, ok := f.files[r.Path]
+	if !ok {
+		return ipc.FileReadResponse{}, errors.New("no such file")
+	}
+	return ipc.FileReadResponse{Content: c, TotalLines: 1}, nil
+}
+func (f *fakeWorkspace) FileWrite(_ context.Context, r ipc.FileWriteRequest) error {
+	f.files[r.Path] = r.Content
+	return nil
+}
+func (f *fakeWorkspace) FilePatch(context.Context, ipc.FilePatchRequest) error { return nil }
+func (f *fakeWorkspace) FileSearch(context.Context, ipc.FileSearchRequest) (ipc.FileSearchResponse, error) {
+	return ipc.FileSearchResponse{}, nil
+}
+
+func setup(t *testing.T, l LLM) (*Agent, *fakeWorkspace) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.CreateSession(context.Background(), store.Session{ID: "s", Title: "t", Provider: "p", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	ws := &fakeWorkspace{files: map[string]string{}}
+	return &Agent{
+		Store: st, LLM: l, Workspace: ws,
+		Config: config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+	}, ws
+}
+
+func toolTurn(id, name, args string) llm.Turn {
+	return llm.Turn{ToolCalls: []llm.ToolCall{{ID: id, Name: name, Arguments: args}}, TokensIn: 10, TokensOut: 2, CostUSD: 0.001}
+}
+
+func TestToolLoopPersistsAndReplays(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "file_write", `{"path":"/workspace/hello.py","content":"print(1)"}`),
+		toolTurn("c2", "shell_exec", `{"command":"python3 hello.py"}`),
+		{Text: "done", TokensIn: 20, TokensOut: 3, CostUSD: 0.002},
+	}}
+	a, ws := setup(t, script)
+	var events []Event
+	if err := a.Run(context.Background(), "s", "make hello.py", func(e Event) { events = append(events, e) }); err != nil {
+		t.Fatal(err)
+	}
+	if ws.files["/workspace/hello.py"] != "print(1)" || len(ws.ran) != 1 {
+		t.Fatalf("workspace: %+v %v", ws.files, ws.ran)
+	}
+	var types []string
+	for _, e := range events {
+		types = append(types, e.Type)
+	}
+	want := "cost_update,tool_start,tool_output,tool_end,cost_update,tool_start,tool_output,tool_end,token_delta,cost_update,turn_done"
+	if got := strings.Join(types, ","); got != want {
+		t.Fatalf("events:\n got %s\nwant %s", got, want)
+	}
+	in, out, cost, _ := a.Store.SessionCost(context.Background(), "s")
+	if in != 40 || out != 7 || cost < 0.0039 || cost > 0.0041 {
+		t.Errorf("cost %d %d %v", in, out, cost)
+	}
+
+	script.turns = []llm.Turn{{Text: "again"}}
+	if err := a.Run(context.Background(), "s", "second prompt", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	last := script.calls[len(script.calls)-1]
+	var roles []string
+	for _, m := range last {
+		roles = append(roles, string(m.Role))
+	}
+	if got := strings.Join(roles, ","); got != "system,user,assistant,tool,assistant,tool,assistant,user" {
+		t.Fatalf("replayed roles: %s", got)
+	}
+	asst := last[2]
+	if asst.ChatAssistantMessage == nil || len(asst.ToolCalls) != 1 || *asst.ToolCalls[0].ID != "c1" || *asst.ToolCalls[0].Function.Name != "file_write" {
+		t.Fatalf("assistant tool call not restored: %+v", asst)
+	}
+	tool := last[3]
+	if tool.ChatToolMessage == nil || *tool.ToolCallID != "c1" || !strings.Contains(messageText(tool), "wrote") {
+		t.Fatalf("tool message not restored: %+v", tool)
+	}
+}
+
+func TestToolErrorsAreReturnedToModel(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{})
+	ws := a.Workspace
+	if got := RunTool(context.Background(), ws, "nope", "{}", "/workspace"); !strings.HasPrefix(got, "error:") {
+		t.Error(got)
+	}
+	if got := RunTool(context.Background(), ws, "file_read", `{bad`, "/workspace"); !strings.HasPrefix(got, "error:") {
+		t.Error(got)
+	}
+	if got := RunTool(context.Background(), ws, "file_read", `{"path":"/missing"}`, "/workspace"); !strings.Contains(got, "no such file") {
+		t.Error(got)
+	}
+}
+
+func TestMaxSteps(t *testing.T) {
+	var turns []llm.Turn
+	for i := 0; i < 10; i++ {
+		turns = append(turns, toolTurn("", "shell_exec", `{"command":"true"}`))
+	}
+	a, ws := setup(t, &scriptedLLM{turns: turns})
+	var last Event
+	if err := a.Run(context.Background(), "s", "loop", func(e Event) { last = e }); err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.ran) != 5 || last.Type != "turn_done" {
+		t.Fatalf("ran %d, last %+v", len(ws.ran), last)
+	}
+}
+
+func TestCancelAndLLMError(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{err: context.Canceled})
+	if err := a.Run(context.Background(), "s", "x", func(Event) {}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	msgs, _ := a.Store.Messages(context.Background(), "s", 0)
+	if len(msgs) != 1 || msgs[0].Role != "user" {
+		t.Fatalf("user prompt must persist: %+v", msgs)
+	}
+}
+
+func TestCompaction(t *testing.T) {
+	big := strings.Repeat("x", 4000)
+	var turns []llm.Turn
+	for i := 0; i < 5; i++ {
+		turns = append(turns, llm.Turn{Text: big})
+	}
+	script := &scriptedLLM{turns: turns}
+	a, _ := setup(t, script)
+	for i := 0; i < 5; i++ {
+		if err := a.Run(context.Background(), "s", big, func(Event) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.ContextTokens = 3000
+	script.mu.Lock()
+	script.turns = []llm.Turn{{Text: "SUMMARY"}, {Text: "final"}}
+	script.mu.Unlock()
+	if err := a.Run(context.Background(), "s", big, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := a.Store.GetSession(context.Background(), "s")
+	if sess.CompactionSummary != "SUMMARY" || sess.CompactedBeforeID == 0 {
+		t.Fatalf("%+v", sess)
+	}
+	last := script.calls[len(script.calls)-1]
+	if !strings.Contains(messageText(last[0]), "SUMMARY") {
+		t.Error("summary missing from system prompt")
+	}
+	if len(last) > keepMessages+3 {
+		t.Errorf("history not trimmed: %d messages", len(last))
+	}
+	if last[1].Role != schemas.ChatMessageRoleUser {
+		t.Errorf("history must start at a user message, got %s", last[1].Role)
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	short := strings.Repeat("a", 100)
+	if Truncate(short) != short {
+		t.Error("short changed")
+	}
+	long := strings.Repeat("h", headBytes) + strings.Repeat("m", 50000) + strings.Repeat("t", tailBytes)
+	got := Truncate(long)
+	if !strings.HasPrefix(got, strings.Repeat("h", headBytes)) || !strings.HasSuffix(got, strings.Repeat("t", tailBytes)) || !strings.Contains(got, "50000 bytes omitted") {
+		t.Error("truncate shape")
+	}
+}
+
+func TestToolDefsMarshal(t *testing.T) {
+	b, err := json.Marshal(ToolDefs())
+	if err != nil || !strings.Contains(string(b), `"shell_exec"`) {
+		t.Fatalf("%v %s", err, b)
+	}
+}
