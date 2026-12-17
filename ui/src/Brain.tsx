@@ -13,6 +13,7 @@ import {
 import { Card, IconButton, Pill, Row, cx, inputClass } from "./ui";
 
 const LIMIT = 8192;
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 type Editor = { original: string | null; name: string; description: string; body: string };
 
@@ -28,7 +29,9 @@ export function Brain() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const savedTimer = useRef<number | undefined>(undefined);
+  const editorToken = useRef(0);
 
   useEffect(() => {
     let cancel = false;
@@ -75,23 +78,46 @@ export function Brain() {
 
   const editSkill = (name: string) => {
     setError("");
+    const token = ++editorToken.current;
+    setBusy(false);
     void getSkill(name).then(
-      (detail) => setEditor({ original: name, name: detail.name, description: detail.description, body: detail.body }),
-      (err: unknown) => setError(errorText(err)),
+      (detail) => {
+        if (editorToken.current !== token) return;
+        setEditor({ original: name, name: detail.name, description: detail.description, body: detail.body });
+      },
+      (err: unknown) => {
+        if (editorToken.current !== token) return;
+        setError(errorText(err));
+      },
     );
   };
 
   const newSkill = () => {
+    editorToken.current++;
+    setBusy(false);
     setError("");
     setEditor({ original: null, name: "", description: "", body: "" });
   };
 
+  const closeEditor = () => {
+    editorToken.current++;
+    setBusy(false);
+    setEditor(null);
+  };
+
   const saveEditor = () => {
-    if (!editor) return;
+    if (!editor || busy) return;
+    if (!SKILL_NAME.test(editor.name)) {
+      setError("Skill name must be lowercase letters, digits or hyphens, starting with a letter or digit, up to 64 characters.");
+      return;
+    }
     setError("");
+    const token = editorToken.current;
     const name = editor.name;
     const description = editor.description;
-    void updateSkill(name, description, editor.body).then(
+    const body = editor.body;
+    setBusy(true);
+    void updateSkill(name, description, body).then(
       () => {
         const entry: Skill = { name, description };
         setSkills((prev) => {
@@ -99,27 +125,41 @@ export function Brain() {
           const next = exists ? prev.map((k) => (k.name === name ? entry : k)) : [...prev, entry];
           return next.sort((a, b) => a.name.localeCompare(b.name));
         });
+        if (editorToken.current !== token) return;
+        setBusy(false);
         setEditor((cur) => (cur ? { ...cur, original: name, name } : cur));
         flashSaved(`skill:${name}`);
       },
-      (err: unknown) => setError(errorText(err)),
+      (err: unknown) => {
+        if (editorToken.current !== token) return;
+        setBusy(false);
+        setError(errorText(err));
+      },
     );
   };
 
   const deleteEditor = () => {
-    if (!editor) return;
+    if (!editor || busy) return;
     setError("");
     if (editor.original === null) {
-      setEditor(null);
+      closeEditor();
       return;
     }
+    const token = editorToken.current;
     const name = editor.original;
+    setBusy(true);
     void deleteSkill(name).then(
       () => {
         setSkills((prev) => prev.filter((k) => k.name !== name));
+        if (editorToken.current !== token) return;
+        setBusy(false);
         setEditor(null);
       },
-      (err: unknown) => setError(errorText(err)),
+      (err: unknown) => {
+        if (editorToken.current !== token) return;
+        setBusy(false);
+        setError(errorText(err));
+      },
     );
   };
 
@@ -131,6 +171,7 @@ export function Brain() {
             aria-label="Skill name"
             placeholder="skill-name"
             value={ed.name}
+            disabled={busy}
             onChange={(e) => setEditor({ ...ed, name: e.target.value })}
             className={cx(inputClass, "min-w-36 flex-1 font-mono")}
           />
@@ -143,6 +184,7 @@ export function Brain() {
         aria-label="Description"
         placeholder="Description"
         value={ed.description}
+        disabled={busy}
         onChange={(e) => setEditor({ ...ed, description: e.target.value })}
         className={inputClass}
       />
@@ -150,13 +192,15 @@ export function Brain() {
         aria-label="Skill body"
         rows={8}
         value={ed.body}
+        disabled={busy}
         onChange={(e) => setEditor({ ...ed, body: e.target.value })}
         className={cx(inputClass, "font-mono")}
       />
+      {error && <div className="text-[13px] text-err">{error}</div>}
       <div className="flex items-center gap-2">
-        <IconButton icon="save" label="Save skill" tone="primary" onClick={saveEditor} />
-        <IconButton icon="trash" label="Delete skill" tone="danger" onClick={deleteEditor} />
-        <IconButton icon="x" label="Cancel" onClick={() => setEditor(null)} />
+        <IconButton icon="save" label="Save skill" tone="primary" disabled={busy} onClick={saveEditor} />
+        <IconButton icon="trash" label="Delete skill" tone="danger" disabled={busy} onClick={deleteEditor} />
+        <IconButton icon="x" label="Cancel" disabled={busy} onClick={closeEditor} />
       </div>
     </div>
   );
@@ -170,7 +214,7 @@ export function Brain() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-4 md:p-6">
-      {error && <div className="basis-full text-[13px] text-err">{error}</div>}
+      {error && !editor && <div className="basis-full text-[13px] text-err">{error}</div>}
       <Card className="flex flex-1 basis-[340px] flex-col gap-2.5 p-4">
         <div className="flex items-center gap-2.5">
           <div className="font-bold">SOUL.md</div>
@@ -204,7 +248,7 @@ export function Brain() {
         <div className="flex flex-wrap items-center gap-x-2.5 px-4 py-3.5">
           <div className="font-bold">Skills</div>
           <span className="text-[13px] text-muted">Only the index is in the prompt; full text loads on demand.</span>
-          <IconButton icon="plus" label="New skill" className="ml-auto" onClick={newSkill} />
+          <IconButton icon="plus" label="New skill" className="ml-auto" disabled={busy} onClick={newSkill} />
         </div>
         {skills.map((k) =>
           editor && editor.original === k.name ? (
@@ -213,7 +257,7 @@ export function Brain() {
             <Row key={k.name}>
               <span className="min-w-36 font-mono font-semibold">{k.name}</span>
               <span className="hidden flex-1 text-muted sm:block">{k.description}</span>
-              <IconButton icon="edit" label={`Edit ${k.name}`} className="ml-auto sm:ml-0" onClick={() => editSkill(k.name)} />
+              <IconButton icon="edit" label={`Edit ${k.name}`} className="ml-auto sm:ml-0" disabled={busy} onClick={() => editSkill(k.name)} />
             </Row>
           ),
         )}
