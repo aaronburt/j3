@@ -7,6 +7,7 @@ require (
 	github.com/chromedp/chromedp v0.24.8
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
+	github.com/mark3labs/mcp-go v1.5.0
 	github.com/maximhq/bifrost/core v1.20.0
 	github.com/robfig/cron/v3 v3.0.1
 	modernc.org/sqlite v1.64.0
@@ -55,7 +56,6 @@ require (
 	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
-	github.com/mark3labs/mcp-go v1.5.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/molecule-man/go-brrr v1.0.1 // indirect
