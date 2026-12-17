@@ -27,9 +27,11 @@ type Server struct {
 }
 
 type clientMessage struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	Prompt    string `json:"prompt"`
+	Type       string `json:"type"`
+	SessionID  string `json:"session_id"`
+	Prompt     string `json:"prompt"`
+	ToolCallID string `json:"tool_call_id"`
+	Approve    bool   `json:"approve"`
 }
 
 type sessionJSON struct {
@@ -199,6 +201,10 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		case "turn_cancel":
 			if cancelTurn != nil {
 				cancelTurn()
+			}
+		case "approval_reply":
+			if s.Agent.Approvals != nil {
+				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
 			}
 		}
 	}
