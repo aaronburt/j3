@@ -44,6 +44,7 @@ type Agent struct {
 	Workspace     Workspace
 	Config        *config.Holder
 	Brain         *Brain
+	Approvals     *Approvals
 	ContextTokens int
 }
 
@@ -121,16 +122,59 @@ func estimateTokens(msgs []schemas.ChatMessage) int {
 	return n / 4
 }
 
+type runOptions struct {
+	sessionID string
+	prompt    string
+	maxSteps  int
+	headless  bool
+}
+
 func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Event)) error {
+	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt}, emit)
+}
+
+func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
+	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt, maxSteps: maxSteps, headless: true}, emit)
+}
+
+func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID string, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
+	switch a.Config.Load().Policy(tc.Name) {
+	case "deny":
+		return "Denied by policy", false, nil
+	case "ask":
+		if headless {
+			return "Denied: approval is not available in headless runs", false, nil
+		}
+		if a.Approvals == nil {
+			return "Denied: approval is not available", false, nil
+		}
+		a.Approvals.Register(tc.ID)
+		emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc)})
+		approved, err := a.Approvals.Wait(ctx, tc.ID)
+		if err != nil {
+			return "", false, err
+		}
+		if !approved {
+			return "Denied by user", false, nil
+		}
+	}
+	return "", true, nil
+}
+
+func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) error {
+	sessionID := opts.sessionID
 	sess, err := a.Store.GetSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	maxSteps := a.Config.Load().MaxSteps
+	maxSteps := opts.maxSteps
+	if maxSteps <= 0 {
+		maxSteps = a.Config.Load().MaxSteps
+	}
 	if maxSteps <= 0 {
 		maxSteps = 25
 	}
-	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, prompt), llm.Turn{}); err != nil {
+	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, opts.prompt), llm.Turn{}); err != nil {
 		return err
 	}
 	tools := ToolDefs()
@@ -157,7 +201,7 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 		}
 		for i := range turn.ToolCalls {
 			if turn.ToolCalls[i].ID == "" {
-				turn.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step, i)
+				turn.ToolCalls[i].ID = fmt.Sprintf("call_%s_%d_%d", sessionID, step, i)
 			}
 		}
 		if err := a.persist(ctx, sessionID, turn.Message(), turn); err != nil {
@@ -171,7 +215,16 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 		}
 		for _, tc := range turn.ToolCalls {
 			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-			result := a.RunTool(ctx, tc.Name, tc.Arguments, sess.WorkingDir)
+			result, execute, err := a.checkApproval(ctx, opts.headless, sessionID, tc, emit)
+			if err != nil {
+				return err
+			}
+			if execute {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				result = a.RunTool(ctx, tc.Name, tc.Arguments, sess.WorkingDir)
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}

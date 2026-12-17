@@ -104,7 +104,7 @@ func main() {
 	srv := &server.Server{
 		Store:       db,
 		Config:      runtime,
-		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}},
+		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}, Approvals: agent.NewApprovals()},
 		AccessToken: cfgEnv.AccessToken,
 		SessionKey:  sessionKey[:],
 	}
