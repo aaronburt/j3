@@ -161,6 +161,13 @@ func TestSessionSearchTool(t *testing.T) {
 	}
 }
 
+func TestSessionSearchUnavailableStore(t *testing.T) {
+	a := &Agent{}
+	if got := a.RunTool(context.Background(), "session_search", `{"query":"quasar"}`, "/workspace"); got != "error: session search is not available" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestSessionSearchToolLimits(t *testing.T) {
 	ctx := context.Background()
 	a := brainTestAgent(t)
