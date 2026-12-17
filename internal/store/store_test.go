@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -107,10 +108,53 @@ func TestEgress(t *testing.T) {
 	if len(domains) != 2 || domains[0] != "b.test" || domains[1] != "d.test" {
 		t.Fatalf("seed must run once only: %v", domains)
 	}
-	s.LogEgress(ctx, "x.test", "CONNECT", false)
-	s.LogEgress(ctx, "y.test", "GET", true)
+	s.LogEgress(ctx, "workspace", "x.test", "CONNECT", false)
+	s.LogEgress(ctx, "browser", "y.test", "GET", true)
 	log, _ := s.RecentEgress(ctx, 10)
-	if len(log) != 2 || log[0].Domain != "y.test" || !log[0].Allowed || log[1].Allowed {
+	if len(log) != 2 || log[0].Domain != "y.test" || !log[0].Allowed || log[0].Source != "browser" || log[1].Allowed || log[1].Source != "workspace" {
+		t.Fatalf("%+v", log)
+	}
+}
+
+func TestAuditSourceMigrationOnExistingDB(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "jammy.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE egress_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL,
+    method TEXT NOT NULL, allowed INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO egress_audit (domain, method, allowed) VALUES ('old.test', 'GET', 1);
+PRAGMA user_version = 1;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 2 {
+		t.Fatalf("user_version %d", version)
+	}
+	if err := s.LogEgress(ctx, "browser", "new.test", "GET", false); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.RecentEgress(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != 2 || log[0].Source != "browser" || log[0].Domain != "new.test" || log[1].Source != "workspace" || log[1].Domain != "old.test" {
 		t.Fatalf("%+v", log)
 	}
 }

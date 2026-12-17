@@ -44,6 +44,21 @@ func parseCIDRs(list string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+func browserProxyAddr() string {
+	addr := env("JAMMY_BROWSER_PROXY_ADDR", "172.31.0.2:3129")
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		log.Fatalf("JAMMY_BROWSER_PROXY_ADDR: %v", err)
+	}
+	if host == "" {
+		log.Fatal("JAMMY_BROWSER_PROXY_ADDR: host must not be empty")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsUnspecified() {
+		log.Fatalf("JAMMY_BROWSER_PROXY_ADDR: host must not be unspecified: %s", host)
+	}
+	return addr
+}
+
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
@@ -90,7 +105,7 @@ func main() {
 	audit := make(chan proxy.Event, 256)
 	go func() {
 		for e := range audit {
-			db.LogEgress(context.Background(), e.Host, e.Method, e.Allowed)
+			db.LogEgress(context.Background(), e.Source, e.Host, e.Method, e.Allowed)
 		}
 	}()
 
@@ -110,21 +125,35 @@ func main() {
 		AccessToken: cfgEnv.AccessToken,
 		SessionKey:  sessionKey[:],
 	}
+	auditHook := func(e proxy.Event) {
+		select {
+		case audit <- e:
+		default:
+		}
+		if !e.Allowed {
+			srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
+		}
+	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
 		Handler: &proxy.Proxy{
 			Allowlist: allow,
-			Audit: func(e proxy.Event) {
-				select {
-				case audit <- e:
-				default:
-				}
-				if !e.Allowed {
-					srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
-				}
-			},
+			Source:    "workspace",
+			Audit:     auditHook,
 		},
 		ReadHeaderTimeout: 30 * time.Second,
+	}
+	var browserEgress *http.Server
+	if os.Getenv("JAMMY_BROWSER_CDP") != "" {
+		browserEgress = &http.Server{
+			Addr: browserProxyAddr(),
+			Handler: &proxy.Proxy{
+				AllowAll: true,
+				Source:   "browser",
+				Audit:    auditHook,
+			},
+			ReadHeaderTimeout: 30 * time.Second,
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -162,10 +191,16 @@ func main() {
 	}
 	go serve("egress proxy", egress)
 	go serve("api", api)
+	if browserEgress != nil {
+		go serve("browser proxy", browserEgress)
+	}
 
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	egress.Shutdown(shutdown)
 	api.Shutdown(shutdown)
+	if browserEgress != nil {
+		browserEgress.Shutdown(shutdown)
+	}
 }

@@ -18,6 +18,7 @@ type allowEntryJSON struct {
 
 type auditEntryJSON struct {
 	ID        int64     `json:"id"`
+	Source    string    `json:"source"`
 	Method    string    `json:"method"`
 	Domain    string    `json:"domain"`
 	Allowed   bool      `json:"allowed"`
@@ -88,7 +89,7 @@ func (s *Server) egressAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]auditEntryJSON, len(entries))
 	for i, e := range entries {
-		out[i] = auditEntryJSON{ID: e.ID, Method: e.Method, Domain: e.Domain, Allowed: e.Allowed, CreatedAt: e.CreatedAt}
+		out[i] = auditEntryJSON{ID: e.ID, Source: e.Source, Method: e.Method, Domain: e.Domain, Allowed: e.Allowed, CreatedAt: e.CreatedAt}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

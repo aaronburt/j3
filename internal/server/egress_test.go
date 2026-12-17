@@ -149,7 +149,8 @@ func TestEgressAuditAPI(t *testing.T) {
 	ts, srv := newTestServer(t, &fakeLLM{})
 	client := loginClient(t, ts)
 	for i := 0; i < 3; i++ {
-		if err := srv.Store.LogEgress(context.Background(), []string{"a.com", "b.com", "c.com"}[i], "GET", i == 2); err != nil {
+		source := []string{"workspace", "workspace", "browser"}[i]
+		if err := srv.Store.LogEgress(context.Background(), source, []string{"a.com", "b.com", "c.com"}[i], "GET", i == 2); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -162,7 +163,7 @@ func TestEgressAuditAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || len(entries) != 2 || entries[0].Domain != "c.com" || !entries[0].Allowed || entries[1].Domain != "b.com" {
+	if resp.StatusCode != http.StatusOK || len(entries) != 2 || entries[0].Domain != "c.com" || !entries[0].Allowed || entries[0].Source != "browser" || entries[1].Domain != "b.com" || entries[1].Source != "workspace" {
 		t.Fatalf("%d %+v", resp.StatusCode, entries)
 	}
 
