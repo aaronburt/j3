@@ -84,6 +84,7 @@ export function App() {
     const onUnauthorized = () => {
       setAuthed(false);
       setState({ sessions: [] });
+      setCrons([]);
       setSessionId("");
       setPage("chat");
     };
@@ -111,6 +112,13 @@ export function App() {
     listCrons().then(setCrons, () => {});
   }, []);
 
+  const refreshSessions = useCallback(() => {
+    listSessions().then(
+      (list) => setState({ sessions: list.map(toSession) }),
+      () => {},
+    );
+  }, []);
+
   useEffect(() => {
     if (!authed) return;
     refreshCrons();
@@ -124,12 +132,15 @@ export function App() {
       if (typeof ev.data !== "string") return;
       try {
         const msg: unknown = JSON.parse(ev.data);
-        if (typeof msg === "object" && msg !== null && "type" in msg && msg.type === "cron_completed") refreshCrons();
+        if (typeof msg === "object" && msg !== null && "type" in msg && msg.type === "cron_completed") {
+          refreshCrons();
+          refreshSessions();
+        }
       } catch {
       }
     };
     return () => ws.close();
-  }, [authed, refreshCrons]);
+  }, [authed, refreshCrons, refreshSessions]);
 
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
@@ -156,6 +167,7 @@ export function App() {
     void apiLogout().catch(() => {});
     setAuthed(false);
     setState({ sessions: [] });
+    setCrons([]);
     setSessionId("");
     setPage("chat");
   };
