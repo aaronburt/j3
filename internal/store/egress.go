@@ -53,7 +53,7 @@ func (s *Store) AllowedDomains(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) AddDomain(ctx context.Context, domain, addedBy string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO egress_allowlist (domain, added_by) VALUES (?, ?)`, domain, addedBy)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO egress_allowlist (domain, added_by) VALUES (?, ?) ON CONFLICT(domain) DO UPDATE SET added_by = excluded.added_by`, domain, addedBy)
 	return err
 }
 

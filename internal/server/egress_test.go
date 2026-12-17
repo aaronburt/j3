@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,19 +118,24 @@ func TestEgressAllowlistAPI(t *testing.T) {
 func TestEgressAllowlistRejectsInvalidDomains(t *testing.T) {
 	ts, srv := newTestServer(t, &fakeLLM{})
 	client := loginClient(t, ts)
-	cases := []string{
-		"http://x.com",
-		"x.com:443",
-		"x.com/path",
-		"*.com",
-		"a..b.com",
-		"*.x.*.com",
-		"127.0.0.1",
-		"",
+	cases := []struct {
+		name   string
+		domain string
+	}{
+		{"scheme", "http://x.com"},
+		{"port", "x.com:443"},
+		{"path", "x.com/path"},
+		{"bare-tld", "*.com"},
+		{"empty-label", "a..b.com"},
+		{"mid-wildcard", "*.x.*.com"},
+		{"ip-literal", "127.0.0.1"},
+		{"empty", ""},
+		{"label-too-long", strings.Repeat("a", 64) + ".com"},
+		{"total-too-long", strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 63) + ".com"},
 	}
-	for _, domain := range cases {
-		t.Run(domain, func(t *testing.T) {
-			resp := postDomain(t, client, ts, domain)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := postDomain(t, client, ts, tc.domain)
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusBadRequest {
 				t.Fatalf("status %d", resp.StatusCode)
@@ -137,6 +143,82 @@ func TestEgressAllowlistRejectsInvalidDomains(t *testing.T) {
 		})
 	}
 	entries, err := srv.Store.AllowEntries(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("%+v", entries)
+	}
+}
+
+func TestEgressAllowlistAcceptsMaxLabelLength(t *testing.T) {
+	ts, _ := newTestServer(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	domain := strings.Repeat("a", 63) + ".com"
+	resp := postDomain(t, client, ts, domain)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
+
+func TestEgressAllowlistReaddUpdatesAddedBy(t *testing.T) {
+	ts, srv := newTestServer(t, &fakeLLM{})
+	if err := srv.Store.AddDomain(context.Background(), "example.com", "system"); err != nil {
+		t.Fatal(err)
+	}
+	client := loginClient(t, ts)
+	resp := postDomain(t, client, ts, "example.com")
+	var added allowEntryJSON
+	if err := json.NewDecoder(resp.Body).Decode(&added); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || added.AddedBy != "you" {
+		t.Fatalf("%d %+v", resp.StatusCode, added)
+	}
+	list, err := client.Get(ts.URL + "/api/egress/allowlist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []allowEntryJSON
+	if err := json.NewDecoder(list.Body).Decode(&entries); err != nil {
+		t.Fatal(err)
+	}
+	list.Body.Close()
+	if len(entries) != 1 || entries[0] != (allowEntryJSON{"example.com", "you"}) {
+		t.Fatalf("%+v", entries)
+	}
+}
+
+func TestEgressAllowlistWithNilAllow(t *testing.T) {
+	ts, srv := newTestServerWith(t, &fakeLLM{}, func(s *Server) { s.Allow = nil })
+	client := loginClient(t, ts)
+	resp := postDomain(t, client, ts, "example.com")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("post status %d", resp.StatusCode)
+	}
+	entries, err := srv.Store.AllowEntries(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Domain != "example.com" {
+		t.Fatalf("%+v", entries)
+	}
+	req, err := http.NewRequest(http.MethodDelete, ts.URL+"/api/egress/allowlist/example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del.Body.Close()
+	if del.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete status %d", del.StatusCode)
+	}
+	entries, err = srv.Store.AllowEntries(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,5 +301,68 @@ func TestHubPublishDoesNotBlockOnSlowSubscriber(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Publish blocked on slow subscriber")
+	}
+}
+
+func waitHubSubscribers(t *testing.T, hub *Hub, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		hub.mu.Lock()
+		n := len(hub.subs)
+		hub.mu.Unlock()
+		if n == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("hub subscribers = %d, want %d", n, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestHubUnsubscribesOnWebSocketDisconnect(t *testing.T) {
+	ts, srv := newTestServer(t, &fakeLLM{})
+	baseline := runtime.NumGoroutine()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitHubSubscribers(t, srv.Hub, 1)
+	conn.CloseNow()
+	waitHubSubscribers(t, srv.Hub, 0)
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline {
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutine leak: baseline %d now %d", baseline, runtime.NumGoroutine())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestWebSocketWorksWithNilHub(t *testing.T) {
+	ts, _ := newTestServerWith(t, &fakeLLM{}, func(s *Server) { s.Hub = nil })
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var e agent.Event
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "turn_done" {
+			break
+		}
 	}
 }
