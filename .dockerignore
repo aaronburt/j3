@@ -1,3 +1,5 @@
 .git
 ui/node_modules
-assets
+ui/dist
+internal/server/web/*
+!internal/server/web/.gitkeep
