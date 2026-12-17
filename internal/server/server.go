@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -24,12 +25,17 @@ type Server struct {
 	Origins     []string
 	AccessToken string
 	SessionKey  []byte
+	PTY         func(ctx context.Context, id string) (*websocket.Conn, error)
 }
 
 type clientMessage struct {
 	Type      string `json:"type"`
 	SessionID string `json:"session_id"`
 	Prompt    string `json:"prompt"`
+	ID        string `json:"id"`
+	Data      string `json:"data"`
+	Cols      int    `json:"cols"`
+	Rows      int    `json:"rows"`
 }
 
 type sessionJSON struct {
@@ -153,12 +159,17 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	var (
 		cancelTurn context.CancelFunc
 		done       chan struct{}
+		writeMu    sync.Mutex
 	)
 	send := func(v any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		wsjson.Write(wctx, conn, v)
 	}
+	pty := newPTYHub(ctx, s.PTY, send)
+	defer pty.closeAll()
 	defer func() {
 		if cancelTurn != nil {
 			cancelTurn()
@@ -201,6 +212,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if cancelTurn != nil {
 				cancelTurn()
 			}
+		case "pty_attach":
+			pty.attach(msg.ID)
+		case "pty_input":
+			pty.input(msg.ID, msg.Data)
+		case "pty_resize":
+			pty.resize(msg.ID, msg.Cols, msg.Rows)
+		case "pty_detach":
+			pty.detach(msg.ID)
 		}
 	}
 }
