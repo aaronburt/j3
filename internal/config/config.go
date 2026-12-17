@@ -46,6 +46,42 @@ type RuntimeConfig struct {
 	Approvals       map[string]string   `json:"approvals,omitempty"`
 }
 
+var DefaultApprovals = map[string]string{
+	"shell_exec":     "auto",
+	"file_read":      "auto",
+	"file_write":     "auto",
+	"file_patch":     "auto",
+	"file_search":    "auto",
+	"memory_read":    "auto",
+	"skill_load":     "auto",
+	"session_search": "auto",
+	"web_search":     "auto",
+	"web_fetch":      "auto",
+	"memory_append":  "ask",
+	"memory_replace": "ask",
+	"skill_save":     "ask",
+}
+
+func (rc *RuntimeConfig) Policy(tool string) string {
+	if rc != nil {
+		if v, ok := rc.Approvals[tool]; ok {
+			switch v {
+			case "auto", "ask", "deny":
+				return v
+			default:
+				return "ask"
+			}
+		}
+	}
+	if v, ok := DefaultApprovals[tool]; ok {
+		switch v {
+		case "auto", "ask", "deny":
+			return v
+		}
+	}
+	return "ask"
+}
+
 var envProviders = []struct{ name, env string }{
 	{"openai", "OPENAI_API_KEY"},
 	{"anthropic", "ANTHROPIC_API_KEY"},

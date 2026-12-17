@@ -29,13 +29,15 @@ type Server struct {
 }
 
 type clientMessage struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	Prompt    string `json:"prompt"`
-	ID        string `json:"id"`
-	Data      string `json:"data"`
-	Cols      int    `json:"cols"`
-	Rows      int    `json:"rows"`
+	Type       string `json:"type"`
+	SessionID  string `json:"session_id"`
+	Prompt     string `json:"prompt"`
+	ID         string `json:"id"`
+	Data       string `json:"data"`
+	Cols       int    `json:"cols"`
+	Rows       int    `json:"rows"`
+	ToolCallID string `json:"tool_call_id"`
+	Approve    bool   `json:"approve"`
 }
 
 type sessionJSON struct {
@@ -220,6 +222,10 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			pty.resize(msg.ID, msg.Cols, msg.Rows)
 		case "pty_detach":
 			pty.detach(msg.ID)
+		case "approval_reply":
+			if s.Agent.Approvals != nil {
+				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
+			}
 		}
 	}
 }
