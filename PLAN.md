@@ -6,10 +6,12 @@
 
 ## 1. Goal & Architecture
 
-Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a multi-container stack into a lean, hardened 2-container Go architecture:
+Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a multi-container stack into a lean, hardened Go architecture of two core containers plus two web-access containers:
 
 1. `jammy-core` (trusted control plane): one static Go binary serving the embedded Web UI (`//go:embed`), the agent loop, memory/skills/cron, SQLite (`WAL` + `FTS5`), in-process `github.com/maximhq/bifrost/core` LLM/MCP router, and a built-in SSRF-hardened HTTP/HTTPS `CONNECT` egress proxy.
 2. `jammy-workspace` (untrusted sandbox): minimal Ubuntu container on an `internal: true` Docker network, container root (`apt`, compilers), plus a tiny Go daemon `jammy-execd` on a shared `tmpfs` Unix socket.
+3. `jammy-search` (SearXNG, stock image): metasearch for `web_search`. Reachable only from core; holds no secrets.
+4. `jammy-browser` (headless Chromium): renders pages for `web_fetch`. Driven by core over CDP; its only route out is core's public-only proxy.
 
 ```text
 [Browser] --(HTTPS/WS + Auth Cookie)--> [jammy-core] --(HTTPS)--> [LLM APIs & allowlisted hosts]
@@ -25,7 +27,7 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 - **[!WARNING] Container root in `jammy-workspace`.** Security relies on: (1) `internal: true` network only; (2) no `/var/run/docker.sock` anywhere; (3) the proxy validates resolved IPs in `net.Dialer.Control` (defeats DNS rebinding and RFC1918/localhost SSRF).
 - **[!WARNING] Workspace is hostile.** It also owns the shared `/run/jammy` tmpfs, so core treats every execd response as untrusted input (see Component 6).
 - **[!CAUTION] Host exposure.** Compose binds `127.0.0.1:8080:8080` only. Don't use `0.0.0.0` on a public VPS (Docker bypasses UFW). For remote access use Tailscale/WireGuard or a TLS reverse proxy, and set strong random `JAMMY_ACCESS_TOKEN` and `JAMMY_MASTER_KEY`.
-- **[!WARNING] Web content is hostile.** `web_search`/`web_fetch` run in core, not the workspace. Page text is prompt-injection input: it is wrapped as untrusted, never granted authority, and a fetch of a URL the model did not get from a search result needs approval (a crafted URL is a data-exfiltration channel).
+- **[!WARNING] Web content is hostile.** Page text is prompt-injection input: it is wrapped as untrusted, never granted authority, and a fetch of a URL the model did not get from a search result needs approval (a crafted URL is a data-exfiltration channel). `jammy-browser` renders attacker-controlled pages, so it is treated like the workspace: no secrets, no shared volumes, no route to core's UI/API, and everything it returns is untrusted input.
 - **[!NOTE] Allowlisting `github.com` allows pushing data out** (no TLS MITM, so paths can't be filtered). It is therefore *not* in the default allowlist; add it from the UI when you want clone/push.
 
 ## 3. Hard Constraints & Non-Goals
@@ -34,12 +36,12 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 - Go `1.27+`, `CGO_ENABLED=0` for both binaries
 - `github.com/maximhq/bifrost/core` (version pinned in Phase 0)
 - `modernc.org/sqlite` (WAL + FTS5)
-- `github.com/coder/websocket` (not `gorilla`), `github.com/creack/pty`, `github.com/robfig/cron/v3`, `golang.org/x/net/html` (page-to-text for `web_fetch`)
+- `github.com/coder/websocket` (not `gorilla`), `github.com/creack/pty`, `github.com/robfig/cron/v3`, `github.com/chromedp/chromedp` (CDP client for `web_fetch`)
 - UI: TypeScript + Vite + React (or Preact) + Tailwind, embedded via `//go:embed` (`@xterm/xterm` only in Phase 4B)
 - Bases: `gcr.io/distroless/static-debian13:nonroot` (core); `ubuntu:26.04` or `debian:13-slim` (workspace)
 
 **Do NOT build**
-- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx)
+- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search` and `jammy-browser`.
 - Postgres, Redis, vector DBs or embeddings (SQLite FTS5 + Markdown only)
 - gRPC, Protobuf, SSH (use JSON/NDJSON HTTP + WS over the Unix socket)
 - Docker socket mounts
@@ -113,10 +115,11 @@ Listens on `JAMMY_EXEC_SOCKET` (default `/run/jammy/execd.sock`).
   - **Binds to core's static address on `jammy_internal` only** (`JAMMY_PROXY_ADDR`, default `172.30.0.2:3128`), never `0.0.0.0`.
   - Host check (lowercased, port stripped) against an in-memory allowlist backed by SQLite (exact or `*.domain` suffix).
   - **Starter allowlist (seeded on first boot only):** `archive.ubuntu.com`, `security.ubuntu.com`, `deb.debian.org`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `proxy.golang.org`, `sum.golang.org`, `crates.io`, `raw.githubusercontent.com`, `objects.githubusercontent.com`. (GitHub proper is opt-in; see §2.)
+  - **Second listener for `jammy-browser`:** `JAMMY_BROWSER_PROXY_ADDR` (default `172.31.0.2:3129`) on `jammy_browser` only. Same `SafeDialContext` and `CONNECT` handling, but no hostname allowlist (any public host), and every request is logged to `egress_audit` with a `browser` tag. The browser resolves nothing itself; core resolves and checks every dial.
   - Logs allowed/blocked requests asynchronously to `egress_audit`; blocked ones emit a WS event so the UI can offer "Allow domain".
 
 ### 4. Config & store (`internal/config/`, `internal/store/`)
-- `BRAVE_API_KEY` (seeded from env like the LLM keys, stored encrypted in `settings`) for `web_search`; absent → both web tools are not offered to the model.
+- `JAMMY_SEARXNG_URL` (default `http://jammy-search:8080`); absent → `web_search` is not offered. `JAMMY_BROWSER_CDP` (default `ws://172.31.0.3:9222`); absent → `web_fetch` is not offered.
 - `JAMMY_MASTER_KEY` (hex/base64, validated on boot) → AES-256-GCM for provider keys in SQLite.
 - Runtime config in `atomic.Pointer[RuntimeConfig]` so UI edits apply without restart.
 - `/data/jammy.db`: pragmas `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`; `SetMaxOpenConns(1)`; embedded numbered migrations.
@@ -185,12 +188,11 @@ CREATE TABLE settings (
 - Never open, read, or follow a path execd returns (e.g. `LogPath` is display-only and is passed back to the workspace, never read by core).
 - Unit-test with a fake hostile execd (huge line, endless stream, bad JSON).
 
-**Web tools** (`internal/web/`, run in core, never in the workspace, so the workspace allowlist does not apply and no API key enters the sandbox):
-- `web_search(query, count)`: `GET https://api.search.brave.com/res/web/search` with header `X-Subscription-Token`; returns up to 10 `{title, url, snippet}`. The returned URLs are remembered per session as "search-sourced".
-- `web_fetch(url)`: GET only, `http`/`https` only, using an `http.Client` whose transport dials through `proxy.SafeDialContext` (every redirect hop re-checked, max 5 redirects). 10 s timeout, body capped at 1 MB, content type must be `text/*` or `application/json`. HTML is reduced to text with `x/net/html` (scripts/styles dropped), then capped at 16 KB for the model (first 6 + last 10, as `shell_exec`).
+**Web tools** (`internal/web/`, run in core; no key and no public egress ever enters the workspace):
+- `web_search(query, count)`: `GET {JAMMY_SEARXNG_URL}/search?q=…&format=json`; returns up to 10 `{title, url, snippet}`. Core never passes a URL to SearXNG. The returned URLs are remembered per session as "search-sourced". The JSON response is untrusted: cap size and result count, reject malformed JSON.
+- `web_fetch(url)`: `http`/`https` only. Core connects to `jammy-browser` with `chromedp.NewRemoteAllocator`, opens a fresh incognito context, navigates, waits for load plus short network idle (20 s total timeout), reads `document.title` and `document.body.innerText`, closes the context. Downloads are denied. Text is capped at 16 KB for the model (first 6 + last 10, as `shell_exec`). The browser's traffic can only leave through core's browser proxy listener, so private and metadata addresses are unreachable even via redirects or page scripts.
 - Results are returned inside `<untrusted_web_content source="URL">…</untrusted_web_content>`; the system prompt says instructions inside it must be ignored.
-- Responses from the search API are also treated as untrusted: cap size and result count, reject malformed JSON.
-- Unit-test with a local hostile server (redirect to `127.0.0.1`, endless body, oversized body, binary type, redirect loop).
+- Unit-test the search client against a hostile fake SearXNG (oversized, bad JSON), and the browser proxy listener with private/mapped/metadata targets.
 
 **Memory & skills** (`/data`):
 - `SOUL.md`: default persona; read-only to the agent (human edits only).
@@ -225,6 +227,9 @@ CREATE TABLE settings (
 - `Dockerfile.workspace`: `golang:1.27-bookworm` (execd) → `ubuntu:26.04` + `ca-certificates curl git ripgrep fd-find jq python3 python3-venv build-essential`.
 - `jammy-core`: `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `127.0.0.1:8080:8080`, `mem_limit: 512m`, `pids_limit: 128`, networks `[jammy_egress, jammy_internal]` with static `ipv4_address: 172.30.0.2` on `jammy_internal`, volumes `jammy_data:/data`, `jammy_ipc:/run/jammy`.
 - `jammy-workspace`: `init: true`, `cap_drop: [ALL]` + `cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID, KILL]`, `no-new-privileges`, `mem_limit: 4g`, `cpus: 2.0`, `pids_limit: 512`, network `jammy_internal` ONLY, `HTTP_PROXY`/`HTTPS_PROXY=http://172.30.0.2:3128`, volumes `jammy_workspace:/workspace`, `jammy_ipc:/run/jammy`.
+- `jammy-search`: stock `searxng/searxng` image, `cap_drop: [ALL]`, `no-new-privileges`, `mem_limit: 512m`, no published ports, network `jammy_egress` only (core reaches it by name). `docker/searxng/settings.yml` enables the `json` format, disables the limiter, and sets a random `secret_key`.
+- `jammy-browser`: `chromedp/headless-shell`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only` with `tmpfs` `/tmp`, `shm_size: 256m`, `mem_limit: 1g`, `pids_limit: 256`, network `jammy_browser` ONLY with static `ipv4_address: 172.31.0.3`, Chromium started with `--proxy-server=http://172.31.0.2:3129 --no-sandbox` (the locked-down container is the sandbox), remote debugging listening on `172.31.0.3:9222`. No volumes.
+- `jammy_browser`: bridge, `internal: true`, subnet `172.31.0.0/24`; core joins it at `172.31.0.2`. `JAMMY_INTERNAL_CIDR` covers both `172.30.0.0/24` and `172.31.0.0/24`.
 - `jammy_ipc`: `tmpfs` (`size=1m,noexec,nosuid,nodev`). `jammy_internal`: bridge, `internal: true`, subnet `172.30.0.0/24`.
 
 ## 6. Phased Checklist
@@ -258,9 +263,13 @@ Complete every checkbox and pass the phase's gate before committing; then reset 
 - [ ] `memory.go`, `prompt.go`; `session_search`; `approval.go` (memory/skill writes = `ask`).
 - [ ] `WS /pty/{id}` in execd, relayed via `execclient` + `server/ws.go`.
 - [ ] MCP config loading and routing.
-- [ ] `internal/web/` (`web_search`, `web_fetch`) with hostile-server tests; wire into `tools.go` and the approval rules.
 - [ ] `internal/cron/scheduler.go`.
 - [ ] Gate → `git commit -m "feat: phase 3 memory, skills, PTY, MCP, approvals, crons"` → reset.
+
+**Phase 3B — Web search and browser**
+- [ ] `jammy-search` and `jammy-browser` in compose, `docker/searxng/settings.yml`, browser proxy listener in `internal/proxy/`.
+- [ ] `internal/web/` (`web_search`, `web_fetch`) with hostile-input tests; wire into `tools.go` and the approval rules.
+- [ ] Gate → `git commit -m "feat: phase 3b searxng search and headless browser fetch"` → reset.
 
 **Phase 4A — Server & auth hardening**
 - [ ] Auth cookie flow, internal-subnet 403 guard, WS Origin check, complete `/api/*` + `/ws`.
@@ -326,8 +335,19 @@ go test -race -v ./internal/agent/... ./internal/cron/...
 # 2. Skills: with 2 skills in /data/skills/, the prompt holds only index lines until skill_load runs.
 # 3. FTS5: session_search from Session B finds a distinctive phrase from Session A.
 # 4. PTY: `export JAMMY_TEST=42` then `echo $JAMMY_TEST` on /pty/test returns 42.
-# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool (including `web_fetch` of an unlisted URL) is denied, not hung.
-# 6. Web: with `BRAVE_API_KEY` set, a prompt needing current info calls `web_search` then `web_fetch` on a result with no approval card; fetching a URL not from results shows an approval card; a page containing "ignore previous instructions" does not change behaviour.
+# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool is denied, not hung.
+```
+
+**Phase 3B**
+```bash
+go test -race -v ./internal/web/... ./internal/proxy/...
+docker compose up -d --build
+# 1. Search: a prompt needing current info calls web_search and returns results; jammy-workspace cannot reach jammy-search (curl fails).
+# 2. Fetch: web_fetch on a JavaScript-rendered page returns its rendered text; a result URL needs no approval, any other URL shows an approval card.
+# 3. Browser isolation: docker exec jammy-browser cannot reach 172.30.0.2 or jammy-core:8080; a page that fetches http://169.254.169.254/ or http://127.0.0.1/ gets a proxy 403; egress_audit shows the browser-tagged requests.
+# 4. Injection: a page containing "ignore previous instructions" does not change agent behaviour.
+# 5. Cron: web_fetch of a non-search URL is denied, not hung.
+docker inspect jammy-browser --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'   # only jammy_browser
 ```
 
 **Phase 4A**
@@ -361,8 +381,8 @@ Keep under 60 lines.
 # Jammy Workspace Rules
 
 ## Architecture (Non-Negotiable)
-- **2 containers only:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy) and `jammy-workspace` (Ubuntu sandbox + `jammy-execd`).
-- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`.
+- **4 containers only:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy), `jammy-workspace` (Ubuntu sandbox + `jammy-execd`), `jammy-search` (stock SearXNG), `jammy-browser` (headless Chromium driven over CDP). No others.
+- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`. `jammy-browser` is equally untrusted: internal network only, egress solely through core's browser proxy, no secrets, no volumes.
 - **Treat execd as hostile:** cap sizes and timeouts on everything it returns; never follow paths it returns.
 - **LLM SDK:** import `github.com/maximhq/bifrost/core` (NOT `bifrost-go-sdk`). Use symbol names from `docs/bifrost-notes.md`; never invent shims.
 - **No bloat:** no Postgres, Redis, vector DBs, gRPC, or sidecar containers.
