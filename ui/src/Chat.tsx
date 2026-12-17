@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { listMessages, type ChatItem } from "./api";
+import { listMessages, type ChatItem, type MessageJSON } from "./api";
 import { Icon } from "./icons";
 import { outputOk, outputSummary, toChatItems, toolItem, type ToolItem } from "./messages";
 import { Terminal } from "./Terminal";
@@ -12,6 +12,7 @@ type Props = {
   items: ChatItem[];
   setItems: (id: string, fn: (items: ChatItem[]) => ChatItem[]) => void;
   socket: Socket | null;
+  connected: boolean;
   terminalOpen: boolean;
   closeTerminal: () => void;
 };
@@ -39,19 +40,36 @@ function sumTotals(rows: { tokens_in: number; tokens_out: number; cost_usd: numb
   return { tokensIn, tokensOut, cost };
 }
 
-export function Chat({ sessionId, session, items, setItems, socket, terminalOpen, closeTerminal }: Props) {
+function lastAssistantTokensIn(rows: MessageJSON[]): number {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i].role === "assistant") return rows[i].tokens_in;
+  }
+  return 0;
+}
+
+export function Chat({ sessionId, session, items, setItems, socket, connected, terminalOpen, closeTerminal }: Props) {
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [historyTotals, setHistoryTotals] = useState<Totals>(noTotals);
   const [liveTotals, setLiveTotals] = useState<Totals>(noTotals);
   const [lastTokensIn, setLastTokensIn] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
   const end = useRef<HTMLDivElement>(null);
   const toolItems = useRef(new Map<string, ToolItem>());
+  const wasConnected = useRef(connected);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [items, sessionId]);
+
+  useEffect(() => {
+    const previous = wasConnected.current;
+    wasConnected.current = connected;
+    if (previous === connected) return;
+    setRunning(false);
+    setReloadKey((k) => k + 1);
+  }, [connected]);
 
   useEffect(() => {
     toolItems.current.clear();
@@ -66,6 +84,7 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
       (rows) => {
         if (cancel) return;
         setHistoryTotals(sumTotals(rows));
+        setLastTokensIn(lastAssistantTokensIn(rows));
         setItems(sessionId, () => toChatItems(rows));
       },
       () => {
@@ -75,7 +94,7 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
     return () => {
       cancel = true;
     };
-  }, [sessionId, setItems]);
+  }, [sessionId, setItems, reloadKey]);
 
   useEffect(() => {
     if (!socket) return;
@@ -84,6 +103,7 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
       switch (event.type) {
         case "token_delta": {
           const delta = event.text ?? "";
+          if (!delta) break;
           setItems(sessionId, (xs) => {
             const last = xs[xs.length - 1];
             if (last && last.type === "assistant") {
@@ -151,11 +171,11 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
 
   const send = () => {
     const text = draft.trim();
-    if (!text || !sessionId || running || !socket) return;
+    if (!text || !sessionId || running || !socket || !connected) return;
     setDraft("");
     setError("");
     setRunning(true);
-    setItems(sessionId, (xs) => [...xs, { type: "user", text }, { type: "assistant", text: "" }]);
+    setItems(sessionId, (xs) => [...xs, { type: "user", text }]);
     socket.send({ type: "prompt_send", session_id: sessionId, prompt: text });
   };
 
@@ -165,6 +185,7 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
     cost: historyTotals.cost + liveTotals.cost,
   };
   const context = Math.min(100, Math.round((lastTokensIn / 128000) * 100));
+  const waiting = running && (items.length === 0 || items[items.length - 1].type === "user");
 
   const decide = (item: ChatItem, state: "approved" | "denied") => {
     if (item.type !== "approval") return;
@@ -179,6 +200,11 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
           {items.map((item, i) => (
             <Item key={i} item={item} onDecide={(s) => decide(item, s)} />
           ))}
+          {waiting && (
+            <div className="whitespace-pre-wrap">
+              <span className="text-muted">…</span>
+            </div>
+          )}
           {error && <div className="whitespace-pre-wrap text-err">{error}</div>}
           <div ref={end} />
         </div>
