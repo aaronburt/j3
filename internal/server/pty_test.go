@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -20,7 +23,10 @@ import (
 	"github.com/aaronburt/j3/internal/store"
 )
 
-const ptyTestTimeout = 5 * time.Second
+const (
+	ptyTestTimeout = 5 * time.Second
+	execdReadLimit = 128 << 10
+)
 
 type fakePTYExecd struct {
 	srv   *httptest.Server
@@ -40,6 +46,7 @@ func newFakePTYExecd(t *testing.T, serve func(id string, conn *websocket.Conn)) 
 		if err != nil {
 			return
 		}
+		conn.SetReadLimit(execdReadLimit)
 		f.mu.Lock()
 		f.conns = append(f.conns, conn)
 		f.mu.Unlock()
@@ -156,11 +163,16 @@ func readWS(t *testing.T, conn *websocket.Conn) wsEvent {
 
 func waitDial(t *testing.T, f *fakePTYExecd) string {
 	t.Helper()
+	return waitChan(t, f.dials, "pty dial")
+}
+
+func waitChan(t *testing.T, ch <-chan string, what string) string {
+	t.Helper()
 	select {
-	case id := <-f.dials:
+	case id := <-ch:
 		return id
 	case <-time.After(ptyTestTimeout):
-		t.Fatal("no pty dial")
+		t.Fatal("no " + what)
 		return ""
 	}
 }
@@ -183,7 +195,7 @@ func TestPTYAttachInputOutputDetach(t *testing.T) {
 	baseline := runtime.NumGoroutine()
 
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
-	if id := waitDial(t, fake); id != "main" {
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
 		t.Fatalf("dialed %q", id)
 	}
 	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: base64.StdEncoding.EncodeToString([]byte("ls\n"))})
@@ -282,7 +294,7 @@ func TestPTYInputAndResizeValidation(t *testing.T) {
 	ts := newPTYCoreServer(t, fake.dial)
 	conn := dialBrowserWS(t, ts)
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
-	if id := waitDial(t, fake); id != "main" {
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
 		t.Fatalf("dialed %q", id)
 	}
 	big := base64.StdEncoding.EncodeToString(make([]byte, maxPTYInputBytes+1))
@@ -313,11 +325,11 @@ func TestPTYRelayLimit(t *testing.T) {
 	ts := newPTYCoreServer(t, fake.dial)
 	conn := dialBrowserWS(t, ts)
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "a"})
-	if id := waitDial(t, fake); id != "a" {
+	if id := waitChan(t, fake.dials, "pty dial"); id != "a" {
 		t.Fatalf("dialed %q", id)
 	}
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "b"})
-	if id := waitDial(t, fake); id != "b" {
+	if id := waitChan(t, fake.dials, "pty dial"); id != "b" {
 		t.Fatalf("dialed %q", id)
 	}
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "c"})
@@ -332,7 +344,7 @@ func TestPTYRelayLimit(t *testing.T) {
 	}
 	sendWS(t, conn, clientMessage{Type: "pty_detach", ID: "a"})
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "c"})
-	if id := waitDial(t, fake); id != "c" {
+	if id := waitChan(t, fake.dials, "pty dial"); id != "c" {
 		t.Fatalf("dialed %q", id)
 	}
 }
@@ -378,9 +390,11 @@ func TestPTYWSCloseStopsRelays(t *testing.T) {
 	closed := make(chan string, 4)
 	fake := newFakePTYExecd(t, echoPTY(closed))
 	ts := newPTYCoreServer(t, fake.dial)
+	time.Sleep(50 * time.Millisecond)
+	baseline := runtime.NumGoroutine()
 	conn := dialBrowserWS(t, ts)
 	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
-	if id := waitDial(t, fake); id != "main" {
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
 		t.Fatalf("dialed %q", id)
 	}
 	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: base64.StdEncoding.EncodeToString([]byte("x"))})
@@ -398,5 +412,480 @@ func TestPTYWSCloseStopsRelays(t *testing.T) {
 		}
 	case <-time.After(ptyTestTimeout):
 		t.Fatal("execd connection not closed when browser left")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline {
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines = %d, baseline %d", runtime.NumGoroutine(), baseline)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newPipeListener() *pipeListener {
+	return &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() {
+		close(l.closed)
+	})
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr {
+	return pipeAddr{}
+}
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+type pipePTYExecd struct {
+	ln      *pipeListener
+	srv     *http.Server
+	dials   chan string
+	closed  chan string
+	release chan struct{}
+	mu      sync.Mutex
+	conns   []*websocket.Conn
+	done    chan struct{}
+}
+
+func newPipePTYExecd(t *testing.T) *pipePTYExecd {
+	t.Helper()
+	f := &pipePTYExecd{
+		ln:      newPipeListener(),
+		dials:   make(chan string, 4),
+		closed:  make(chan string, 4),
+		release: make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /pty/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		f.dials <- id
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		f.mu.Lock()
+		f.conns = append(f.conns, conn)
+		f.mu.Unlock()
+		select {
+		case <-f.release:
+		case <-f.done:
+			conn.CloseNow()
+			return
+		}
+		conn.Read(context.Background())
+		f.closed <- id
+		conn.CloseNow()
+	})
+	f.srv = &http.Server{Handler: mux}
+	go f.srv.Serve(f.ln)
+	t.Cleanup(func() {
+		close(f.done)
+		f.mu.Lock()
+		for _, c := range f.conns {
+			c.CloseNow()
+		}
+		f.mu.Unlock()
+		f.srv.Close()
+		f.ln.Close()
+	})
+	return f
+}
+
+func (f *pipePTYExecd) dial(ctx context.Context, id string) (*websocket.Conn, error) {
+	clientConn, serverConn := net.Pipe()
+	select {
+	case f.ln.conns <- serverConn:
+	case <-ctx.Done():
+		clientConn.Close()
+		serverConn.Close()
+		return nil, ctx.Err()
+	case <-f.ln.closed:
+		clientConn.Close()
+		serverConn.Close()
+		return nil, net.ErrClosed
+	}
+	transport := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return clientConn, nil
+		},
+		DisableKeepAlives: true,
+	}
+	client := &http.Client{Transport: transport}
+	conn, resp, err := websocket.Dial(ctx, "http://execd/pty/"+id, &websocket.DialOptions{HTTPClient: client})
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
+	if err != nil {
+		clientConn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func TestPTYHungDialDoesNotBlockWS(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	ptyFn := func(ctx context.Context, id string) (*websocket.Conn, error) {
+		once.Do(func() {
+			close(started)
+		})
+		select {
+		case <-release:
+			return nil, errors.New("released")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	t.Cleanup(func() {
+		close(release)
+	})
+	ts := newPTYCoreServer(t, ptyFn)
+	client := loginClient(t, ts)
+	sessID := createSession(t, client, ts)
+	conn := dialBrowserWS(t, ts)
+	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
+	select {
+	case <-started:
+	case <-time.After(ptyTestTimeout):
+		t.Fatal("pty dial not started")
+	}
+	start := time.Now()
+	sendWS(t, conn, clientMessage{Type: "prompt_send", SessionID: sessID, Prompt: "hi"})
+	for {
+		ev := readWS(t, conn)
+		if ev.Type == "turn_done" {
+			break
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("prompt took %v while pty dial hung", elapsed)
+	}
+	start = time.Now()
+	sendWS(t, conn, clientMessage{Type: "pty_detach", ID: "main"})
+	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: "eA=="})
+	for {
+		ev := readWS(t, conn)
+		if ev.Type == "error" {
+			if !strings.Contains(ev.Text, "not attached") {
+				t.Fatalf("%+v", ev)
+			}
+			break
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("detach took %v while pty dial hung", elapsed)
+	}
+}
+
+func TestPTYHungWriteDoesNotBlockWS(t *testing.T) {
+	fake := newPipePTYExecd(t)
+	ts := newPTYCoreServer(t, fake.dial)
+	client := loginClient(t, ts)
+	sessID := createSession(t, client, ts)
+	conn := dialBrowserWS(t, ts)
+	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
+		t.Fatalf("dialed %q", id)
+	}
+	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: base64.StdEncoding.EncodeToString([]byte("x"))})
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	sendWS(t, conn, clientMessage{Type: "prompt_send", SessionID: sessID, Prompt: "hi"})
+	for {
+		ev := readWS(t, conn)
+		if ev.Type == "turn_done" {
+			break
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("prompt took %v while pty write hung", elapsed)
+	}
+	start = time.Now()
+	sendWS(t, conn, clientMessage{Type: "pty_detach", ID: "main"})
+	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: "eA=="})
+	for {
+		ev := readWS(t, conn)
+		if ev.Type == "error" {
+			if !strings.Contains(ev.Text, "not attached") {
+				t.Fatalf("%+v", ev)
+			}
+			break
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("detach took %v while pty write hung", elapsed)
+	}
+	close(fake.release)
+	select {
+	case id := <-fake.closed:
+		if id != "main" {
+			t.Fatalf("closed %q", id)
+		}
+	case <-time.After(ptyTestTimeout):
+		t.Fatal("execd pipe connection not closed")
+	}
+}
+
+func TestPTYInputQueueOverflowClosesRelay(t *testing.T) {
+	fake := newPipePTYExecd(t)
+	ts := newPTYCoreServer(t, fake.dial)
+	conn := dialBrowserWS(t, ts)
+	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
+		t.Fatalf("dialed %q", id)
+	}
+	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: "eA=="})
+	time.Sleep(50 * time.Millisecond)
+	for i := 0; i < ptyInputQueue+4; i++ {
+		sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: "eA=="})
+	}
+	deadline := time.Now().Add(ptyTestTimeout)
+	var sawOverflow bool
+	for time.Now().Before(deadline) {
+		ev := readWS(t, conn)
+		if ev.Type == "error" && strings.Contains(ev.Text, "queue overflow") {
+			sawOverflow = true
+			break
+		}
+	}
+	if !sawOverflow {
+		t.Fatal("no queue overflow error")
+	}
+	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: "eA=="})
+	for {
+		ev := readWS(t, conn)
+		if ev.Type == "error" {
+			if !strings.Contains(ev.Text, "not attached") {
+				t.Fatalf("%+v", ev)
+			}
+			break
+		}
+	}
+	close(fake.release)
+	select {
+	case id := <-fake.closed:
+		if id != "main" {
+			t.Fatalf("closed %q", id)
+		}
+	case <-time.After(ptyTestTimeout):
+		t.Fatal("execd pipe connection not closed")
+	}
+}
+
+func TestPTYInputBoundaryChunked(t *testing.T) {
+	fake := newFakePTYExecd(t, echoPTY(nil))
+	ts := newPTYCoreServer(t, fake.dial)
+	conn := dialBrowserWS(t, ts)
+	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
+		t.Fatalf("dialed %q", id)
+	}
+	payload := strings.Repeat("a", maxPTYInputBytes)
+	encoded := base64.StdEncoding.EncodedLen(len(payload))
+	if encoded+128 >= execdReadLimit {
+		t.Fatalf("base64 input frame %d too large for execd limit", encoded)
+	}
+	sendWS(t, conn, clientMessage{Type: "pty_input", ID: "main", Data: base64.StdEncoding.EncodeToString([]byte(payload))})
+	want := len("echo:") + len(payload)
+	var got []byte
+	for len(got) < want {
+		ev := readWS(t, conn)
+		if ev.Type != "pty_output" || ev.ID != "main" {
+			t.Fatalf("%+v", ev)
+		}
+		chunk, err := base64.StdEncoding.DecodeString(ev.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(chunk) > ptyChunkBytes {
+			t.Fatalf("chunk = %d, want <= %d", len(chunk), ptyChunkBytes)
+		}
+		got = append(got, chunk...)
+	}
+	if string(got) != "echo:"+payload {
+		t.Fatalf("round trip mismatch: got %d bytes", len(got))
+	}
+}
+
+func TestPTYOutputOverflowStopsRelay(t *testing.T) {
+	frame := bytes.Repeat([]byte("a"), ptyChunkBytes)
+	fake := newFakePTYExecd(t, func(id string, conn *websocket.Conn) {
+		defer conn.CloseNow()
+		ctx, cancel := context.WithTimeout(context.Background(), ptyTestTimeout)
+		defer cancel()
+		for i := 0; i < 256; i++ {
+			if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
+				return
+			}
+		}
+	})
+	time.Sleep(50 * time.Millisecond)
+	baseline := runtime.NumGoroutine()
+	var mu sync.Mutex
+	var events []any
+	first := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	send := func(v any) error {
+		if m, ok := v.(ptyMessage); ok && m.Type == "pty_output" {
+			once.Do(func() {
+				close(first)
+				<-release
+			})
+		}
+		mu.Lock()
+		events = append(events, v)
+		mu.Unlock()
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := newPTYHub(ctx, fake.dial, send)
+	hub.attach("main")
+	select {
+	case <-first:
+	case <-time.After(ptyTestTimeout):
+		t.Fatal("no pty output")
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for hub.lookup("main") != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("relay not aborted on output overflow")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(release)
+	hub.closeAll()
+	mu.Lock()
+	var gotError, gotExit bool
+	for _, e := range events {
+		switch m := e.(type) {
+		case agent.Event:
+			if m.Type == "error" && strings.Contains(m.Text, "overflow") {
+				gotError = true
+			}
+		case ptyMessage:
+			if m.Type == "pty_exit" && m.ID == "main" {
+				gotExit = true
+			}
+		}
+	}
+	mu.Unlock()
+	if !gotError || !gotExit {
+		t.Fatal("missing overflow error or pty_exit")
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline {
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines = %d, baseline %d", runtime.NumGoroutine(), baseline)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestPTYSendErrorStopsRelay(t *testing.T) {
+	closed := make(chan string, 1)
+	fake := newFakePTYExecd(t, func(id string, conn *websocket.Conn) {
+		defer conn.CloseNow()
+		ctx, cancel := context.WithTimeout(context.Background(), ptyTestTimeout)
+		defer cancel()
+		if err := conn.Write(ctx, websocket.MessageBinary, []byte("hello")); err != nil {
+			return
+		}
+		conn.Read(context.Background())
+		closed <- id
+	})
+	var mu sync.Mutex
+	var events []any
+	send := func(v any) error {
+		if m, ok := v.(ptyMessage); ok && m.Type == "pty_output" {
+			return errors.New("write failed")
+		}
+		mu.Lock()
+		events = append(events, v)
+		mu.Unlock()
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := newPTYHub(ctx, fake.dial, send)
+	hub.attach("main")
+	select {
+	case id := <-closed:
+		if id != "main" {
+			t.Fatalf("closed %q", id)
+		}
+	case <-time.After(ptyTestTimeout):
+		t.Fatal("execd connection not closed on browser write error")
+	}
+	hub.closeAll()
+	mu.Lock()
+	defer mu.Unlock()
+	for _, e := range events {
+		if m, ok := e.(ptyMessage); ok && m.Type == "pty_exit" {
+			t.Fatal("pty_exit sent after browser write error")
+		}
+	}
+}
+
+func TestPTYOutputFloodKeepsWSResponsive(t *testing.T) {
+	frame := bytes.Repeat([]byte("z"), ptyChunkBytes)
+	fake := newFakePTYExecd(t, func(id string, conn *websocket.Conn) {
+		defer conn.CloseNow()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for i := 0; i < 1024; i++ {
+			if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
+				return
+			}
+		}
+		conn.Close(websocket.StatusNormalClosure, "")
+	})
+	ts := newPTYCoreServer(t, fake.dial)
+	client := loginClient(t, ts)
+	sessID := createSession(t, client, ts)
+	conn := dialBrowserWS(t, ts)
+	sendWS(t, conn, clientMessage{Type: "pty_attach", ID: "main"})
+	if id := waitChan(t, fake.dials, "pty dial"); id != "main" {
+		t.Fatalf("dialed %q", id)
+	}
+	start := time.Now()
+	sendWS(t, conn, clientMessage{Type: "prompt_send", SessionID: sessID, Prompt: "hi"})
+	outputs := 0
+	for {
+		ev := readWS(t, conn)
+		if ev.Type == "pty_output" {
+			outputs++
+			continue
+		}
+		if ev.Type == "turn_done" {
+			break
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("turn took %v during pty flood (%d outputs)", elapsed, outputs)
 	}
 }
