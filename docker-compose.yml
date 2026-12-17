@@ -1,0 +1,73 @@
+services:
+  jammy-core:
+    container_name: jammy-core
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.core
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      jammy_egress: {}
+      jammy_internal:
+        ipv4_address: 172.30.0.2
+    volumes:
+      - jammy_data:/data
+      - jammy_ipc:/run/jammy
+    tmpfs:
+      - /tmp
+    environment:
+      JAMMY_PROXY_ADDR: 172.30.0.2:3128
+      JAMMY_INTERNAL_CIDR: 172.30.0.0/24
+      JAMMY_EXEC_SOCKET: /run/jammy/execd.sock
+    depends_on:
+      - jammy-workspace
+
+  jammy-workspace:
+    container_name: jammy-workspace
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.workspace
+    init: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID, KILL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 4g
+    cpus: 2.0
+    pids_limit: 512
+    networks:
+      - jammy_internal
+    environment:
+      HTTP_PROXY: http://172.30.0.2:3128
+      HTTPS_PROXY: http://172.30.0.2:3128
+      http_proxy: http://172.30.0.2:3128
+      https_proxy: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    volumes:
+      - jammy_workspace:/workspace
+      - jammy_ipc:/run/jammy
+
+networks:
+  jammy_egress:
+    driver: bridge
+  jammy_internal:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  jammy_data:
+  jammy_workspace:
+  jammy_ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,noexec,nosuid,nodev

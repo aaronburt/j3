@@ -1,0 +1,159 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	idleTimeout   = 5 * time.Minute
+	dialTimeout   = 20 * time.Second
+	headerTimeout = 60 * time.Second
+)
+
+type Event struct {
+	Host    string
+	Method  string
+	Allowed bool
+}
+
+type Proxy struct {
+	Allowlist   *Allowlist
+	Audit       func(Event)
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+
+	transport *http.Transport
+	once      sync.Once
+}
+
+func (p *Proxy) dial() func(context.Context, string, string) (net.Conn, error) {
+	if p.DialContext != nil {
+		return p.DialContext
+	}
+	return SafeDialContext
+}
+
+func (p *Proxy) init() {
+	p.once.Do(func() {
+		p.transport = &http.Transport{
+			DialContext:           p.dial(),
+			ResponseHeaderTimeout: headerTimeout,
+			IdleConnTimeout:       30 * time.Second,
+			MaxIdleConns:          32,
+		}
+	})
+}
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.init()
+	if r.Method == http.MethodConnect {
+		p.connect(w, r)
+		return
+	}
+	p.forward(w, r)
+}
+
+func hostOnly(hostport string) string {
+	h, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		h = hostport
+	}
+	return strings.ToLower(strings.Trim(h, "[]"))
+}
+
+func (p *Proxy) permit(w http.ResponseWriter, host, method string) bool {
+	allowed := p.Allowlist.Allowed(host)
+	if p.Audit != nil {
+		p.Audit(Event{Host: host, Method: method, Allowed: allowed})
+	}
+	if !allowed {
+		http.Error(w, "domain not allowed: "+host, http.StatusForbidden)
+	}
+	return allowed
+}
+
+func dialStatus(err error) int {
+	if errors.Is(err, ErrBlockedAddress) {
+		return http.StatusForbidden
+	}
+	return http.StatusBadGateway
+}
+
+func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
+	host := hostOnly(r.Host)
+	if !p.permit(w, host, http.MethodConnect) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), dialTimeout)
+	defer cancel()
+	upstream, err := p.dial()(ctx, "tcp", r.Host)
+	if err != nil {
+		http.Error(w, err.Error(), dialStatus(err))
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		upstream.Close()
+		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+		return
+	}
+	client, _, err := hj.Hijack()
+	if err != nil {
+		upstream.Close()
+		return
+	}
+	client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); pipe(upstream, client) }()
+	go func() { defer wg.Done(); pipe(client, upstream) }()
+	wg.Wait()
+	client.Close()
+	upstream.Close()
+}
+
+func pipe(dst, src net.Conn) {
+	buf := make([]byte, 32<<10)
+	for {
+		src.SetReadDeadline(time.Now().Add(idleTimeout))
+		n, err := src.Read(buf)
+		if n > 0 {
+			dst.SetWriteDeadline(time.Now().Add(idleTimeout))
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+	} else {
+		dst.Close()
+	}
+}
+
+func (p *Proxy) forward(w http.ResponseWriter, r *http.Request) {
+	if !r.URL.IsAbs() || (r.URL.Scheme != "http") {
+		http.Error(w, "proxy requests must be absolute http URLs", http.StatusBadRequest)
+		return
+	}
+	if !p.permit(w, hostOnly(r.URL.Host), r.Method) {
+		return
+	}
+	rp := &httputil.ReverseProxy{
+		Rewrite:   func(pr *httputil.ProxyRequest) {},
+		Transport: p.transport,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			http.Error(w, err.Error(), dialStatus(err))
+		},
+	}
+	rp.ServeHTTP(w, r)
+}

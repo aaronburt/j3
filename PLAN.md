@@ -246,8 +246,8 @@ Complete every checkbox and pass the phase's gate before committing; then reset 
 **Phase 1 — Sandbox bridge, egress proxy, Docker hardening**
 - [ ] `internal/ipc/types.go`, both Dockerfiles (placeholder UI dist), `docker-compose.yml`.
 - [ ] `cmd/jammy-execd` (`/health`, `/exec` with group kill + `JAMMY_EXEC_ID` sweep, `/fs/*`, socket `0660` + GID 65532).
-- [ ] `internal/proxy/` with tests (IPv4, IPv6, IPv4-mapped, domain matching).
-- [ ] `internal/execclient/` (with hostile-execd tests) and minimal `cmd/jammy-core` wiring proxy + health.
+- [x] `internal/proxy/` with tests (IPv4, IPv6, IPv4-mapped, domain matching).
+- [x] `internal/execclient/` (with hostile-execd tests) and minimal `cmd/jammy-core` wiring proxy + health.
 - [ ] Gate → `git commit -m "feat: phase 1 sandbox bridge, SSRF-safe egress proxy, 2-container compose"` → reset.
 
 **Phase 2A — Config & store**
