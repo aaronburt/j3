@@ -48,6 +48,9 @@ export type SessionJSON = {
   title: string;
   provider: string;
   model: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
   updated_at: string;
 };
 
