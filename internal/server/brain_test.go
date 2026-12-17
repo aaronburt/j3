@@ -148,6 +148,31 @@ func TestBrainSkills(t *testing.T) {
 	resp.Body.Close()
 }
 
+func TestBrainRoutesRequireAuth(t *testing.T) {
+	ts := newServer(t, &fakeLLM{})
+	cases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/soul", ""},
+		{http.MethodPut, "/api/soul", `{"content":"x"}`},
+		{http.MethodGet, "/api/memory", ""},
+		{http.MethodPut, "/api/memory", `{"content":"x"}`},
+		{http.MethodGet, "/api/skills", ""},
+		{http.MethodGet, "/api/skills/demo", ""},
+		{http.MethodPut, "/api/skills/demo", `{"description":"d","body":"b"}`},
+		{http.MethodDelete, "/api/skills/demo", ""},
+	}
+	for _, tc := range cases {
+		resp := sendJSON(t, http.DefaultClient, tc.method, ts.URL+tc.path, tc.body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s: %d", tc.method, tc.path, resp.StatusCode)
+		}
+	}
+}
+
 func TestBrainSkillTraversalRejected(t *testing.T) {
 	ts := newServer(t, &fakeLLM{})
 	client := loginClient(t, ts)
