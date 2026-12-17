@@ -32,6 +32,8 @@ type Server struct {
 	Allow           *proxy.Allowlist
 	Hub             *Hub
 	Cron            CronControl
+	SyncProviders   func(rc *config.RuntimeConfig) error
+	settingsMu      sync.Mutex
 	Origins         []string
 	AccessToken     string
 	SessionKey      []byte

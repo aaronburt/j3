@@ -180,6 +180,7 @@ func main() {
 		SearxngURL:      cfgEnv.SearxngURL,
 		BrowserCDP:      cfgEnv.BrowserCDP,
 		PTY:             exec.DialPTY,
+		SyncProviders:   llmClient.SyncProviders,
 	}
 	auditHook := func(e proxy.Event) {
 		select {

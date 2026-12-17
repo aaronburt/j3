@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -65,6 +66,8 @@ type Client struct {
 	b       *bifrost.Bifrost
 	cfg     *config.Holder
 	servers []config.MCPServer
+	syncMu  sync.Mutex
+	applied map[string]config.Provider
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
@@ -73,8 +76,64 @@ func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{b: b, cfg: cfg, servers: servers}, nil
+	c := &Client{b: b, cfg: cfg, servers: servers, applied: map[string]config.Provider{}}
+	active, err := b.GetConfiguredProviders()
+	if err != nil {
+		b.Shutdown()
+		return nil, err
+	}
+	rc := cfg.Load()
+	for _, p := range active {
+		if prov, ok := rc.Providers[string(p)]; ok {
+			c.applied[string(p)] = cloneProvider(prov)
+		}
+	}
+	return c, nil
 }
+
+func cloneProvider(p config.Provider) config.Provider {
+	p.Models = append([]string(nil), p.Models...)
+	return p
+}
+
+func sameProvider(a, b config.Provider) bool {
+	return a.Name == b.Name && a.APIKey == b.APIKey && a.BaseURL == b.BaseURL &&
+		slices.Equal(a.Models, b.Models)
+}
+
+func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
+	c.syncMu.Lock()
+	defer c.syncMu.Unlock()
+	if next == nil {
+		return errors.New("runtime config is nil")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.b == nil {
+		return errors.New("llm client is closed")
+	}
+	for name, prov := range next.Providers {
+		if cur, ok := c.applied[name]; ok && sameProvider(cur, prov) {
+			continue
+		}
+		if !schemas.IsKnownProvider(name) {
+			continue
+		}
+		if err := c.b.UpdateProvider(schemas.ModelProvider(name)); err != nil {
+			return fmt.Errorf("sync provider %s: %w", name, err)
+		}
+		c.applied[name] = cloneProvider(prov)
+	}
+	for name := range c.applied {
+		if _, ok := next.Providers[name]; ok {
+			continue
+		}
+		if err := c.b.RemoveProvider(schemas.ModelProvider(name)); err != nil {
+			return fmt.Errorf("remove provider %s: %w", name, err)
+		}
+		delete(c.applied, name)
+	}
+	return nil
 
 func (c *Client) Close() {
 	c.mu.Lock()
