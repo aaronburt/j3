@@ -67,6 +67,10 @@ func TestSessionsMessagesAndFTS(t *testing.T) {
 	if in != 10 || out != 5 || cost != 0.01 {
 		t.Errorf("cost %d %d %v", in, out, cost)
 	}
+	costs, err := s.SessionCosts(ctx)
+	if err != nil || costs["a"].TokensIn != 10 || costs["a"].TokensOut != 5 || costs["a"].CostUSD != 0.01 || costs["b"].TokensIn != 1 {
+		t.Fatalf("costs %+v %v", costs, err)
+	}
 
 	if err := s.DeleteSession(ctx, "a"); err != nil {
 		t.Fatal(err)
