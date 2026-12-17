@@ -86,6 +86,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(1 << 20)
 	defer conn.CloseNow()
 	ctx := r.Context()
 
