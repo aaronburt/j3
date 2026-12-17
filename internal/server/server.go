@@ -31,6 +31,7 @@ type Server struct {
 	BrowserCDP      string
 	Allow           *proxy.Allowlist
 	Hub             *Hub
+	Cron            CronControl
 	Origins         []string
 	AccessToken     string
 	SessionKey      []byte
@@ -97,6 +98,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/skills/{name}", s.putSkill)
 	mux.HandleFunc("DELETE /api/skills/{name}", s.deleteSkill)
 	mux.HandleFunc("PUT /api/mcp", s.putMCP)
+	mux.HandleFunc("GET /api/crons", s.listCrons)
+	mux.HandleFunc("POST /api/crons", s.createCron)
+	mux.HandleFunc("PUT /api/crons/{id}", s.updateCron)
+	mux.HandleFunc("DELETE /api/crons/{id}", s.deleteCron)
+	mux.HandleFunc("POST /api/crons/{id}/run", s.runCron)
 	mux.HandleFunc("GET /ws", s.ws)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

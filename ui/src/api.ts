@@ -13,6 +13,29 @@ export type ChatItem =
 export type AllowEntry = { domain: string; added_by: string };
 export type AuditEntry = { id: number; method: string; domain: string; allowed: boolean; created_at: string };
 export type Cron = { id: string; name: string; prompt: string; schedule: string; last: string; status: string; enabled: boolean };
+export type CronJSON = {
+  id: string;
+  name: string;
+  schedule: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  max_steps: number;
+  enabled: boolean;
+  last_run_at: string | null;
+  last_status: string;
+  last_session_id: string;
+};
+
+export type CronInput = {
+  name: string;
+  schedule: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  max_steps: number;
+  enabled: boolean;
+};
 export type Policy = "auto" | "ask" | "deny";
 export type Provider = { name: string; key: string; state: string };
 export type Container = { name: string; role: string; mem: string };
@@ -235,3 +258,24 @@ export async function updateSkill(name: string, description: string, body: strin
 export async function deleteSkill(name: string): Promise<void> {
   await request<void>("DELETE", `/api/skills/${encodeURIComponent(name)}`);
 }
+
+export async function listCrons(): Promise<CronJSON[]> {
+  return request<CronJSON[]>("GET", "/api/crons");
+}
+
+export async function createCron(input: CronInput): Promise<CronJSON> {
+  return request<CronJSON>("POST", "/api/crons", input);
+}
+
+export async function updateCron(id: string, input: CronInput): Promise<CronJSON> {
+  return request<CronJSON>("PUT", `/api/crons/${encodeURIComponent(id)}`, input);
+}
+
+export async function deleteCron(id: string): Promise<void> {
+  await request<void>("DELETE", `/api/crons/${encodeURIComponent(id)}`);
+}
+
+export async function runCron(id: string): Promise<void> {
+  await request<{ status: string }>("POST", `/api/crons/${encodeURIComponent(id)}/run`);
+}
+

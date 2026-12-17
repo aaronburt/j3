@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import {
   createSession,
   listAudit,
+  listCrons,
   listSessions,
   logout as apiLogout,
   me,
   type AuditEntry,
   type ChatItem,
+  type CronJSON,
   type Page,
   type Session,
   type SessionJSON,
@@ -67,6 +69,7 @@ export function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<AppState>({ sessions: [] });
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [crons, setCrons] = useState<CronJSON[]>([]);
   const [page, setPage] = useState<Page>("chat");
   const [sessionId, setSessionId] = useState("");
   const [terminal, setTerminal] = useState(false);
@@ -75,6 +78,10 @@ export function App() {
 
   const setChatItems = useCallback((id: string, fn: (items: ChatItem[]) => ChatItem[]) => {
     setChats((all) => ({ ...all, [id]: fn(all[id] ?? []) }));
+  }, []);
+
+  const refreshCrons = useCallback(() => {
+    listCrons().then(setCrons, () => {});
   }, []);
 
   useEffect(() => {
@@ -97,6 +104,7 @@ export function App() {
       setAuthed(false);
       setState({ sessions: [] });
       setAudit([]);
+      setCrons([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -135,19 +143,22 @@ export function App() {
     if (!socket) return;
     let cancel = false;
     const off = socket.onEvent((event) => {
-      if (event.type !== "session_updated" && event.type !== "turn_done") return;
-      listSessions().then(
-        (list) => {
-          if (!cancel) setState({ sessions: list.map(toSession) });
-        },
-        () => {},
-      );
+      if (event.type === "session_updated" || event.type === "turn_done") {
+        listSessions().then(
+          (list) => {
+            if (!cancel) setState({ sessions: list.map(toSession) });
+          },
+          () => {},
+        );
+      } else if (event.type === "cron_completed") {
+        refreshCrons();
+      }
     });
     return () => {
       cancel = true;
       off();
     };
-  }, [socket]);
+  }, [socket, refreshCrons]);
 
   useEffect(() => {
     if (!authed) return;
@@ -162,6 +173,11 @@ export function App() {
       cancel = true;
     };
   }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
+    refreshCrons();
+  }, [authed, refreshCrons]);
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
   if (!authed) {
@@ -188,6 +204,7 @@ export function App() {
     setAuthed(false);
     setState({ sessions: [] });
     setAudit([]);
+    setCrons([]);
     setSessionId("");
     setPage("chat");
     setChats({});
@@ -251,7 +268,7 @@ export function App() {
         )}
         {page === "brain" && <Brain />}
         {page === "network" && <Network audit={audit} setAudit={setAudit} />}
-        {page === "crons" && <Crons crons={[]} setEnabled={() => {}} />}
+        {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
         {page === "settings" && (
           <Settings
             flavour={theme.flavour}

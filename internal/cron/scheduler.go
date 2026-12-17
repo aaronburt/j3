@@ -18,6 +18,13 @@ import (
 	"github.com/aaronburt/j3/internal/store"
 )
 
+var scheduleParser = robfig.NewParser(robfig.Minute | robfig.Hour | robfig.Dom | robfig.Month | robfig.Dow)
+
+func ValidSchedule(schedule string) error {
+	_, err := scheduleParser.Parse(schedule)
+	return err
+}
+
 type Runner interface {
 	RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error
 }
@@ -73,7 +80,7 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := robfig.New(robfig.WithParser(robfig.NewParser(robfig.Minute | robfig.Hour | robfig.Dom | robfig.Month | robfig.Dow)))
+	c := robfig.New(robfig.WithParser(scheduleParser))
 	for _, job := range jobs {
 		if !job.Enabled {
 			continue
@@ -122,6 +129,27 @@ func (s *Scheduler) Stop() {
 	case <-done.Done():
 	case <-timer.C:
 	}
+}
+
+func (s *Scheduler) RunNow(id string) error {
+	jobs, err := s.st.ListCrons(context.Background())
+	if err != nil {
+		return err
+	}
+	for _, job := range jobs {
+		if job.ID != id {
+			continue
+		}
+		s.mu.Lock()
+		base := s.base
+		s.mu.Unlock()
+		if base == nil {
+			base = context.Background()
+		}
+		go s.runJob(base, job)
+		return nil
+	}
+	return store.ErrNotFound
 }
 
 func (s *Scheduler) tick(job store.CronJob) {
