@@ -41,6 +41,7 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 - Bases: `gcr.io/distroless/static-debian13:nonroot` (core); `ubuntu:26.04` or `debian:13-slim` (workspace)
 
 **Do NOT build**
+- Custom Dockerfiles, forks or patches for `jammy-search` / `jammy-browser`: use the upstream images with config only
 - Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search` and `jammy-browser`.
 - Postgres, Redis, vector DBs or embeddings (SQLite FTS5 + Markdown only)
 - gRPC, Protobuf, SSH (use JSON/NDJSON HTTP + WS over the Unix socket)
@@ -227,8 +228,8 @@ CREATE TABLE settings (
 - `Dockerfile.workspace`: `golang:1.27-bookworm` (execd) → `ubuntu:26.04` + `ca-certificates curl git ripgrep fd-find jq python3 python3-venv build-essential`.
 - `jammy-core`: `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `127.0.0.1:8080:8080`, `mem_limit: 512m`, `pids_limit: 128`, networks `[jammy_egress, jammy_internal]` with static `ipv4_address: 172.30.0.2` on `jammy_internal`, volumes `jammy_data:/data`, `jammy_ipc:/run/jammy`.
 - `jammy-workspace`: `init: true`, `cap_drop: [ALL]` + `cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID, KILL]`, `no-new-privileges`, `mem_limit: 4g`, `cpus: 2.0`, `pids_limit: 512`, network `jammy_internal` ONLY, `HTTP_PROXY`/`HTTPS_PROXY=http://172.30.0.2:3128`, volumes `jammy_workspace:/workspace`, `jammy_ipc:/run/jammy`.
-- `jammy-search`: stock `searxng/searxng` image, `cap_drop: [ALL]`, `no-new-privileges`, `mem_limit: 512m`, no published ports, network `jammy_egress` only (core reaches it by name). `docker/searxng/settings.yml` enables the `json` format, disables the limiter, and sets a random `secret_key`.
-- `jammy-browser`: `chromedp/headless-shell`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only` with `tmpfs` `/tmp`, `shm_size: 256m`, `mem_limit: 1g`, `pids_limit: 256`, network `jammy_browser` ONLY with static `ipv4_address: 172.31.0.3`, Chromium started with `--proxy-server=http://172.31.0.2:3129 --no-sandbox` (the locked-down container is the sandbox), remote debugging listening on `172.31.0.3:9222`. No volumes.
+- `jammy-search`: unmodified `searxng/searxng` image pinned to a version tag (no Dockerfile), `cap_drop: [ALL]`, `no-new-privileges`, `mem_limit: 512m`, no published ports, network `jammy_egress` only (core reaches it by name). a bind-mounted `docker/searxng/settings.yml` (the only thing we own) enables the `json` format, disables the limiter, and sets a random `secret_key`.
+- `jammy-browser`: unmodified `chromedp/headless-shell` image pinned to a version tag (no Dockerfile; configured only through compose `command` flags), `cap_drop: [ALL]`, `no-new-privileges`, `read_only` with `tmpfs` `/tmp`, `shm_size: 256m`, `mem_limit: 1g`, `pids_limit: 256`, network `jammy_browser` ONLY with static `ipv4_address: 172.31.0.3`, Chromium started with `--proxy-server=http://172.31.0.2:3129 --no-sandbox` (the locked-down container is the sandbox), remote debugging listening on `172.31.0.3:9222`. No volumes.
 - `jammy_browser`: bridge, `internal: true`, subnet `172.31.0.0/24`; core joins it at `172.31.0.2`. `JAMMY_INTERNAL_CIDR` covers both `172.30.0.0/24` and `172.31.0.0/24`.
 - `jammy_ipc`: `tmpfs` (`size=1m,noexec,nosuid,nodev`). `jammy_internal`: bridge, `internal: true`, subnet `172.30.0.0/24`.
 
