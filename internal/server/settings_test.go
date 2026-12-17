@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aaronburt/j3/internal/agent"
@@ -49,26 +52,34 @@ func newSettingsServer(t *testing.T, rc *config.RuntimeConfig) (*httptest.Server
 	return ts, srv
 }
 
-func doJSON(t *testing.T, client *http.Client, method, url, body string) (int, []byte) {
-	t.Helper()
+func sendJSON(client *http.Client, method, url, body string) (int, []byte, error) {
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
 	req, err := http.NewRequest(method, url, reader)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(resp.Body)
 	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, out, nil
+}
+
+func doJSON(t *testing.T, client *http.Client, method, url, body string) (int, []byte) {
+	t.Helper()
+	status, out, err := sendJSON(client, method, url, body)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, out
+	return status, out
 }
 
 func settingsFixture() *config.RuntimeConfig {
@@ -100,9 +111,11 @@ func TestKeyHint(t *testing.T) {
 		{"", ""},
 		{"a", "••••"},
 		{"abcd", "••••"},
-		{"abcde", "••••bcde"},
+		{"abcde", "••••"},
+		{"123456789012", "••••"},
+		{"1234567890123", "••••0123"},
 		{"sk-live-secret-1234563f9a", "••••3f9a"},
-		{"ключ-1234", "••••1234"},
+		{"ключ-1234-секрет-5678", "••••5678"},
 	}
 	for _, tc := range cases {
 		if got := keyHint(tc.key); got != tc.want {
@@ -393,12 +406,43 @@ func TestSettingsCopyOnWrite(t *testing.T) {
 	}
 }
 
+func TestProviderNameValidation(t *testing.T) {
+	valid := []string{"openai", "opencode-go", "a.b_c-1", strings.Repeat("a", 64), "ключ"}
+	for _, name := range valid {
+		if !validProviderName(name) {
+			t.Errorf("%q should be valid", name)
+		}
+	}
+	invalid := []string{"", " ", "a b", "a\tb", "a\nb", "a/b", "a\u00a0b", strings.Repeat("a", 65)}
+	for _, name := range invalid {
+		if validProviderName(name) {
+			t.Errorf("%q should be invalid", name)
+		}
+	}
+
+	ts, srv := newSettingsServer(t, settingsFixture())
+	client := loginClient(t, ts)
+	before := srv.Config.Load()
+	for _, name := range []string{"a b", "a\tb", strings.Repeat("a", 65)} {
+		encoded := url.PathEscape(name)
+		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+			status, body := doJSON(t, client, method, ts.URL+"/api/providers/"+encoded, `{"api_key":"sk-should-not-save-1234"}`)
+			if status != http.StatusBadRequest {
+				t.Fatalf("%s %q: status %d %s", method, name, status, body)
+			}
+		}
+	}
+	if srv.Config.Load() != before {
+		t.Fatal("invalid provider name mutated config")
+	}
+}
+
 func TestProviderEndpoints(t *testing.T) {
 	ctx := context.Background()
 	ts, srv := newSettingsServer(t, settingsFixture())
 	client := loginClient(t, ts)
 
-	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", `{"api_key":"sk-local-secret-3333","base_url":"http://127.0.0.1:11434/v1","models":["llama3","qwen"]}`)
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/ollama", `{"api_key":"sk-local-secret-3333","base_url":"http://127.0.0.1:11434/v1","models":["llama3","qwen"]}`)
 	if status != http.StatusOK {
 		t.Fatalf("create status %d %s", status, body)
 	}
@@ -409,13 +453,13 @@ func TestProviderEndpoints(t *testing.T) {
 	if err := json.Unmarshal(body, &resp); err != nil {
 		t.Fatal(err)
 	}
-	local := srv.Config.Load().Providers["local"]
-	if local.Name != "local" || local.APIKey != "sk-local-secret-3333" || local.BaseURL != "http://127.0.0.1:11434/v1" || !reflect.DeepEqual(local.Models, []string{"llama3", "qwen"}) {
+	local := srv.Config.Load().Providers["ollama"]
+	if local.Name != "ollama" || local.APIKey != "sk-local-secret-3333" || local.BaseURL != "http://127.0.0.1:11434/v1" || !reflect.DeepEqual(local.Models, []string{"llama3", "qwen"}) {
 		t.Fatalf("created provider %+v", local)
 	}
 	var localJSON *providerJSON
 	for i := range resp.Providers {
-		if resp.Providers[i].Name == "local" {
+		if resp.Providers[i].Name == "ollama" {
 			localJSON = &resp.Providers[i]
 		}
 	}
@@ -423,45 +467,45 @@ func TestProviderEndpoints(t *testing.T) {
 		t.Fatalf("provider json %+v", resp.Providers)
 	}
 
-	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", `{"base_url":"https://example.com/v1"}`)
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/ollama", `{"base_url":"https://example.com/v1"}`)
 	if status != http.StatusOK {
 		t.Fatalf("update status %d %s", status, body)
 	}
-	local = srv.Config.Load().Providers["local"]
+	local = srv.Config.Load().Providers["ollama"]
 	if local.APIKey != "sk-local-secret-3333" || local.BaseURL != "https://example.com/v1" || !reflect.DeepEqual(local.Models, []string{"llama3", "qwen"}) {
 		t.Fatalf("updated provider %+v", local)
 	}
 
-	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", `{"api_key":"sk-local-rotated-9999"}`)
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/ollama", `{"api_key":"sk-local-rotated-9999"}`)
 	if status != http.StatusOK || strings.Contains(string(body), "sk-local-rotated-9999") {
 		t.Fatalf("rotate status %d %s", status, body)
 	}
-	local = srv.Config.Load().Providers["local"]
+	local = srv.Config.Load().Providers["ollama"]
 	if local.APIKey != "sk-local-rotated-9999" || local.BaseURL != "https://example.com/v1" {
 		t.Fatalf("rotated provider %+v", local)
 	}
 
 	for _, bad := range []string{`{"base_url":"ftp://example.com"}`, `{"base_url":"not a url"}`, `{"base_url":"https://"}`, `{`} {
-		status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", bad)
+		status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/ollama", bad)
 		if status != http.StatusBadRequest {
 			t.Fatalf("bad body %s: status %d %s", bad, status, body)
 		}
 	}
-	local = srv.Config.Load().Providers["local"]
+	local = srv.Config.Load().Providers["ollama"]
 	if local.BaseURL != "https://example.com/v1" || local.APIKey != "sk-local-rotated-9999" {
 		t.Fatalf("invalid update mutated provider %+v", local)
 	}
 
-	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"default_provider":"local","fallbacks":["local/llama3","openai/gpt-4o"]}`)
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"default_provider":"ollama","fallbacks":["ollama/llama3","openai/gpt-4o"]}`)
 	if status != http.StatusOK {
 		t.Fatalf("default status %d %s", status, body)
 	}
-	status, body = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/local", "")
+	status, body = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/ollama", "")
 	if status != http.StatusOK {
 		t.Fatalf("delete status %d %s", status, body)
 	}
 	after := srv.Config.Load()
-	if _, ok := after.Providers["local"]; ok || after.DefaultProvider != "" || !reflect.DeepEqual(after.Fallbacks, []string{"openai/gpt-4o"}) {
+	if _, ok := after.Providers["ollama"]; ok || after.DefaultProvider != "" || !reflect.DeepEqual(after.Fallbacks, []string{"openai/gpt-4o"}) {
 		t.Fatalf("after delete %+v", after)
 	}
 	if _, ok := after.Providers["openai"]; !ok {
@@ -471,16 +515,114 @@ func TestProviderEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(persisted, after) {
+	if !reflect.DeepEqual(settingsFrom(persisted), settingsFrom(after)) {
 		t.Fatalf("persisted %+v holder %+v", persisted, after)
 	}
-	status, _ = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/local", "")
+	status, _ = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/ollama", "")
 	if status != http.StatusNotFound {
 		t.Fatalf("second delete status %d", status)
 	}
 	status, _ = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/missing", "")
 	if status != http.StatusNotFound {
 		t.Fatalf("missing delete status %d", status)
+	}
+}
+
+func TestSettingsMutationsSerialized(t *testing.T) {
+	ts, srv := newSettingsServer(t, settingsFixture())
+	client := loginClient(t, ts)
+	const workers = 12
+	var wg sync.WaitGroup
+	errs := make(chan string, workers)
+	for i := range workers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			name := fmt.Sprintf("p%d", i)
+			status, body, err := sendJSON(client, http.MethodPut, ts.URL+"/api/providers/"+name, `{"api_key":"sk-parallel-key-0000000000","models":["m"]}`)
+			if err != nil {
+				errs <- fmt.Sprintf("%s: %v", name, err)
+				return
+			}
+			if status != http.StatusOK {
+				errs <- fmt.Sprintf("%s: status %d %s", name, status, body)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+	current := srv.Config.Load()
+	if len(current.Providers) != 2+workers {
+		t.Fatalf("providers %d", len(current.Providers))
+	}
+	for i := range workers {
+		name := fmt.Sprintf("p%d", i)
+		if _, ok := current.Providers[name]; !ok {
+			t.Fatalf("lost provider %s", name)
+		}
+	}
+	persisted, err := config.Load(context.Background(), srv.Store, srv.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(settingsFrom(persisted), settingsFrom(current)) {
+		t.Fatalf("persisted %+v holder %+v", persisted, current)
+	}
+}
+
+func TestSettingsSyncHookAndRollback(t *testing.T) {
+	ctx := context.Background()
+	ts, srv := newSettingsServer(t, settingsFixture())
+	client := loginClient(t, ts)
+	var calls []*config.RuntimeConfig
+	failNext := false
+	srv.SyncProviders = func(rc *config.RuntimeConfig) error {
+		calls = append(calls, rc)
+		if failNext {
+			failNext = false
+			return errors.New("sync failed")
+		}
+		return nil
+	}
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/gemini", `{"api_key":"sk-gemini-1234567890"}`)
+	if status != http.StatusOK {
+		t.Fatalf("create status %d %s", status, body)
+	}
+	if len(calls) != 1 || calls[0] != srv.Config.Load() {
+		t.Fatalf("sync calls %d", len(calls))
+	}
+	if _, ok := calls[0].Providers["gemini"]; !ok {
+		t.Fatalf("sync config missing provider %+v", calls[0])
+	}
+	status, body = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/gemini", "")
+	if status != http.StatusOK || len(calls) != 2 {
+		t.Fatalf("delete status %d calls %d body %s", status, len(calls), body)
+	}
+	if _, ok := calls[1].Providers["gemini"]; ok {
+		t.Fatal("sync config still has deleted provider")
+	}
+
+	old := srv.Config.Load()
+	failNext = true
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"max_steps":20}`)
+	if status != http.StatusInternalServerError || !strings.Contains(string(body), "sync failed") {
+		t.Fatalf("failed sync status %d %s", status, body)
+	}
+	if srv.Config.Load() != old {
+		t.Fatal("holder not restored after sync failure")
+	}
+	if len(calls) != 4 || calls[2].MaxSteps != 20 || calls[3] != old {
+		t.Fatalf("rollback calls %d", len(calls))
+	}
+	persisted, err := config.Load(ctx, srv.Store, srv.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(settingsFrom(persisted), settingsFrom(old)) {
+		t.Fatalf("persisted %+v old %+v", persisted, old)
 	}
 }
 

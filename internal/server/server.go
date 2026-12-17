@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -24,6 +25,8 @@ type Server struct {
 	Config          *config.Holder
 	Cipher          *config.Cipher
 	WorkspaceHealth func(ctx context.Context) (ipc.HealthResponse, error)
+	SyncProviders   func(rc *config.RuntimeConfig) error
+	settingsMu      sync.Mutex
 	Origins         []string
 	AccessToken     string
 	SessionKey      []byte
