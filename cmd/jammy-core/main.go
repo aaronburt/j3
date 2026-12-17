@@ -112,6 +112,7 @@ func main() {
 		SessionKey:  sessionKey[:],
 	}
 	scheduler := cron.New(db, srv.Agent, runtime, srv.Hub.Publish)
+	srv.Cron = scheduler
 	if err := scheduler.Start(ctx); err != nil {
 		log.Fatal(err)
 	}

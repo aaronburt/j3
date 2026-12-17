@@ -1,5 +1,15 @@
-import { useEffect, useState } from "react";
-import { createSession, listSessions, logout as apiLogout, me, type Page, type Session, type SessionJSON } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import {
+  createSession,
+  listCrons,
+  listSessions,
+  logout as apiLogout,
+  me,
+  type CronJSON,
+  type Page,
+  type Session,
+  type SessionJSON,
+} from "./api";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { Crons } from "./Crons";
@@ -50,6 +60,7 @@ export function App() {
   const theme = useTheme();
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<AppState>({ sessions: [] });
+  const [crons, setCrons] = useState<CronJSON[]>([]);
   const [page, setPage] = useState<Page>("chat");
   const [sessionId, setSessionId] = useState("");
   const [terminal, setTerminal] = useState(false);
@@ -95,6 +106,30 @@ export function App() {
       cancel = true;
     };
   }, [authed]);
+
+  const refreshCrons = useCallback(() => {
+    listCrons().then(setCrons, () => {});
+  }, []);
+
+  useEffect(() => {
+    if (!authed) return;
+    refreshCrons();
+  }, [authed, refreshCrons]);
+
+  useEffect(() => {
+    if (!authed) return;
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") return;
+      try {
+        const msg: unknown = JSON.parse(ev.data);
+        if (typeof msg === "object" && msg !== null && "type" in msg && msg.type === "cron_completed") refreshCrons();
+      } catch {
+      }
+    };
+    return () => ws.close();
+  }, [authed, refreshCrons]);
 
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
@@ -181,7 +216,7 @@ export function App() {
         {page === "network" && (
           <Network allow={[]} audit={[]} addDomain={() => {}} removeDomain={() => {}} />
         )}
-        {page === "crons" && <Crons crons={[]} setEnabled={() => {}} />}
+        {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
         {page === "settings" && (
           <Settings
             snap={{ providers: [], fallback: "", policies: {}, containers: [] }}

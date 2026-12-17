@@ -56,6 +56,52 @@ func getCron(t *testing.T, st *store.Store, id string) store.CronJob {
 	return store.CronJob{}
 }
 
+func TestValidSchedule(t *testing.T) {
+	if err := ValidSchedule("0 9 * * *"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "* * * *", "not a schedule", "@every 1m"} {
+		if err := ValidSchedule(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestRunNow(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan struct{}, 1)
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		if prompt != "say hi" || maxSteps != 7 {
+			t.Errorf("runner got prompt=%q steps=%d", prompt, maxSteps)
+		}
+		ran <- struct{}{}
+		return nil
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	if err := s.RunNow("j1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunNow did not run job")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for getCron(t, st, "j1").LastStatus != "ok" {
+		if time.Now().After(deadline) {
+			t.Fatal("RunNow did not record status")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := s.RunNow("missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing RunNow error = %v", err)
+	}
+}
+
 func TestRunJobOK(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)

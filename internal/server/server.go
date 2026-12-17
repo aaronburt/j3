@@ -24,6 +24,7 @@ type Server struct {
 	Config      *config.Holder
 	Allow       *proxy.Allowlist
 	Hub         *Hub
+	Cron        CronControl
 	Origins     []string
 	AccessToken string
 	SessionKey  []byte
@@ -69,6 +70,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)
 	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
 	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
+	mux.HandleFunc("GET /api/crons", s.listCrons)
+	mux.HandleFunc("POST /api/crons", s.createCron)
+	mux.HandleFunc("PUT /api/crons/{id}", s.updateCron)
+	mux.HandleFunc("DELETE /api/crons/{id}", s.deleteCron)
+	mux.HandleFunc("POST /api/crons/{id}/run", s.runCron)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }
