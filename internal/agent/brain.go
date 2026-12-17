@@ -258,6 +258,8 @@ func (b *Brain) Skill(name string) (Skill, string, error) {
 	if !validSkillName(name) {
 		return Skill{}, "", ErrInvalidSkillName
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	data, err := os.ReadFile(b.skillPath(name))
 	if err != nil {
 		return Skill{}, "", err
