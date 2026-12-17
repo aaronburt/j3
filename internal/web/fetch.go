@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/network"
@@ -41,7 +42,7 @@ const challengeProbeJS = `(() => {
 })()`
 
 var (
-	closingTag = regexp.MustCompile(`(?i)</untrusted_web_content>`)
+	closingTag = regexp.MustCompile(`(?i)</untrusted_web_content\s*>`)
 	iframeTag  = regexp.MustCompile(`(?i)<iframe\b[^>]*>`)
 	srcAttr    = regexp.MustCompile(`(?i)\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
 	urlEscaper = strings.NewReplacer(`"`, "&quot;", `<`, "&lt;", `>`, "&gt;")
@@ -224,8 +225,16 @@ func truncate(s string) string {
 	if len(s) <= headBytes+tailBytes {
 		return s
 	}
-	omitted := len(s) - headBytes - tailBytes
-	return s[:headBytes] + fmt.Sprintf("\n… %d bytes omitted …\n", omitted) + s[len(s)-tailBytes:]
+	headEnd := headBytes
+	for headEnd > 0 && !utf8.RuneStart(s[headEnd]) {
+		headEnd--
+	}
+	tailStart := len(s) - tailBytes
+	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
+		tailStart++
+	}
+	omitted := tailStart - headEnd
+	return s[:headEnd] + fmt.Sprintf("\n… %d bytes omitted …\n", omitted) + s[tailStart:]
 }
 
 func escapeUntrusted(s string) string {
