@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ApiError,
   deleteProvider,
@@ -57,18 +57,15 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
-
-  const resetDrafts = (s: SettingsJSON) => {
-    setFallbacksDraft(s.fallbacks.join(", "));
-    setDefaultProviderDraft(s.default_provider);
-    setDefaultModelDraft(s.default_model);
-  };
+  const settingsRef = useRef<SettingsJSON | null>(null);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let cancel = false;
     getSettings().then(
       (s) => {
         if (cancel) return;
+        settingsRef.current = s;
         setSettings(s);
         setFallbacksDraft(s.fallbacks.join(", "));
         setDefaultProviderDraft(s.default_provider);
@@ -91,18 +88,28 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
     };
   }, []);
 
-  const mutate = async (call: () => Promise<SettingsJSON>): Promise<boolean> => {
-    setError("");
-    try {
-      const next = await call();
-      setSettings(next);
-      resetDrafts(next);
-      return true;
-    } catch (err) {
-      setError(reason(err, "request failed"));
-      if (settings) resetDrafts(settings);
-      return false;
-    }
+  const mutate = (
+    call: () => Promise<SettingsJSON>,
+    onSuccess?: (next: SettingsJSON, prev: SettingsJSON | null) => void,
+    onError?: (prev: SettingsJSON | null) => void,
+  ): Promise<boolean> => {
+    const run = queueRef.current.then(async () => {
+      const prev = settingsRef.current;
+      setError("");
+      try {
+        const next = await call();
+        settingsRef.current = next;
+        setSettings(next);
+        onSuccess?.(next, prev);
+        return true;
+      } catch (err) {
+        setError(reason(err, "request failed"));
+        onError?.(prev);
+        return false;
+      }
+    });
+    queueRef.current = run.then(() => undefined);
+    return run;
   };
 
   if (!settings) {
@@ -122,31 +129,47 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
   ];
 
   const saveFallbacks = () => {
-    const fallbacks = fallbacksDraft
+    const draft = fallbacksDraft;
+    const fallbacks = draft
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean);
     if (fallbacks.length === settings.fallbacks.length && fallbacks.every((f, i) => f === settings.fallbacks[i])) return;
-    void mutate(() => putSettings({ fallbacks }));
+    void mutate(
+      () => putSettings({ fallbacks }),
+      (next) => setFallbacksDraft((cur) => (cur === draft ? next.fallbacks.join(", ") : cur)),
+      (prev) => setFallbacksDraft((cur) => (cur === draft ? (prev?.fallbacks.join(", ") ?? cur) : cur)),
+    );
   };
 
   const saveDefaultProvider = () => {
-    const value = defaultProviderDraft.trim();
+    const draft = defaultProviderDraft;
+    const value = draft.trim();
     if (value === settings.default_provider) return;
-    void mutate(() => putSettings({ default_provider: value }));
+    void mutate(
+      () => putSettings({ default_provider: value }),
+      (next) => setDefaultProviderDraft((cur) => (cur === draft ? next.default_provider : cur)),
+      (prev) => setDefaultProviderDraft((cur) => (cur === draft ? (prev?.default_provider ?? cur) : cur)),
+    );
   };
 
   const saveDefaultModel = () => {
-    const value = defaultModelDraft.trim();
+    const draft = defaultModelDraft;
+    const value = draft.trim();
     if (value === settings.default_model) return;
-    void mutate(() => putSettings({ default_model: value }));
+    void mutate(
+      () => putSettings({ default_model: value }),
+      (next) => setDefaultModelDraft((cur) => (cur === draft ? next.default_model : cur)),
+      (prev) => setDefaultModelDraft((cur) => (cur === draft ? (prev?.default_model ?? cur) : cur)),
+    );
   };
 
   const saveProvider = async () => {
     const name = provName.trim();
     if (!name || busy) return;
     const body: ProviderUpdate = {};
-    if (provKey) body.api_key = provKey;
+    const key = provKey.trim();
+    if (key) body.api_key = key;
     const base = provBase.trim();
     if (base) body.base_url = base;
     setBusy(true);
@@ -158,11 +181,20 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
   const removeProvider = (name: string) => {
     if (busy) return;
     setBusy(true);
-    void mutate(() => deleteProvider(name)).finally(() => setBusy(false));
+    void mutate(
+      () => deleteProvider(name),
+      (next, prev) => {
+        setDefaultProviderDraft((cur) => (cur === prev?.default_provider ? next.default_provider : cur));
+        setFallbacksDraft((cur) => (cur === (prev?.fallbacks.join(", ") ?? "") ? next.fallbacks.join(", ") : cur));
+      },
+    ).finally(() => setBusy(false));
   };
 
   const setApproval = (tool: string, mode: Policy) => {
-    void mutate(() => putSettings({ approvals: { ...settings.approvals, [tool]: mode } }));
+    void mutate(() => {
+      const current = settingsRef.current?.approvals ?? {};
+      return putSettings({ approvals: { ...current, [tool]: mode } });
+    });
   };
 
   return (
@@ -311,16 +343,16 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
               <span className="ml-auto font-mono text-xs sm:ml-0">{status.core || "unknown"}</span>
             </Row>
             <Row>
-              <span className={cx("size-2 rounded-full", status.workspace ? "bg-ok" : "bg-err")} />
+              <span className={cx("size-2 rounded-full", status.workspace?.status === "ok" ? "bg-ok" : "bg-err")} />
               <span className="min-w-32 font-mono font-semibold">jammy-workspace</span>
               <span className="hidden flex-1 text-[13px] text-muted sm:block">sandbox</span>
               <span
                 className={cx(
                   "ml-auto max-w-[60%] break-words text-right font-mono text-xs sm:ml-0",
-                  !status.workspace && "text-err",
+                  status.workspace?.status !== "ok" && "text-err",
                 )}
               >
-                {status.workspace ? status.workspace.status || "ok" : status.workspace_error || "unavailable"}
+                {status.workspace ? status.workspace.status || "unknown" : status.workspace_error || "unavailable"}
               </span>
             </Row>
             <Row>
