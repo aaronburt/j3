@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/aaronburt/j3/internal/ipc"
 	"github.com/coder/websocket"
@@ -18,21 +19,36 @@ import (
 )
 
 const (
-	ptyRingBytes    = 64 << 10
-	ptyFrameBytes   = 16 << 10
-	maxPTYSessions  = 4
-	ptyDefaultCols  = 80
-	ptyDefaultRows  = 24
-	ptyMinDimension = 1
-	ptyMaxDimension = 500
-	ptyWriteTimeout = 5 * time.Second
-	ptyReadBufBytes = 32 << 10
+	ptyRingBytes        = 64 << 10
+	ptyFrameBytes       = 16 << 10
+	ptyReadLimitBytes   = 128 << 10
+	ptyOutQueue         = 64
+	maxPTYSessions      = 4
+	ptyDefaultCols      = 80
+	ptyDefaultRows      = 24
+	ptyMinDimension     = 1
+	ptyMaxDimension     = 500
+	ptyWriteTimeout     = 5 * time.Second
+	ptyReadBufBytes     = 32 << 10
+	ptyReadPollInterval = 100 * time.Millisecond
+	ptyExitDrainTimeout = 250 * time.Millisecond
+	ptySelectMaxFD      = 1024
 )
 
 var (
 	ptyIDPattern   = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
 	errTooManyPTYs = errors.New("too many pty sessions")
 )
+
+func defaultPTYDir() string {
+	if info, err := os.Stat(defaultCwd); err == nil && info.IsDir() {
+		return defaultCwd
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		return wd
+	}
+	return "."
+}
 
 type ringBuffer struct {
 	buf []byte
@@ -62,6 +78,25 @@ func (r *ringBuffer) Bytes() []byte {
 	return r.buf
 }
 
+type ptyOut struct {
+	data []byte
+	done bool
+}
+
+type ptyAttachment struct {
+	conn   *websocket.Conn
+	out    chan ptyOut
+	stop   chan struct{}
+	prefix []byte
+	once   sync.Once
+}
+
+func (a *ptyAttachment) stopWriter() {
+	a.once.Do(func() {
+		close(a.stop)
+	})
+}
+
 type ptySession struct {
 	id   string
 	ptmx *os.File
@@ -70,17 +105,30 @@ type ptySession struct {
 	wait chan struct{}
 
 	mu       sync.Mutex
-	attached *websocket.Conn
+	attached *ptyAttachment
 	exited   bool
 }
 
 type ptyRegistry struct {
 	mu       sync.Mutex
 	sessions map[string]*ptySession
+	dir      string
 }
 
-func newPTYRegistry() *ptyRegistry {
-	return &ptyRegistry{sessions: map[string]*ptySession{}}
+func newPTYRegistry(dir string) *ptyRegistry {
+	return &ptyRegistry{sessions: map[string]*ptySession{}, dir: dir}
+}
+
+func (r *ptyRegistry) checkCapacity(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.sessions[id]; ok {
+		return nil
+	}
+	if len(r.sessions) >= maxPTYSessions {
+		return errTooManyPTYs
+	}
+	return nil
 }
 
 func (r *ptyRegistry) getOrStart(id string) (*ptySession, error) {
@@ -98,7 +146,7 @@ func (r *ptyRegistry) getOrStart(id string) (*ptySession, error) {
 	if len(r.sessions) >= maxPTYSessions {
 		return nil, errTooManyPTYs
 	}
-	s, err := startPTY(id, r)
+	s, err := startPTY(id, r.dir, r)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +169,12 @@ func (r *ptyRegistry) killAll() {
 	r.mu.Unlock()
 	for _, s := range sessions {
 		syscall.Kill(-s.pgid, syscall.SIGKILL)
-		s.ptmx.Close()
 	}
 }
 
-func startPTY(id string, r *ptyRegistry) (*ptySession, error) {
+func startPTY(id, dir string, r *ptyRegistry) (*ptySession, error) {
 	cmd := exec.Command("bash", "-l")
-	cmd.Dir = defaultCwd
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: ptyDefaultRows, Cols: ptyDefaultCols})
 	if err != nil {
@@ -148,9 +195,55 @@ func startPTY(id string, r *ptyRegistry) (*ptySession, error) {
 	return s, nil
 }
 
+func fdReadable(fd int, timeout time.Duration) (bool, error) {
+	if fd < 0 || fd >= ptySelectMaxFD {
+		return false, syscall.EBADF
+	}
+	var set syscall.FdSet
+	wordBits := 8 * int(unsafe.Sizeof(uintptr(0)))
+	wordSize := int(unsafe.Sizeof(uintptr(0)))
+	words := unsafe.Slice((*uintptr)(unsafe.Pointer(&set.Bits[0])), int(unsafe.Sizeof(set.Bits))/wordSize)
+	words[fd/wordBits] |= 1 << (uint(fd) % uint(wordBits))
+	tv := syscall.NsecToTimeval(timeout.Nanoseconds())
+	n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
+	if err != nil {
+		if errors.Is(err, syscall.EINTR) {
+			return false, nil
+		}
+		return false, err
+	}
+	return n > 0, nil
+}
+
 func (s *ptySession) pump(r *ptyRegistry) {
 	buf := make([]byte, ptyReadBufBytes)
+	fd := int(s.ptmx.Fd())
+	var drainDeadline time.Time
 	for {
+		select {
+		case <-s.wait:
+			if drainDeadline.IsZero() {
+				drainDeadline = time.Now().Add(ptyExitDrainTimeout)
+			}
+		default:
+		}
+		timeout := ptyReadPollInterval
+		if !drainDeadline.IsZero() {
+			if time.Until(drainDeadline) <= 0 {
+				break
+			}
+			timeout = 0
+		}
+		ready, err := fdReadable(fd, timeout)
+		if err != nil {
+			break
+		}
+		if !ready {
+			if !drainDeadline.IsZero() {
+				break
+			}
+			continue
+		}
 		n, err := s.ptmx.Read(buf)
 		if n > 0 {
 			r.broadcast(s, buf[:n])
@@ -164,18 +257,22 @@ func (s *ptySession) pump(r *ptyRegistry) {
 }
 
 func (r *ptyRegistry) broadcast(s *ptySession, p []byte) {
-	var dead *websocket.Conn
+	var dead *ptyAttachment
 	s.mu.Lock()
 	s.ring.Write(p)
-	if s.attached != nil {
-		if err := writeChunks(s.attached, p); err != nil {
-			dead = s.attached
+	if a := s.attached; a != nil {
+		msg := append([]byte(nil), p...)
+		select {
+		case a.out <- ptyOut{data: msg}:
+		default:
 			s.attached = nil
+			dead = a
 		}
 	}
 	s.mu.Unlock()
 	if dead != nil {
-		dead.CloseNow()
+		dead.stopWriter()
+		dead.conn.CloseNow()
 	}
 }
 
@@ -186,38 +283,71 @@ func (r *ptyRegistry) finish(s *ptySession) {
 	}
 	s.mu.Lock()
 	s.exited = true
-	conn := s.attached
+	a := s.attached
 	s.attached = nil
 	s.mu.Unlock()
 	r.mu.Unlock()
 	s.ptmx.Close()
-	if conn != nil {
-		conn.Close(websocket.StatusNormalClosure, "session exited")
+	if a == nil {
+		return
+	}
+	select {
+	case a.out <- ptyOut{done: true}:
+	default:
+		a.stopWriter()
+		a.conn.CloseNow()
 	}
 }
 
-func (s *ptySession) attach(conn *websocket.Conn) (*websocket.Conn, bool) {
+func (s *ptySession) attach(conn *websocket.Conn) (*ptyAttachment, *ptyAttachment, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.exited {
-		return nil, false
+		return nil, nil, false
 	}
-	if buf := s.ring.Bytes(); len(buf) > 0 {
-		if err := writeChunks(conn, buf); err != nil {
-			return nil, false
-		}
+	snapshot := append([]byte(nil), s.ring.Bytes()...)
+	a := &ptyAttachment{
+		conn:   conn,
+		out:    make(chan ptyOut, ptyOutQueue),
+		stop:   make(chan struct{}),
+		prefix: snapshot,
 	}
 	old := s.attached
-	s.attached = conn
-	return old, true
+	s.attached = a
+	return a, old, true
 }
 
-func (s *ptySession) detach(conn *websocket.Conn) {
+func (s *ptySession) detach(a *ptyAttachment) {
 	s.mu.Lock()
-	if s.attached == conn {
+	if s.attached == a {
 		s.attached = nil
 	}
 	s.mu.Unlock()
+}
+
+func (s *ptySession) writeLoop(a *ptyAttachment) {
+	defer s.detach(a)
+	if len(a.prefix) > 0 {
+		if err := writeChunks(a.conn, a.prefix); err != nil {
+			a.conn.CloseNow()
+			return
+		}
+	}
+	for {
+		select {
+		case msg := <-a.out:
+			if msg.done {
+				a.conn.Close(websocket.StatusNormalClosure, "session exited")
+				return
+			}
+			if err := writeChunks(a.conn, msg.data); err != nil {
+				a.conn.CloseNow()
+				return
+			}
+		case <-a.stop:
+			return
+		}
+	}
 }
 
 func writeChunks(conn *websocket.Conn, data []byte) error {
@@ -246,13 +376,8 @@ func (d *daemon) pty(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ipc.ErrorResponse{Error: "invalid pty id"})
 		return
 	}
-	s, err := d.ptys.getOrStart(id)
-	if err != nil {
-		if errors.Is(err, errTooManyPTYs) {
-			writeJSON(w, http.StatusTooManyRequests, ipc.ErrorResponse{Error: err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
+	if err := d.ptys.checkCapacity(id); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, ipc.ErrorResponse{Error: err.Error()})
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -260,15 +385,31 @@ func (d *daemon) pty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	old, ok := s.attach(conn)
+	conn.SetReadLimit(ptyReadLimitBytes)
+	s, err := d.ptys.getOrStart(id)
+	if err != nil {
+		if errors.Is(err, errTooManyPTYs) {
+			conn.Close(websocket.StatusTryAgainLater, err.Error())
+		} else {
+			conn.Close(websocket.StatusInternalError, err.Error())
+		}
+		return
+	}
+	a, old, ok := s.attach(conn)
 	if !ok {
 		conn.Close(websocket.StatusInternalError, "attach failed")
 		return
 	}
 	if old != nil {
-		go old.Close(websocket.StatusNormalClosure, "replaced")
+		old.stopWriter()
+		go old.conn.Close(websocket.StatusNormalClosure, "replaced")
 	}
-	defer s.detach(conn)
+	go s.writeLoop(a)
+	defer func() {
+		s.detach(a)
+		a.stopWriter()
+		conn.CloseNow()
+	}()
 	for {
 		typ, data, err := conn.Read(r.Context())
 		if err != nil {
