@@ -10,8 +10,8 @@ export type ChatItem =
   | { type: "tool"; kind: ToolKind; name: string; arg: string; summary: string; body: string[]; ok?: boolean }
   | { type: "approval"; tool: string; note: string; diff: string; state: "pending" | "approved" | "denied" };
 
-export type AllowEntry = { domain: string; by: "system" | "you" };
-export type AuditEntry = { method: string; domain: string; ok: boolean; when: string };
+export type AllowEntry = { domain: string; added_by: string };
+export type AuditEntry = { id: number; method: string; domain: string; allowed: boolean; created_at: string };
 export type Cron = { id: string; name: string; prompt: string; schedule: string; last: string; status: string; enabled: boolean };
 export type Policy = "auto" | "ask" | "deny";
 export type Provider = { name: string; key: string; state: string };
@@ -119,4 +119,20 @@ export async function listMessages(id: string): Promise<MessageJSON[]> {
 
 export async function search(q: string): Promise<SearchHitJSON[]> {
   return request<SearchHitJSON[]>("GET", `/api/search?q=${encodeURIComponent(q)}`);
+}
+
+export async function listAllow(): Promise<AllowEntry[]> {
+  return request<AllowEntry[]>("GET", "/api/egress/allowlist");
+}
+
+export async function addAllow(domain: string): Promise<AllowEntry> {
+  return request<AllowEntry>("POST", "/api/egress/allowlist", { domain });
+}
+
+export async function removeAllow(domain: string): Promise<void> {
+  await request<void>("DELETE", `/api/egress/allowlist/${encodeURIComponent(domain)}`);
+}
+
+export async function listAudit(limit = 100): Promise<AuditEntry[]> {
+  return request<AuditEntry[]>("GET", `/api/egress/audit?limit=${limit}`);
 }
