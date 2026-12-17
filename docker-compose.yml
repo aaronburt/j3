@@ -47,7 +47,8 @@ services:
     cpus: 2.0
     pids_limit: 512
     networks:
-      - jammy_internal
+      jammy_internal:
+        ipv4_address: 172.30.0.3
     environment:
       HTTP_PROXY: http://172.30.0.2:3128
       HTTPS_PROXY: http://172.30.0.2:3128
