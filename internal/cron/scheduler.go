@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,17 +29,21 @@ type Runner interface {
 }
 
 type Scheduler struct {
-	st      *store.Store
-	runner  Runner
-	cfg     *config.Holder
-	onDone  func(agent.Event)
-	timeout time.Duration
+	st       *store.Store
+	runner   Runner
+	cfg      *config.Holder
+	onDone   func(agent.Event)
+	timeout  time.Duration
+	stopWait time.Duration
 
-	mu      sync.Mutex
-	base    context.Context
-	cancel  context.CancelFunc
-	cron    *robfig.Cron
-	started bool
+	mu       sync.Mutex
+	base     context.Context
+	cancel   context.CancelFunc
+	cron     *robfig.Cron
+	started  bool
+	stopped  bool
+	active   sync.WaitGroup
+	stopDone chan struct{}
 
 	locksMu sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -48,18 +51,19 @@ type Scheduler struct {
 
 func New(st *store.Store, r Runner, cfg *config.Holder, onDone func(agent.Event)) *Scheduler {
 	return &Scheduler{
-		st:      st,
-		runner:  r,
-		cfg:     cfg,
-		onDone:  onDone,
-		timeout: 10 * time.Minute,
-		locks:   map[string]*sync.Mutex{},
+		st:       st,
+		runner:   r,
+		cfg:      cfg,
+		onDone:   onDone,
+		timeout:  10 * time.Minute,
+		stopWait: 5 * time.Second,
+		locks:    map[string]*sync.Mutex{},
 	}
 }
 
 func (s *Scheduler) Start(ctx context.Context) error {
 	s.mu.Lock()
-	if s.started {
+	if s.started || s.stopped {
 		s.mu.Unlock()
 		return nil
 	}
@@ -76,6 +80,12 @@ func (s *Scheduler) Start(ctx context.Context) error {
 }
 
 func (s *Scheduler) Reload(ctx context.Context) error {
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	if stopped {
+		return nil
+	}
 	jobs, err := s.st.ListCrons(ctx)
 	if err != nil {
 		return err
@@ -94,41 +104,64 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 		}
 	}
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return nil
+	}
 	old := s.cron
-	s.cron = c
-	started := s.started
-	s.mu.Unlock()
 	if old != nil {
 		old.Stop()
 	}
-	if started && c != nil {
+	s.cron = c
+	if s.started {
 		c.Start()
 	}
+	s.mu.Unlock()
 	return nil
 }
 
 func (s *Scheduler) Stop() {
 	s.mu.Lock()
+	if s.stopped {
+		done := s.stopDone
+		s.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		return
+	}
+	s.stopped = true
+	s.started = false
 	c := s.cron
-	cancel := s.cancel
 	s.cron = nil
+	cancel := s.cancel
 	s.cancel = nil
 	s.base = nil
-	s.started = false
+	done := make(chan struct{})
+	s.stopDone = done
+	if c != nil {
+		c.Stop()
+	}
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	if c == nil {
-		return
+	wait := s.stopWait
+	if wait <= 0 {
+		wait = 5 * time.Second
 	}
-	done := c.Stop()
-	timer := time.NewTimer(5 * time.Second)
+	finished := make(chan struct{})
+	go func() {
+		s.active.Wait()
+		close(finished)
+	}()
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case <-done.Done():
+	case <-finished:
 	case <-timer.C:
 	}
+	close(done)
 }
 
 func (s *Scheduler) RunNow(id string) error {
@@ -163,9 +196,22 @@ func (s *Scheduler) tick(job store.CronJob) {
 	s.runJob(base, job)
 }
 
+func (s *Scheduler) beginRun() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return false
+	}
+	s.active.Add(1)
+	return true
+}
+
 func (s *Scheduler) jobLock(id string) *sync.Mutex {
 	s.locksMu.Lock()
 	defer s.locksMu.Unlock()
+	if s.locks == nil {
+		s.locks = map[string]*sync.Mutex{}
+	}
 	m, ok := s.locks[id]
 	if !ok {
 		m = &sync.Mutex{}
@@ -180,6 +226,10 @@ func (s *Scheduler) runJob(ctx context.Context, job store.CronJob) {
 		return
 	}
 	defer mu.Unlock()
+	if !s.beginRun() {
+		return
+	}
+	defer s.active.Done()
 	status, sessionID := s.execute(ctx, job)
 	if err := s.st.RecordCronRun(context.WithoutCancel(ctx), job.ID, status, sessionID); err != nil {
 		log.Printf("cron %s: record run: %v", job.ID, err)
@@ -215,7 +265,7 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 	defer cancel()
 	var denied atomic.Int64
 	err := s.runner.RunHeadless(runCtx, sessionID, job.Prompt, job.MaxSteps, func(e agent.Event) {
-		if e.Type == "tool_output" && strings.HasPrefix(e.Text, "Denied") {
+		if isDenied(e) {
 			denied.Add(1)
 		}
 	})
@@ -228,12 +278,23 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 	return "ok", sessionID
 }
 
+func isDenied(e agent.Event) bool {
+	if e.Type != "tool_output" {
+		return false
+	}
+	switch e.Text {
+	case "Denied by policy", "Denied by user", "Denied: approval is not available in headless runs", "Denied: approval is not available":
+		return true
+	}
+	return false
+}
+
 func errorStatus(err error) string {
-	msg := err.Error()
+	msg := []rune(err.Error())
 	if len(msg) > 80 {
 		msg = msg[:80]
 	}
-	return "error: " + msg
+	return "error: " + string(msg)
 }
 
 func newID() string {

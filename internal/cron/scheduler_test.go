@@ -3,7 +3,9 @@ package cron
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -176,12 +178,14 @@ func TestRunJobDeniedTools(t *testing.T) {
 	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by policy"})
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied: approval is not available in headless runs"})
+		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by user"})
+		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by sandbox startup"})
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Allowed output"})
 		return nil
 	}}
 	s := New(st, r, holder("p", "m"), nil)
 	s.runJob(ctx, job("j1"))
-	if got := getCron(t, st, "j1").LastStatus; got != "2 tool denied" {
+	if got := getCron(t, st, "j1").LastStatus; got != "3 tool denied" {
 		t.Fatalf("status %q", got)
 	}
 }
@@ -199,6 +203,23 @@ func TestRunJobErrorTruncated(t *testing.T) {
 	s.runJob(ctx, job("j1"))
 	got := getCron(t, st, "j1").LastStatus
 	if got != "error: "+strings.Repeat("x", 80) {
+		t.Fatalf("status %q", got)
+	}
+}
+
+func TestRunJobErrorTruncatedRunes(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		return errors.New(strings.Repeat("é", 100))
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	s.runJob(ctx, job("j1"))
+	got := getCron(t, st, "j1").LastStatus
+	if got != "error: "+strings.Repeat("é", 80) {
 		t.Fatalf("status %q", got)
 	}
 }
@@ -381,4 +402,225 @@ func TestStopCancelsRunningJob(t *testing.T) {
 	<-entered
 	s.Stop()
 	wg.Wait()
+}
+
+func TestRunJobTimeoutSurvivesReload(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	s.timeout = 50 * time.Millisecond
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.tick(job("j1"))
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not time out")
+	}
+	if got := getCron(t, st, "j1").LastStatus; got != "error: context deadline exceeded" {
+		t.Fatalf("status %q", got)
+	}
+}
+
+func TestStopWaitsForRunningJob(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	var finished atomic.Bool
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		close(entered)
+		<-ctx.Done()
+		time.Sleep(80 * time.Millisecond)
+		finished.Store(true)
+		return ctx.Err()
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.tick(job("j1"))
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not start")
+	}
+	s.Stop()
+	if !finished.Load() {
+		t.Fatal("Stop returned before the running job finished")
+	}
+	wg.Wait()
+}
+
+func TestStopTimesOutWaiting(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		close(entered)
+		<-release
+		return nil
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	s.stopWait = 100 * time.Millisecond
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.tick(job("j1"))
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not start")
+	}
+	start := time.Now()
+	s.Stop()
+	elapsed := time.Since(start)
+	if elapsed < 80*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("Stop waited %v", elapsed)
+	}
+	close(release)
+	wg.Wait()
+}
+
+func TestStopIdempotentAndPreventsRestart(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	s := New(st, &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		return nil
+	}}, holder("p", "m"), nil)
+	s.Stop()
+	s.Stop()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	active := s.cron != nil || s.started || !s.stopped
+	s.mu.Unlock()
+	if active {
+		t.Fatal("scheduler restarted after Stop")
+	}
+	s.Stop()
+}
+
+func TestStopConcurrentWithTicks(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	jobs := make([]store.CronJob, 8)
+	for i := range jobs {
+		jobs[i] = job(fmt.Sprintf("j%d", i))
+		if err := st.SaveCron(ctx, jobs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+			return nil
+		}}
+		s := New(st, r, holder("p", "m"), nil)
+		if err := s.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, j := range jobs {
+			wg.Add(1)
+			go func(j store.CronJob) {
+				defer wg.Done()
+				s.tick(j)
+			}(j)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Stop()
+		}()
+		wg.Wait()
+	}
+}
+
+func TestConcurrentReloadAndStopNoLeak(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	noop := func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		return nil
+	}
+	warm := New(st, &fakeRunner{fn: noop}, holder("p", "m"), nil)
+	if err := warm.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	warm.Stop()
+	time.Sleep(50 * time.Millisecond)
+	before := runtime.NumGoroutine()
+	for i := 0; i < 50; i++ {
+		s := New(st, &fakeRunner{fn: noop}, holder("p", "m"), nil)
+		if err := s.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for k := 0; k < 4; k++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.Reload(ctx)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Stop()
+		}()
+		wg.Wait()
+		s.mu.Lock()
+		active := s.cron != nil || s.started || !s.stopped
+		s.mu.Unlock()
+		if active {
+			t.Fatal("scheduler state persists after Stop")
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	runtime.GC()
+	after := runtime.NumGoroutine()
+	if after > before+8 {
+		t.Fatalf("leaked goroutines: before %d after %d", before, after)
+	}
 }
