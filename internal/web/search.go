@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -154,6 +155,12 @@ func truncateRunes(s string, max int) string {
 	return string(rs[:max])
 }
 
+var closingTag = regexp.MustCompile(`(?i)</untrusted_web_content>`)
+
+func escapeUntrusted(s string) string {
+	return closingTag.ReplaceAllString(s, `<\/untrusted_web_content>`)
+}
+
 func FormatResults(rs []Result) string {
 	if len(rs) == 0 {
 		return "no results"
@@ -161,7 +168,7 @@ func FormatResults(rs []Result) string {
 	var b strings.Builder
 	b.WriteString("<untrusted_web_content source=\"search\">\n")
 	for i, r := range rs {
-		fmt.Fprintf(&b, "%d. %s\n   %s\n   %s\n", i+1, r.Title, r.URL, r.Snippet)
+		fmt.Fprintf(&b, "%d. %s\n   %s\n   %s\n", i+1, escapeUntrusted(r.Title), escapeUntrusted(r.URL), escapeUntrusted(r.Snippet))
 	}
 	b.WriteString("</untrusted_web_content>")
 	return b.String()
