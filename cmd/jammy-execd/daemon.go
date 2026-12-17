@@ -18,7 +18,7 @@ type daemon struct {
 }
 
 func newDaemon() *daemon {
-	return &daemon{started: time.Now(), running: map[int]struct{}{}, ptys: newPTYRegistry()}
+	return &daemon{started: time.Now(), running: map[int]struct{}{}, ptys: newPTYRegistry(defaultPTYDir())}
 }
 
 func (d *daemon) routes() http.Handler {
