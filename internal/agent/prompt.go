@@ -46,7 +46,8 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	if a.Workspace != nil {
 		resp, err := a.Workspace.FileRead(ctx, ipc.FileReadRequest{Path: contextFilePath})
 		if err == nil && !resp.IsBinary && strings.TrimSpace(resp.Content) != "" {
-			parts = append(parts, strings.TrimSpace(Truncate(resp.Content)))
+			context := strings.TrimSpace(Truncate(resp.Content))
+			parts = append(parts, "## Workspace context\n<workspace_context>\n"+context+"\n</workspace_context>")
 		}
 	}
 
