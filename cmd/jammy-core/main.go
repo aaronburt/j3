@@ -61,6 +61,16 @@ func browserProxyAddr() (string, error) {
 	return addr, nil
 }
 
+func parseOrigins(list string) []string {
+	var out []string
+	for _, s := range strings.Split(list, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
@@ -144,6 +154,7 @@ func main() {
 		Agent:           ag,
 		Allow:           allow,
 		Hub:             server.NewHub(),
+		Origins:         parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
 		AccessToken:     cfgEnv.AccessToken,
 		SessionKey:      sessionKey[:],
 		WorkspaceHealth: exec.Health,
