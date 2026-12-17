@@ -118,6 +118,7 @@ func main() {
 		Origins:     parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
 		AccessToken: cfgEnv.AccessToken,
 		SessionKey:  sessionKey[:],
+		PTY:         exec.DialPTY,
 	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
