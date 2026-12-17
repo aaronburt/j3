@@ -61,27 +61,47 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 }
 
 type Client struct {
-	mu      sync.RWMutex
-	b       *bifrost.Bifrost
-	cfg     *config.Holder
-	servers []config.MCPServer
+	mu       sync.RWMutex
+	reloadMu sync.Mutex
+	b        *bifrost.Bifrost
+	cfg      *config.Holder
+	servers  []config.MCPServer
+	lifeCtx  context.Context
+	cancel   context.CancelFunc
+	closed   bool
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lifeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	servers := cloneServers(cfg.Load().MCPServers)
-	b, err := initBifrost(ctx, cfg, servers)
+	b, err := initBifrost(lifeCtx, cfg, servers)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	return &Client{b: b, cfg: cfg, servers: servers}, nil
+	return &Client{b: b, cfg: cfg, servers: servers, lifeCtx: lifeCtx, cancel: cancel}, nil
 }
 
 func (c *Client) Close() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.b != nil {
-		c.b.Shutdown()
-		c.b = nil
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	cancel := c.cancel
+	old := c.b
+	c.b = nil
+	c.servers = nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if old != nil {
+		old.Shutdown()
 	}
 }
 
@@ -144,7 +164,7 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 	if len(tools) > 0 {
 		req.Params = &schemas.ChatParameters{Tools: tools}
 	}
-	b, _, release, err := c.acquire(ctx)
+	b, _, release, err := c.acquire()
 	if err != nil {
 		return Turn{}, err
 	}
