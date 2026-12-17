@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -254,6 +256,7 @@ func TestPatchSession(t *testing.T) {
 		{"title", `{"title":"renamed"}`, "renamed", "p", "m"},
 		{"provider", `{"provider":"q"}`, "renamed", "q", "m"},
 		{"model", `{"model":"m2"}`, "renamed", "q", "m2"},
+		{"trimmed", `{"title":"  padded  ","provider":" q ","model":" m3 "}`, "padded", "q", "m3"},
 	}
 	for _, tc := range cases {
 		resp, data := doRequest(t, client, http.MethodPatch, ts.URL+"/api/sessions/"+id, tc.body)
@@ -278,7 +281,9 @@ func TestPatchSession(t *testing.T) {
 		{"blank title", "/api/sessions/" + id, `{"title":"   "}`},
 		{"long title", "/api/sessions/" + id, `{"title":"` + strings.Repeat("a", 201) + `"}`},
 		{"unknown provider", "/api/sessions/" + id, `{"provider":"nope"}`},
+		{"blank provider", "/api/sessions/" + id, `{"provider":"   "}`},
 		{"empty model", "/api/sessions/" + id, `{"model":""}`},
+		{"blank model", "/api/sessions/" + id, `{"model":"   "}`},
 		{"invalid json", "/api/sessions/" + id, `{"title":`},
 	}
 	for _, tc := range bad {
@@ -377,5 +382,53 @@ func TestSearch(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("q=%s: %d %s", q, resp.StatusCode, data)
 		}
+	}
+
+	resp, data = doRequest(t, client, http.MethodGet, ts.URL+"/api/search?q=quick&limit=999", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("large limit: %d %s", resp.StatusCode, data)
+	}
+}
+
+func TestSearchLimitCap(t *testing.T) {
+	ts, st := newServerWithStore(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	for i := 0; i < 205; i++ {
+		if _, err := st.AddMessage(context.Background(), store.Message{SessionID: id, Role: "user", Text: "bulk entry"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, data := doRequest(t, client, http.MethodGet, ts.URL+"/api/search?q=bulk&limit=999", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("search: %d %s", resp.StatusCode, data)
+	}
+	var hits []searchHitJSON
+	if err := json.Unmarshal(data, &hits); err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 200 {
+		t.Fatalf("hits %d", len(hits))
+	}
+}
+
+func TestSearchInternalError(t *testing.T) {
+	ts, st := newServerWithStore(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resp, data := doRequest(t, client, http.MethodGet, ts.URL+"/api/search?q=anything", "")
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("closed store: %d %s", resp.StatusCode, data)
+	}
+}
+
+func TestIsFTSSyntaxError(t *testing.T) {
+	if !isFTSSyntaxError(errors.New(`fts5: syntax error near "x"`)) {
+		t.Error("expected fts5 syntax error to be recognized")
+	}
+	if isFTSSyntaxError(errors.New("sql: database is closed")) {
+		t.Error("unrelated error misclassified")
 	}
 }

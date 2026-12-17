@@ -186,6 +186,32 @@ func (s *Store) SessionCost(ctx context.Context, sessionID string) (tokensIn, to
 	return
 }
 
+type SessionCostTotals struct {
+	TokensIn  int
+	TokensOut int
+	CostUSD   float64
+}
+
+func (s *Store) SessionCosts(ctx context.Context) (map[string]SessionCostTotals, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT session_id, COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost_usd), 0)
+		 FROM messages GROUP BY session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]SessionCostTotals{}
+	for rows.Next() {
+		var id string
+		var t SessionCostTotals
+		if err := rows.Scan(&id, &t.TokensIn, &t.TokensOut, &t.CostUSD); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SearchMessages(ctx context.Context, query string, limit int) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 20
