@@ -162,7 +162,7 @@ func TestWebFetchSourcedFromSearchSkipsApproval(t *testing.T) {
 			t.Fatalf("sourced fetch asked for approval: %+v", e)
 		}
 	}
-	if len(f.calls) != 1 || f.calls[0] != "https://example.com/a#section" {
+	if len(f.calls) != 1 || f.calls[0] != "https://example.com/a" {
 		t.Fatalf("fetch calls: %v", f.calls)
 	}
 	tools := toolMessages(t, a)
@@ -172,8 +172,11 @@ func TestWebFetchSourcedFromSearchSkipsApproval(t *testing.T) {
 	if !strings.Contains(tools[0].Text, `<untrusted_web_content source="search">`) {
 		t.Fatalf("search result not wrapped: %q", tools[0].Text)
 	}
-	if !strings.Contains(tools[1].Text, "page text for https://example.com/a#section") || !strings.HasPrefix(tools[1].Text, `<untrusted_web_content source="https://example.com/a#section">`) {
+	if !strings.Contains(tools[1].Text, "page text for https://example.com/a") || !strings.HasPrefix(tools[1].Text, `<untrusted_web_content source="https://example.com/a">`) {
 		t.Fatalf("fetch result: %q", tools[1].Text)
+	}
+	if strings.Contains(tools[1].Text, "#section") {
+		t.Fatalf("fragment reached the fetch: %q", tools[1].Text)
 	}
 }
 
@@ -188,10 +191,10 @@ func TestWebFetchUnsourcedRequiresApprovalWithFullURL(t *testing.T) {
 	defer cancel()
 	events, errs := startRun(ctx, a, "fetch this")
 	req := waitEvent(t, events, "approval_required")
-	if req.ToolCallID != "c1" || req.Name != "web_fetch" || req.Text != url {
+	if req.ToolCallID == "" || req.ToolCallID == "c1" || req.Name != "web_fetch" || req.Text != url {
 		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c1", false) {
+	if !a.Approvals.Reply(req.ToolCallID, false) {
 		t.Fatal("deny reply not accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
@@ -201,13 +204,13 @@ func TestWebFetchUnsourcedRequiresApprovalWithFullURL(t *testing.T) {
 		t.Fatalf("fetch ran after deny: %v", f.calls)
 	}
 	tools := toolMessages(t, a)
-	if len(tools) != 1 || tools[0].Text != "Denied by user" {
+	if len(tools) != 1 || tools[0].Text != "Denied by user" || tools[0].ToolCallID != "c1" {
 		t.Fatalf("tool messages: %+v", tools)
 	}
 }
 
 func TestWebFetchUnsourcedApprovedRuns(t *testing.T) {
-	url := "https://example.com/ok"
+	url := "https://example.com/ok#fragment"
 	script := &scriptedLLM{turns: []llm.Turn{
 		toolTurn("c1", "web_fetch", fmt.Sprintf(`{"url":%q}`, url)),
 		{Text: "done"},
@@ -217,17 +220,21 @@ func TestWebFetchUnsourcedApprovedRuns(t *testing.T) {
 	defer cancel()
 	events, errs := startRun(ctx, a, "fetch")
 	req := waitEvent(t, events, "approval_required")
-	if req.Text != url {
-		t.Fatalf("approval preview: %q", req.Text)
+	if req.ToolCallID == "" || req.ToolCallID == "c1" || req.Text != url {
+		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c1", true) {
+	if !a.Approvals.Reply(req.ToolCallID, true) {
 		t.Fatal("approve reply not accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 1 || f.calls[0] != url {
+	if len(f.calls) != 1 || f.calls[0] != "https://example.com/ok" {
 		t.Fatalf("fetch calls: %v", f.calls)
+	}
+	tools := toolMessages(t, a)
+	if len(tools) != 1 || tools[0].ToolCallID != "c1" {
+		t.Fatalf("tool messages: %+v", tools)
 	}
 }
 
@@ -251,6 +258,65 @@ func TestWebFetchHeadlessUnsourcedDenied(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("headless fetch ran: %v", f.calls)
+	}
+	tools := toolMessages(t, a)
+	if len(tools) != 1 || tools[0].Text != "Denied: approval is not available in headless runs" || tools[0].ToolCallID != "c1" {
+		t.Fatalf("tool messages: %+v", tools)
+	}
+}
+
+func TestWebFetchHeadlessSourcedDefaultFetches(t *testing.T) {
+	url := "https://example.com/sourced"
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "web_fetch", fmt.Sprintf(`{"url":%q}`, url)),
+		{Text: "done"},
+	}}
+	a, f := webTestAgent(t, script, url)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got := a.RunTool(withSession(ctx, "s"), "web_search", `{"query":"golang"}`, "/workspace")
+	if strings.HasPrefix(got, "error:") {
+		t.Fatalf("search failed: %q", got)
+	}
+	var events []Event
+	if err := a.RunHeadless(ctx, "s", "run", 5, func(e Event) { events = append(events, e) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Type == "approval_required" {
+			t.Fatalf("headless sourced fetch asked for approval: %+v", e)
+		}
+	}
+	if len(f.calls) != 1 || f.calls[0] != url {
+		t.Fatalf("fetch calls: %v", f.calls)
+	}
+}
+
+func TestWebFetchHeadlessExplicitAskSourcedDenied(t *testing.T) {
+	url := "https://example.com/sourced"
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "web_fetch", fmt.Sprintf(`{"url":%q}`, url)),
+		{Text: "done"},
+	}}
+	a, f := webTestAgent(t, script, url)
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "ask"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got := a.RunTool(withSession(ctx, "s"), "web_search", `{"query":"golang"}`, "/workspace")
+	if strings.HasPrefix(got, "error:") {
+		t.Fatalf("search failed: %q", got)
+	}
+	var events []Event
+	if err := a.RunHeadless(ctx, "s", "run", 5, func(e Event) { events = append(events, e) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Type == "approval_required" {
+			t.Fatalf("headless run asked for approval: %+v", e)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("explicit ask headless fetch ran: %v", f.calls)
 	}
 	tools := toolMessages(t, a)
 	if len(tools) != 1 || tools[0].Text != "Denied: approval is not available in headless runs" {
@@ -282,10 +348,10 @@ func TestWebFetchSourcedIsPerSession(t *testing.T) {
 	defer cancel()
 	events, errs := startRunIn(runCtx, a, "b", "fetch")
 	req := waitEvent(t, events, "approval_required")
-	if req.SessionID != "b" || req.ToolCallID != "c1" || req.Text != "https://example.com/a" {
+	if req.SessionID != "b" || req.ToolCallID == "" || req.ToolCallID == "c1" || req.Text != "https://example.com/a" {
 		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c1", false) {
+	if !a.Approvals.Reply(req.ToolCallID, false) {
 		t.Fatal("deny reply not accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
@@ -318,16 +384,16 @@ func TestWebFetchURLNormalization(t *testing.T) {
 	defer cancel()
 	events, errs := startRun(runCtx, a, "fetch both")
 	req := waitEvent(t, events, "approval_required")
-	if req.ToolCallID != "c2" || req.Text != "https://example.com/b" {
+	if req.ToolCallID == "" || req.ToolCallID == "c2" || req.Name != "web_fetch" || req.Text != "https://example.com/b" {
 		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c2", false) {
+	if !a.Approvals.Reply(req.ToolCallID, false) {
 		t.Fatal("deny reply not accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "https://example.com/a#fragment" {
+	if len(f.calls) != 1 || f.calls[0] != "https://example.com/a" {
 		t.Fatalf("fetch calls: %v", f.calls)
 	}
 }
@@ -356,10 +422,10 @@ func TestWebFetchAskPolicyStaysAsk(t *testing.T) {
 			defer cancel()
 			events, errs := startRun(ctx, a, "fetch")
 			req := waitEvent(t, events, "approval_required")
-			if req.ToolCallID != "c1" || req.Name != "web_fetch" || req.Text != url {
+			if req.ToolCallID == "" || req.ToolCallID == "c1" || req.Name != "web_fetch" || req.Text != url {
 				t.Fatalf("approval event: %+v", req)
 			}
-			if !a.Approvals.Reply("c1", false) {
+			if !a.Approvals.Reply(req.ToolCallID, false) {
 				t.Fatal("deny reply not accepted")
 			}
 			if err := waitErr(t, errs); err != nil {
@@ -369,7 +435,7 @@ func TestWebFetchAskPolicyStaysAsk(t *testing.T) {
 				t.Fatalf("fetch ran after deny: %v", f.calls)
 			}
 			tools := toolMessages(t, a)
-			if len(tools) != 1 || tools[0].Text != "Denied by user" {
+			if len(tools) != 1 || tools[0].Text != "Denied by user" || tools[0].ToolCallID != "c1" {
 				t.Fatalf("tool messages: %+v", tools)
 			}
 		})
@@ -460,6 +526,63 @@ func TestWebFetchDenyPolicyWins(t *testing.T) {
 	}
 }
 
+func TestWebFetchExplicitAutoPolicy(t *testing.T) {
+	for _, sourced := range []bool{true, false} {
+		name := "unsourced"
+		if sourced {
+			name = "sourced"
+		}
+		t.Run(name, func(t *testing.T) {
+			url := "https://example.com/a"
+			script := &scriptedLLM{turns: []llm.Turn{
+				toolTurn("c1", "web_fetch", fmt.Sprintf(`{"url":%q}`, url)),
+				{Text: "done"},
+			}}
+			a, f := webTestAgent(t, script, url)
+			a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "auto"}})
+			if sourced {
+				got := a.RunTool(withSession(context.Background(), "s"), "web_search", `{"query":"golang"}`, "/workspace")
+				if strings.HasPrefix(got, "error:") {
+					t.Fatalf("search failed: %q", got)
+				}
+				var events []Event
+				if err := a.Run(context.Background(), "s", "fetch", func(e Event) { events = append(events, e) }); err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range events {
+					if e.Type == "approval_required" {
+						t.Fatalf("sourced explicit auto asked for approval: %+v", e)
+					}
+				}
+				if len(f.calls) != 1 || f.calls[0] != url {
+					t.Fatalf("fetch calls: %v", f.calls)
+				}
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			events, errs := startRun(ctx, a, "fetch")
+			req := waitEvent(t, events, "approval_required")
+			if req.ToolCallID == "" || req.ToolCallID == "c1" || req.Name != "web_fetch" || req.Text != url {
+				t.Fatalf("approval event: %+v", req)
+			}
+			if !a.Approvals.Reply(req.ToolCallID, false) {
+				t.Fatal("deny reply not accepted")
+			}
+			if err := waitErr(t, errs); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("unsourced explicit auto fetch ran: %v", f.calls)
+			}
+			tools := toolMessages(t, a)
+			if len(tools) != 1 || tools[0].Text != "Denied by user" || tools[0].ToolCallID != "c1" {
+				t.Fatalf("tool messages: %+v", tools)
+			}
+		})
+	}
+}
+
 func TestWebFetchBlockedByBotProtection(t *testing.T) {
 	script := &scriptedLLM{}
 	a, f := webTestAgent(t, script, "https://example.com/blocked")
@@ -475,7 +598,7 @@ func TestWebFetchBlockedByBotProtection(t *testing.T) {
 	if strings.Contains(got, "SECRET") {
 		t.Fatalf("page text leaked: %q", got)
 	}
-	if len(f.calls) != 1 {
+	if len(f.calls) != 1 || f.calls[0] != "https://example.com/blocked" {
 		t.Fatalf("fetch calls: %v", f.calls)
 	}
 }

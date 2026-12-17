@@ -28,13 +28,21 @@ func sessionIDFromContext(ctx context.Context) string {
 	return id
 }
 
-func normalizeURL(raw string) (string, bool) {
+func parseWithoutFragment(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", false
+	if err != nil {
+		return nil, false
 	}
 	u.Fragment = ""
 	u.RawFragment = ""
+	return u, true
+}
+
+func normalizeURL(raw string) (string, bool) {
+	u, ok := parseWithoutFragment(raw)
+	if !ok || u.Scheme == "" || u.Host == "" {
+		return "", false
+	}
 	return u.String(), true
 }
 
@@ -101,22 +109,18 @@ func webFetch(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (str
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return "", err
 	}
-	page, err := a.Fetch.Fetch(ctx, args.URL)
+	u, ok := parseWithoutFragment(args.URL)
+	if !ok {
+		return "", errors.New("invalid url")
+	}
+	page, err := a.Fetch.Fetch(ctx, u.String())
 	if err != nil {
 		if errors.Is(err, web.ErrBlocked) {
-			return "blocked by bot protection: " + hostOf(args.URL), nil
+			return "blocked by bot protection: " + u.Hostname(), nil
 		}
 		return "", err
 	}
 	return web.FormatPage(page), nil
-}
-
-func hostOf(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return u.Hostname()
 }
 
 func fetchURLArg(arguments string) (string, bool) {
