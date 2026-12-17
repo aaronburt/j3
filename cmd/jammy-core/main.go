@@ -29,6 +29,8 @@ import (
 	"github.com/aaronburt/j3/internal/web"
 )
 
+const defaultInternalCIDR = "172.30.0.0/24,172.31.0.0/24"
+
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -102,7 +104,7 @@ func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 }
 
 func main() {
-	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", "172.30.0.0/24"))
+	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", defaultInternalCIDR))
 	if err != nil {
 		log.Fatalf("JAMMY_INTERNAL_CIDR: %v", err)
 	}

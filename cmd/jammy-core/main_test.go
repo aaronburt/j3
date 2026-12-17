@@ -1,9 +1,14 @@
 package main
 
 import (
+<<<<<<< HEAD
 	"bytes"
 	"crypto/sha256"
 	"slices"
+=======
+	"net/http"
+	"net/http/httptest"
+>>>>>>> origin/deepseek/D2-browser-proxy
 	"testing"
 )
 
@@ -40,6 +45,7 @@ func TestBrowserProxyAddr(t *testing.T) {
 	}
 }
 
+<<<<<<< HEAD
 func TestSessionKey(t *testing.T) {
 	master := []byte("0123456789abcdef0123456789abcdef")
 	base := sessionKey(master, "token-a")
@@ -77,5 +83,35 @@ func TestParseOrigins(t *testing.T) {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})
+=======
+func TestDefaultInternalCIDR(t *testing.T) {
+	blocked, err := parseCIDRs(defaultInternalCIDR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := internalGuard(blocked, next)
+	cases := []struct {
+		remote string
+		want   int
+	}{
+		{"172.30.0.2:1234", http.StatusForbidden},
+		{"172.30.0.9:54321", http.StatusForbidden},
+		{"172.31.0.2:1234", http.StatusForbidden},
+		{"172.31.0.9:54321", http.StatusForbidden},
+		{"172.32.0.2:1234", http.StatusNoContent},
+		{"10.0.0.5:1234", http.StatusNoContent},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+		req.RemoteAddr = tc.remote
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: got %d want %d", tc.remote, rec.Code, tc.want)
+		}
+>>>>>>> origin/deepseek/D2-browser-proxy
 	}
 }
