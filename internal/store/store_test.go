@@ -94,6 +94,37 @@ func TestSessionMetadata(t *testing.T) {
 	}
 }
 
+func TestUpdateSession(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	if err := s.CreateSession(ctx, Session{ID: "a", Title: "A", Provider: "p", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	title := "B"
+	if err := s.UpdateSession(ctx, "a", &title, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetSession(ctx, "a")
+	if err != nil || got.Title != "B" || got.Provider != "p" || got.Model != "m" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	provider, model := "q", "n"
+	if err := s.UpdateSession(ctx, "a", nil, &provider, &model); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetSession(ctx, "a")
+	if err != nil || got.Title != "B" || got.Provider != "q" || got.Model != "n" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	other := "x"
+	if err := s.UpdateSession(ctx, "missing", &other, nil, nil); err != ErrNotFound {
+		t.Fatalf("update missing: %v", err)
+	}
+	if err := s.DeleteSession(ctx, "missing"); err != ErrNotFound {
+		t.Fatalf("delete missing: %v", err)
+	}
+}
+
 func TestEgress(t *testing.T) {
 	ctx := context.Background()
 	s, _ := open(t)
