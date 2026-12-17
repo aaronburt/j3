@@ -10,6 +10,8 @@ type Env struct {
 	MasterKey   []byte
 	AccessToken string
 	DataDir     string
+	SearxngURL  string
+	BrowserCDP  string
 }
 
 func LoadEnv() (Env, error) {
@@ -25,7 +27,13 @@ func LoadEnv() (Env, error) {
 	if dir == "" {
 		dir = "/data"
 	}
-	return Env{MasterKey: key, AccessToken: token, DataDir: dir}, nil
+	return Env{
+		MasterKey:   key,
+		AccessToken: token,
+		DataDir:     dir,
+		SearxngURL:  os.Getenv("JAMMY_SEARXNG_URL"),
+		BrowserCDP:  os.Getenv("JAMMY_BROWSER_CDP"),
+	}, nil
 }
 
 type Provider struct {
@@ -44,6 +52,42 @@ type RuntimeConfig struct {
 	Fallbacks       []string            `json:"fallbacks,omitempty"`
 	MaxSteps        int                 `json:"max_steps"`
 	Approvals       map[string]string   `json:"approvals,omitempty"`
+}
+
+var DefaultApprovals = map[string]string{
+	"shell_exec":     "auto",
+	"file_read":      "auto",
+	"file_write":     "auto",
+	"file_patch":     "auto",
+	"file_search":    "auto",
+	"memory_read":    "auto",
+	"skill_load":     "auto",
+	"session_search": "auto",
+	"web_search":     "auto",
+	"web_fetch":      "auto",
+	"memory_append":  "ask",
+	"memory_replace": "ask",
+	"skill_save":     "ask",
+}
+
+func (rc *RuntimeConfig) Policy(tool string) string {
+	if rc != nil {
+		if v, ok := rc.Approvals[tool]; ok {
+			switch v {
+			case "auto", "ask", "deny":
+				return v
+			default:
+				return "ask"
+			}
+		}
+	}
+	if v, ok := DefaultApprovals[tool]; ok {
+		switch v {
+		case "auto", "ask", "deny":
+			return v
+		}
+	}
+	return "ask"
 }
 
 var envProviders = []struct{ name, env string }{

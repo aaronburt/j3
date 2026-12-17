@@ -7,10 +7,33 @@ import (
 
 type AuditEntry struct {
 	ID        int64
+	Source    string
 	Domain    string
 	Method    string
 	Allowed   bool
 	CreatedAt time.Time
+}
+
+type AllowEntry struct {
+	Domain  string
+	AddedBy string
+}
+
+func (s *Store) AllowEntries(ctx context.Context) ([]AllowEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT domain, added_by FROM egress_allowlist ORDER BY domain`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AllowEntry
+	for rows.Next() {
+		var e AllowEntry
+		if err := rows.Scan(&e.Domain, &e.AddedBy); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) AllowedDomains(ctx context.Context) ([]string, error) {
@@ -64,14 +87,14 @@ func (s *Store) SeedAllowlist(ctx context.Context, domains []string) error {
 	return tx.Commit()
 }
 
-func (s *Store) LogEgress(ctx context.Context, domain, method string, allowed bool) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO egress_audit (domain, method, allowed) VALUES (?, ?, ?)`, domain, method, allowed)
+func (s *Store) LogEgress(ctx context.Context, source, domain, method string, allowed bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO egress_audit (source, domain, method, allowed) VALUES (?, ?, ?, ?)`, source, domain, method, allowed)
 	return err
 }
 
 func (s *Store) RecentEgress(ctx context.Context, limit int) ([]AuditEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, domain, method, allowed, created_at FROM egress_audit ORDER BY id DESC LIMIT ?`, limit)
+		`SELECT id, source, domain, method, allowed, created_at FROM egress_audit ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +102,7 @@ func (s *Store) RecentEgress(ctx context.Context, limit int) ([]AuditEntry, erro
 	var out []AuditEntry
 	for rows.Next() {
 		var e AuditEntry
-		if err := rows.Scan(&e.ID, &e.Domain, &e.Method, &e.Allowed, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Source, &e.Domain, &e.Method, &e.Allowed, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

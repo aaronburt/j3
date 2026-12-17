@@ -15,6 +15,7 @@ import (
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/ipc"
+	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -24,15 +25,19 @@ type Server struct {
 	Config          *config.Holder
 	Cipher          *config.Cipher
 	WorkspaceHealth func(ctx context.Context) (ipc.HealthResponse, error)
+	Allow           *proxy.Allowlist
+	Hub             *Hub
 	Origins         []string
 	AccessToken     string
 	SessionKey      []byte
 }
 
 type clientMessage struct {
-	Type      string `json:"type"`
-	SessionID string `json:"session_id"`
-	Prompt    string `json:"prompt"`
+	Type       string `json:"type"`
+	SessionID  string `json:"session_id"`
+	Prompt     string `json:"prompt"`
+	ToolCallID string `json:"tool_call_id"`
+	Approve    bool   `json:"approve"`
 }
 
 func (s *Server) Handler() http.Handler {
@@ -51,6 +56,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/search", s.search)
+	mux.HandleFunc("GET /api/egress/allowlist", s.listEgressAllowlist)
+	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)
+	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
+	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }
@@ -84,6 +93,18 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		wsjson.Write(wctx, conn, v)
 	}
+	events, unsubscribe := s.Hub.Subscribe()
+	defer unsubscribe()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case e := <-events:
+				send(e)
+			}
+		}
+	}()
 	defer func() {
 		if cancelTurn != nil {
 			cancelTurn()
@@ -125,6 +146,10 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		case "turn_cancel":
 			if cancelTurn != nil {
 				cancelTurn()
+			}
+		case "approval_reply":
+			if s.Agent.Approvals != nil {
+				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
 			}
 		}
 	}

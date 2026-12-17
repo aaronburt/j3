@@ -39,7 +39,11 @@ func checkDial(network, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-func SafeDialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	d := net.Dialer{Timeout: 15 * time.Second, Control: checkDial}
+func safeDialContext(ctx context.Context, network, address string, resolver *net.Resolver) (net.Conn, error) {
+	d := net.Dialer{Timeout: 15 * time.Second, Control: checkDial, Resolver: resolver}
 	return d.DialContext(ctx, network, address)
+}
+
+func SafeDialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return safeDialContext(ctx, network, address, nil)
 }
