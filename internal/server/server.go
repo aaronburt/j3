@@ -18,10 +18,12 @@ import (
 )
 
 type Server struct {
-	Store   *store.Store
-	Agent   *agent.Agent
-	Config  *config.Holder
-	Origins []string
+	Store       *store.Store
+	Agent       *agent.Agent
+	Config      *config.Holder
+	Origins     []string
+	AccessToken string
+	SessionKey  []byte
 }
 
 type clientMessage struct {
@@ -52,11 +54,14 @@ type messageJSON struct {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
+	mux.HandleFunc("GET /api/auth/me", s.authMe)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
 	mux.HandleFunc("GET /ws", s.ws)
-	return mux
+	return s.requireAuth(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
