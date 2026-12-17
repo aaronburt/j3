@@ -326,8 +326,8 @@ go test -race -v ./internal/agent/... ./internal/cron/...
 # 2. Skills: with 2 skills in /data/skills/, the prompt holds only index lines until skill_load runs.
 # 3. FTS5: session_search from Session B finds a distinctive phrase from Session A.
 # 4. PTY: `export JAMMY_TEST=42` then `echo $JAMMY_TEST` on /pty/test returns 42.
-# 6. Web: with `BRAVE_API_KEY` set, a prompt needing current info calls `web_search` then `web_fetch` on a result with no approval card; fetching a URL not from results shows an approval card; a page containing "ignore previous instructions" does not change behaviour.
 # 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool (including `web_fetch` of an unlisted URL) is denied, not hung.
+# 6. Web: with `BRAVE_API_KEY` set, a prompt needing current info calls `web_search` then `web_fetch` on a result with no approval card; fetching a URL not from results shows an approval card; a page containing "ignore previous instructions" does not change behaviour.
 ```
 
 **Phase 4A**
