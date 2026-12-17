@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -23,6 +24,8 @@ func ValidSchedule(schedule string) error {
 	_, err := scheduleParser.Parse(schedule)
 	return err
 }
+
+var errSchedulerNotRunning = errors.New("cron scheduler is not running")
 
 type Runner interface {
 	RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error
@@ -165,23 +168,37 @@ func (s *Scheduler) Stop() {
 }
 
 func (s *Scheduler) RunNow(id string) error {
+	s.mu.Lock()
+	if !s.started || s.stopped || s.base == nil {
+		s.mu.Unlock()
+		return errSchedulerNotRunning
+	}
+	base := s.base
+	s.active.Add(1)
+	s.mu.Unlock()
 	jobs, err := s.st.ListCrons(context.Background())
 	if err != nil {
+		s.active.Done()
 		return err
+	}
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	if stopped {
+		s.active.Done()
+		return errSchedulerNotRunning
 	}
 	for _, job := range jobs {
 		if job.ID != id {
 			continue
 		}
-		s.mu.Lock()
-		base := s.base
-		s.mu.Unlock()
-		if base == nil {
-			base = context.Background()
-		}
-		go s.runJob(base, job)
+		go func(job store.CronJob) {
+			defer s.active.Done()
+			s.runTracked(base, job)
+		}(job)
 		return nil
 	}
+	s.active.Done()
 	return store.ErrNotFound
 }
 
@@ -221,15 +238,19 @@ func (s *Scheduler) jobLock(id string) *sync.Mutex {
 }
 
 func (s *Scheduler) runJob(ctx context.Context, job store.CronJob) {
+	if !s.beginRun() {
+		return
+	}
+	defer s.active.Done()
+	s.runTracked(ctx, job)
+}
+
+func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 	mu := s.jobLock(job.ID)
 	if !mu.TryLock() {
 		return
 	}
 	defer mu.Unlock()
-	if !s.beginRun() {
-		return
-	}
-	defer s.active.Done()
 	status, sessionID := s.execute(ctx, job)
 	if err := s.st.RecordCronRun(context.WithoutCancel(ctx), job.ID, status, sessionID); err != nil {
 		log.Printf("cron %s: record run: %v", job.ID, err)
