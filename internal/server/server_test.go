@@ -68,7 +68,7 @@ func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,
-		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg},
+		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg, Approvals: agent.NewApprovals()},
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}
