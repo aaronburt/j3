@@ -1,0 +1,193 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/maximhq/bifrost/core/schemas"
+
+	"github.com/aaronburt/j3/internal/agent"
+	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/llm"
+	"github.com/aaronburt/j3/internal/store"
+)
+
+type approvalLLM struct {
+	mu    sync.Mutex
+	turns []llm.Turn
+	calls int
+}
+
+func (f *approvalLLM) StreamTurn(_ context.Context, _, _ string, _ []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if len(f.turns) == 0 {
+		return llm.Turn{}, errors.New("no scripted turn")
+	}
+	t := f.turns[0]
+	f.turns = f.turns[1:]
+	if t.Text != "" {
+		onDelta(t.Text)
+	}
+	return t, nil
+}
+
+func (f *approvalLLM) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func approvalServer(t *testing.T, l agent.LLM) (*httptest.Server, *agent.Agent) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 5})
+	ag := &agent.Agent{
+		Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg,
+		Brain: &agent.Brain{Dir: t.TempDir()}, Approvals: agent.NewApprovals(),
+	}
+	srv := &Server{
+		Store:       st,
+		Config:      cfg,
+		Agent:       ag,
+		AccessToken: testAccessToken,
+		SessionKey:  testSessionKey,
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, ag
+}
+
+func readUntil(t *testing.T, ctx context.Context, conn *websocket.Conn, typ string) agent.Event {
+	t.Helper()
+	for {
+		var e agent.Event
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == typ {
+			return e
+		}
+	}
+}
+
+func TestWSApprovalReply(t *testing.T) {
+	l := &approvalLLM{turns: []llm.Turn{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "memory_append", Arguments: `{"text":"remember the cat"}`}}, TokensIn: 1, TokensOut: 1},
+		{Text: "done", TokensIn: 1, TokensOut: 1},
+	}}
+	ts, ag := approvalServer(t, l)
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	req := readUntil(t, ctx, conn, "approval_required")
+	if req.SessionID != id || req.ToolCallID != "c1" || req.Name != "memory_append" || req.Text != "remember the cat" || req.Arguments != `{"text":"remember the cat"}` {
+		t.Fatalf("approval event: %+v", req)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "other", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: strings.Repeat("x", 20000), Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "c1", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "c1", Approve: false}); err != nil {
+		t.Fatal(err)
+	}
+	var outputs []string
+	for {
+		var e agent.Event
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "tool_output" {
+			outputs = append(outputs, e.Text)
+		}
+		if e.Type == "turn_done" {
+			break
+		}
+	}
+	if len(outputs) != 1 || !strings.HasPrefix(outputs[0], "appended") {
+		t.Fatalf("tool outputs: %v", outputs)
+	}
+	mem, err := ag.Brain.Memory()
+	if err != nil || !strings.Contains(mem, "remember the cat") {
+		t.Fatalf("memory: %q %v", mem, err)
+	}
+}
+
+func TestWSRejectsMalformedJSON(t *testing.T) {
+	ts, _ := approvalServer(t, &approvalLLM{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"approval_reply","approve":true`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("malformed JSON was accepted")
+	}
+}
+
+func TestWSDisconnectCancelsApproval(t *testing.T) {
+	l := &approvalLLM{turns: []llm.Turn{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "memory_append", Arguments: `{"text":"never"}`}}},
+		{Text: "done"},
+	}}
+	ts, ag := approvalServer(t, l)
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	req := readUntil(t, ctx, conn, "approval_required")
+	if req.ToolCallID != "c1" {
+		t.Fatalf("approval event: %+v", req)
+	}
+	conn.CloseNow()
+	time.Sleep(500 * time.Millisecond)
+	if ag.Approvals.Reply("c1", true) {
+		t.Fatal("approval still pending after disconnect")
+	}
+	if l.callCount() != 1 {
+		t.Fatalf("llm called %d times, want 1", l.callCount())
+	}
+	mem, err := ag.Brain.Memory()
+	if err != nil || mem != "" {
+		t.Fatalf("memory changed after disconnect: %q %v", mem, err)
+	}
+}

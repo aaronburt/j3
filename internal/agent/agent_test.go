@@ -79,7 +79,8 @@ func setup(t *testing.T, l LLM) (*Agent, *fakeWorkspace) {
 	ws := &fakeWorkspace{files: map[string]string{}}
 	return &Agent{
 		Store: st, LLM: l, Workspace: ws,
-		Config: config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Config:    config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Approvals: NewApprovals(),
 	}, ws
 }
 
@@ -138,14 +139,13 @@ func TestToolLoopPersistsAndReplays(t *testing.T) {
 
 func TestToolErrorsAreReturnedToModel(t *testing.T) {
 	a, _ := setup(t, &scriptedLLM{})
-	ws := a.Workspace
-	if got := RunTool(context.Background(), ws, "nope", "{}", "/workspace"); !strings.HasPrefix(got, "error:") {
+	if got := a.RunTool(context.Background(), "nope", "{}", "/workspace"); !strings.HasPrefix(got, "error:") {
 		t.Error(got)
 	}
-	if got := RunTool(context.Background(), ws, "file_read", `{bad`, "/workspace"); !strings.HasPrefix(got, "error:") {
+	if got := a.RunTool(context.Background(), "file_read", `{bad`, "/workspace"); !strings.HasPrefix(got, "error:") {
 		t.Error(got)
 	}
-	if got := RunTool(context.Background(), ws, "file_read", `{"path":"/missing"}`, "/workspace"); !strings.Contains(got, "no such file") {
+	if got := a.RunTool(context.Background(), "file_read", `{"path":"/missing"}`, "/workspace"); !strings.Contains(got, "no such file") {
 		t.Error(got)
 	}
 }
