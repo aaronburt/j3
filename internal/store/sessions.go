@@ -89,9 +89,46 @@ func (s *Store) SetCompaction(ctx context.Context, id, summary string, beforeID 
 	return err
 }
 
+func (s *Store) UpdateSession(ctx context.Context, id string, title, provider, model *string) error {
+	var titleArg, providerArg, modelArg any
+	if title != nil {
+		titleArg = *title
+	}
+	if provider != nil {
+		providerArg = *provider
+	}
+	if model != nil {
+		modelArg = *model
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET title = COALESCE(?, title), provider = COALESCE(?, provider), model = COALESCE(?, model), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		titleArg, providerArg, modelArg, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
-	return err
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) AddMessage(ctx context.Context, m Message) (int64, error) {
