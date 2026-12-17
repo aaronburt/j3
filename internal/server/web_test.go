@@ -13,7 +13,11 @@ func TestSPAHandler(t *testing.T) {
 		"index.html":           &fstest.MapFile{Data: []byte("<html>index</html>")},
 		"assets/app-abc123.js": &fstest.MapFile{Data: []byte("console.log(1)")},
 		"favicon.ico":          &fstest.MapFile{Data: []byte("ico")},
+		"nested/page.txt":      &fstest.MapFile{Data: []byte("page")},
 		".gitkeep":             &fstest.MapFile{},
+		".hidden":              &fstest.MapFile{Data: []byte("secret")},
+		".well-known/foo":      &fstest.MapFile{Data: []byte("well-known")},
+		"nested/.secret":       &fstest.MapFile{Data: []byte("secret")},
 	}
 	h := spaHandler(fsys)
 	cases := []struct {
@@ -28,6 +32,13 @@ func TestSPAHandler(t *testing.T) {
 		{"client route", http.MethodGet, "/some/client/route", http.StatusOK, "<html>index</html>", "no-cache"},
 		{"asset", http.MethodGet, "/assets/app-abc123.js", http.StatusOK, "console.log(1)", "public, max-age=31536000, immutable"},
 		{"public file", http.MethodGet, "/favicon.ico", http.StatusOK, "ico", ""},
+		{"nested public file", http.MethodGet, "/nested/page.txt", http.StatusOK, "page", ""},
+		{"gitkeep dotfile", http.MethodGet, "/.gitkeep", http.StatusNotFound, "", ""},
+		{"hidden dotfile", http.MethodGet, "/.hidden", http.StatusNotFound, "", ""},
+		{"hidden dotdir", http.MethodGet, "/.well-known/foo", http.StatusNotFound, "", ""},
+		{"hidden nested dotfile", http.MethodGet, "/nested/.secret", http.StatusNotFound, "", ""},
+		{"hidden missing", http.MethodGet, "/.missing", http.StatusNotFound, "", ""},
+		{"hidden head", http.MethodHead, "/.hidden", http.StatusNotFound, "", ""},
 		{"head", http.MethodHead, "/", http.StatusOK, "", "no-cache"},
 		{"api path", http.MethodGet, "/api/nope", http.StatusNotFound, "", ""},
 		{"ws path", http.MethodGet, "/ws", http.StatusNotFound, "", ""},
@@ -44,8 +55,8 @@ func TestSPAHandler(t *testing.T) {
 			if tc.wantBody != "" && rec.Body.String() != tc.wantBody {
 				t.Fatalf("body %q want %q", rec.Body.String(), tc.wantBody)
 			}
-			if tc.name == "api path" && strings.Contains(rec.Body.String(), "<html>") {
-				t.Fatalf("api path served index: %q", rec.Body.String())
+			if (tc.name == "api path" || strings.Contains(tc.name, "hidden") || strings.Contains(tc.name, "dotfile")) && strings.Contains(rec.Body.String(), "<html>") {
+				t.Fatalf("%s served index: %q", tc.name, rec.Body.String())
 			}
 			if got := rec.Header().Get("Cache-Control"); got != tc.wantCache {
 				t.Fatalf("cache-control %q want %q", got, tc.wantCache)
