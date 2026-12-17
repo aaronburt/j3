@@ -337,15 +337,30 @@ func (s *Server) searchStatus(ctx context.Context) string {
 	return probe(ctx, strings.TrimRight(s.SearxngURL, "/")+"/healthz")
 }
 
+func browserProbeURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "ws", "http":
+		return "http://" + u.Host + "/json/version", true
+	case "wss", "https":
+		return "https://" + u.Host + "/json/version", true
+	default:
+		return "", false
+	}
+}
+
 func (s *Server) browserStatus(ctx context.Context) string {
 	if s.BrowserCDP == "" {
 		return notConfigured
 	}
-	u, err := url.Parse(s.BrowserCDP)
-	if err != nil || u.Host == "" {
+	target, ok := browserProbeURL(s.BrowserCDP)
+	if !ok {
 		return "invalid browser cdp url"
 	}
-	return probe(ctx, "http://"+u.Host+"/json/version")
+	return probe(ctx, target)
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {

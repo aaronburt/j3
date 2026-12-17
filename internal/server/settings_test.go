@@ -722,6 +722,29 @@ func TestStatusWebProbes(t *testing.T) {
 		t.Fatalf("healthy: %+v", got)
 	}
 
+	tlsCDP := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json/version" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"Browser":"test"}`))
+	}))
+	t.Cleanup(tlsCDP.Close)
+	origClient := probeClient
+	probeClient = tlsCDP.Client()
+	probeClient.Timeout = probeTimeout
+	probeClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	t.Cleanup(func() { probeClient = origClient })
+	srv.BrowserCDP = "wss://" + strings.TrimPrefix(tlsCDP.URL, "https://")
+	if got := read(); got.Search != "ok" || got.Browser != "ok" {
+		t.Fatalf("secure cdp: %+v", got)
+	}
+	probeClient = origClient
+	srv.BrowserCDP = "ws://" + strings.TrimPrefix(cdp.URL, "http://")
+
 	searchOK = false
 	if got := read(); got.Search != "status 503" || got.Browser != "ok" {
 		t.Fatalf("search down: %+v", got)
@@ -730,5 +753,9 @@ func TestStatusWebProbes(t *testing.T) {
 	srv.BrowserCDP = "ws://"
 	if got := read(); got.Search != "status 503" || got.Browser != "invalid browser cdp url" {
 		t.Fatalf("bad cdp: %+v", got)
+	}
+	srv.BrowserCDP = "ftp://jammy-browser:9222"
+	if got := read(); got.Browser != "invalid browser cdp url" {
+		t.Fatalf("bad cdp scheme: %+v", got)
 	}
 }
