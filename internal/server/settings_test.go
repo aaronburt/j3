@@ -1,0 +1,526 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/aaronburt/j3/internal/agent"
+	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/ipc"
+	"github.com/aaronburt/j3/internal/store"
+)
+
+var testCipherKey = bytes.Repeat([]byte{9}, 32)
+
+func newSettingsServer(t *testing.T, rc *config.RuntimeConfig) (*httptest.Server, *Server) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cipher, err := config.NewCipher(testCipherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.NewHolder(rc)
+	srv := &Server{
+		Store:       st,
+		Config:      cfg,
+		Cipher:      cipher,
+		Agent:       &agent.Agent{Store: st, LLM: &fakeLLM{}, Workspace: noWorkspace{}, Config: cfg},
+		AccessToken: testAccessToken,
+		SessionKey:  testSessionKey,
+		WorkspaceHealth: func(context.Context) (ipc.HealthResponse, error) {
+			return ipc.HealthResponse{Status: "ok"}, nil
+		},
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, srv
+}
+
+func doJSON(t *testing.T, client *http.Client, method, url, body string) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, out
+}
+
+func settingsFixture() *config.RuntimeConfig {
+	return &config.RuntimeConfig{
+		Providers: map[string]config.Provider{
+			"openai": {
+				Name:    "openai",
+				APIKey:  "sk-live-secret-1234563f9a",
+				BaseURL: "https://api.openai.com/v1",
+				Models:  []string{"gpt-4o", "gpt-4o-mini"},
+			},
+			"anthropic": {
+				Name:    "anthropic",
+				APIKey:  "sk-ant-secret-2222",
+				BaseURL: "https://api.anthropic.com",
+				Models:  []string{"claude"},
+			},
+		},
+		DefaultProvider: "openai",
+		DefaultModel:    "gpt-4o",
+		Fallbacks:       []string{"anthropic/claude"},
+		MaxSteps:        10,
+		Approvals:       map[string]string{"shell_exec": "ask"},
+	}
+}
+
+func TestKeyHint(t *testing.T) {
+	cases := []struct{ key, want string }{
+		{"", ""},
+		{"a", "••••"},
+		{"abcd", "••••"},
+		{"abcde", "••••bcde"},
+		{"sk-live-secret-1234563f9a", "••••3f9a"},
+		{"ключ-1234", "••••1234"},
+	}
+	for _, tc := range cases {
+		if got := keyHint(tc.key); got != tc.want {
+			t.Errorf("keyHint(%q) = %q want %q", tc.key, got, tc.want)
+		}
+	}
+}
+
+func TestGetSettingsHidesAPIKey(t *testing.T) {
+	rc := &config.RuntimeConfig{
+		Providers: map[string]config.Provider{
+			"openai": {
+				Name:    "openai",
+				APIKey:  "sk-live-secret-1234563f9a",
+				BaseURL: "https://api.openai.com/v1",
+				Models:  []string{"gpt-4o", "gpt-4o-mini"},
+			},
+			"ollama": {
+				Name:    "ollama",
+				BaseURL: "http://localhost:11434/v1",
+				Models:  []string{"llama3"},
+			},
+		},
+		DefaultProvider: "openai",
+		DefaultModel:    "gpt-4o",
+		Fallbacks:       []string{"ollama/llama3"},
+		MaxSteps:        25,
+		Approvals:       map[string]string{"shell_exec": "ask", "file_write": "deny"},
+	}
+	ts, _ := newSettingsServer(t, rc)
+	client := loginClient(t, ts)
+	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/settings", "")
+	if status != http.StatusOK {
+		t.Fatalf("status %d %s", status, body)
+	}
+	if strings.Contains(string(body), "sk-live-secret-1234563f9a") {
+		t.Fatalf("response leaked api key: %s", body)
+	}
+	var got settingsJSON
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultProvider != "openai" || got.DefaultModel != "gpt-4o" || got.MaxSteps != 25 ||
+		!reflect.DeepEqual(got.Fallbacks, []string{"ollama/llama3"}) || !reflect.DeepEqual(got.Approvals, map[string]string{"shell_exec": "ask", "file_write": "deny"}) {
+		t.Fatalf("settings %+v", got)
+	}
+	if len(got.Providers) != 2 || got.Providers[0].Name != "ollama" || got.Providers[1].Name != "openai" {
+		t.Fatalf("providers %+v", got.Providers)
+	}
+	ollama := got.Providers[0]
+	if ollama.Configured || ollama.KeyHint != "" || ollama.BaseURL != "http://localhost:11434/v1" || !reflect.DeepEqual(ollama.Models, []string{"llama3"}) {
+		t.Fatalf("ollama %+v", ollama)
+	}
+	openai := got.Providers[1]
+	if !openai.Configured || openai.KeyHint != "••••3f9a" || openai.BaseURL != "https://api.openai.com/v1" || len(openai.Models) != 2 {
+		t.Fatalf("openai %+v", openai)
+	}
+}
+
+func TestPutSettingsValidation(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		body   string
+		status int
+		check  func(t *testing.T, got *config.RuntimeConfig)
+	}{
+		{
+			name:   "malformed",
+			body:   `{`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "unknown default provider",
+			body:   `{"default_provider":"nope"}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "empty default provider",
+			body:   `{"default_provider":""}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "fallback missing model",
+			body:   `{"fallbacks":["openai/"]}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "fallback missing slash",
+			body:   `{"fallbacks":["openai"]}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "fallback missing provider",
+			body:   `{"fallbacks":["/m"]}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "fallback unknown provider",
+			body:   `{"fallbacks":["nope/m"]}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "max steps zero",
+			body:   `{"max_steps":0}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "max steps too large",
+			body:   `{"max_steps":101}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "approval bad mode",
+			body:   `{"approvals":{"shell_exec":"maybe"}}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "approval empty tool",
+			body:   `{"approvals":{"":"auto"}}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "approval tool too long",
+			body:   `{"approvals":{"` + strings.Repeat("a", 65) + `":"auto"}}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "valid default provider",
+			body:   `{"default_provider":"anthropic"}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if got.DefaultProvider != "anthropic" {
+					t.Fatalf("default provider %q", got.DefaultProvider)
+				}
+			},
+		},
+		{
+			name:   "valid default model",
+			body:   `{"default_model":"gpt-4o-mini"}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if got.DefaultModel != "gpt-4o-mini" {
+					t.Fatalf("default model %q", got.DefaultModel)
+				}
+			},
+		},
+		{
+			name:   "valid fallbacks",
+			body:   `{"fallbacks":["openai/gpt-4o","anthropic/claude"]}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if !reflect.DeepEqual(got.Fallbacks, []string{"openai/gpt-4o", "anthropic/claude"}) {
+					t.Fatalf("fallbacks %v", got.Fallbacks)
+				}
+			},
+		},
+		{
+			name:   "clear fallbacks",
+			body:   `{"fallbacks":[]}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if len(got.Fallbacks) != 0 {
+					t.Fatalf("fallbacks %v", got.Fallbacks)
+				}
+			},
+		},
+		{
+			name:   "max steps lower bound",
+			body:   `{"max_steps":1}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if got.MaxSteps != 1 {
+					t.Fatalf("max steps %d", got.MaxSteps)
+				}
+			},
+		},
+		{
+			name:   "max steps upper bound",
+			body:   `{"max_steps":100}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if got.MaxSteps != 100 {
+					t.Fatalf("max steps %d", got.MaxSteps)
+				}
+			},
+		},
+		{
+			name:   "valid approvals",
+			body:   `{"approvals":{"shell_exec":"ask","file_write":"deny","web_fetch":"auto"}}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				want := map[string]string{"shell_exec": "ask", "file_write": "deny", "web_fetch": "auto"}
+				if !reflect.DeepEqual(got.Approvals, want) {
+					t.Fatalf("approvals %v", got.Approvals)
+				}
+			},
+		},
+		{
+			name:   "clear approvals",
+			body:   `{"approvals":{}}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if len(got.Approvals) != 0 {
+					t.Fatalf("approvals %v", got.Approvals)
+				}
+			},
+		},
+		{
+			name:   "partial update keeps other fields",
+			body:   `{"default_model":"gpt-4o-mini","max_steps":5}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if got.DefaultModel != "gpt-4o-mini" || got.MaxSteps != 5 || got.DefaultProvider != "openai" ||
+					!reflect.DeepEqual(got.Fallbacks, []string{"anthropic/claude"}) || got.Providers["openai"].APIKey != "sk-live-secret-1234563f9a" {
+					t.Fatalf("config %+v", got)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, srv := newSettingsServer(t, settingsFixture())
+			client := loginClient(t, ts)
+			before := srv.Config.Load()
+			status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", tc.body)
+			if status != tc.status {
+				t.Fatalf("status %d want %d body %s", status, tc.status, body)
+			}
+			if tc.status != http.StatusOK {
+				if srv.Config.Load() != before {
+					t.Fatal("failed update swapped config")
+				}
+				if _, err := config.Load(ctx, srv.Store, srv.Cipher); !errors.Is(err, config.ErrNoRuntime) || !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("failed update persisted: %v", err)
+				}
+				var e map[string]string
+				if err := json.Unmarshal(body, &e); err != nil || e["error"] == "" {
+					t.Fatalf("error body %s", body)
+				}
+				return
+			}
+			var resp settingsJSON
+			if err := json.Unmarshal(body, &resp); err != nil {
+				t.Fatal(err)
+			}
+			persisted, err := config.Load(ctx, srv.Store, srv.Cipher)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(settingsFrom(srv.Config.Load()), settingsFrom(persisted)) {
+				t.Fatalf("holder %+v persisted %+v", srv.Config.Load(), persisted)
+			}
+			if !reflect.DeepEqual(settingsFrom(persisted), resp) {
+				t.Fatalf("response %+v differs from persisted %+v", resp, settingsFrom(persisted))
+			}
+			if tc.check != nil {
+				tc.check(t, persisted)
+			}
+		})
+	}
+}
+
+func TestSettingsCopyOnWrite(t *testing.T) {
+	ts, srv := newSettingsServer(t, settingsFixture())
+	client := loginClient(t, ts)
+	prev := srv.Config.Load()
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"default_model":"gpt-4o-mini","approvals":{"shell_exec":"deny"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("status %d %s", status, body)
+	}
+	next := srv.Config.Load()
+	if next == prev {
+		t.Fatal("holder pointer was not swapped")
+	}
+	if prev.DefaultModel != "gpt-4o" || prev.Approvals["shell_exec"] != "ask" {
+		t.Fatalf("previous config mutated %+v", prev)
+	}
+	if next.DefaultModel != "gpt-4o-mini" || next.Approvals["shell_exec"] != "deny" {
+		t.Fatalf("next config %+v", next)
+	}
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/openai", `{"models":["gpt-4o-mini"]}`)
+	if status != http.StatusOK {
+		t.Fatalf("status %d %s", status, body)
+	}
+	if !reflect.DeepEqual(prev.Providers["openai"].Models, []string{"gpt-4o", "gpt-4o-mini"}) {
+		t.Fatalf("previous provider models mutated %v", prev.Providers["openai"].Models)
+	}
+}
+
+func TestProviderEndpoints(t *testing.T) {
+	ctx := context.Background()
+	ts, srv := newSettingsServer(t, settingsFixture())
+	client := loginClient(t, ts)
+
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", `{"api_key":"sk-local-secret-3333","base_url":"http://127.0.0.1:11434/v1","models":["llama3","qwen"]}`)
+	if status != http.StatusOK {
+		t.Fatalf("create status %d %s", status, body)
+	}
+	if strings.Contains(string(body), "sk-local-secret-3333") {
+		t.Fatalf("response leaked key: %s", body)
+	}
+	var resp settingsJSON
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	local := srv.Config.Load().Providers["local"]
+	if local.Name != "local" || local.APIKey != "sk-local-secret-3333" || local.BaseURL != "http://127.0.0.1:11434/v1" || !reflect.DeepEqual(local.Models, []string{"llama3", "qwen"}) {
+		t.Fatalf("created provider %+v", local)
+	}
+	var localJSON *providerJSON
+	for i := range resp.Providers {
+		if resp.Providers[i].Name == "local" {
+			localJSON = &resp.Providers[i]
+		}
+	}
+	if localJSON == nil || !localJSON.Configured || localJSON.KeyHint != "••••3333" {
+		t.Fatalf("provider json %+v", resp.Providers)
+	}
+
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", `{"base_url":"https://example.com/v1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("update status %d %s", status, body)
+	}
+	local = srv.Config.Load().Providers["local"]
+	if local.APIKey != "sk-local-secret-3333" || local.BaseURL != "https://example.com/v1" || !reflect.DeepEqual(local.Models, []string{"llama3", "qwen"}) {
+		t.Fatalf("updated provider %+v", local)
+	}
+
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", `{"api_key":"sk-local-rotated-9999"}`)
+	if status != http.StatusOK || strings.Contains(string(body), "sk-local-rotated-9999") {
+		t.Fatalf("rotate status %d %s", status, body)
+	}
+	local = srv.Config.Load().Providers["local"]
+	if local.APIKey != "sk-local-rotated-9999" || local.BaseURL != "https://example.com/v1" {
+		t.Fatalf("rotated provider %+v", local)
+	}
+
+	for _, bad := range []string{`{"base_url":"ftp://example.com"}`, `{"base_url":"not a url"}`, `{"base_url":"https://"}`, `{`} {
+		status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/providers/local", bad)
+		if status != http.StatusBadRequest {
+			t.Fatalf("bad body %s: status %d %s", bad, status, body)
+		}
+	}
+	local = srv.Config.Load().Providers["local"]
+	if local.BaseURL != "https://example.com/v1" || local.APIKey != "sk-local-rotated-9999" {
+		t.Fatalf("invalid update mutated provider %+v", local)
+	}
+
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"default_provider":"local","fallbacks":["local/llama3","openai/gpt-4o"]}`)
+	if status != http.StatusOK {
+		t.Fatalf("default status %d %s", status, body)
+	}
+	status, body = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/local", "")
+	if status != http.StatusOK {
+		t.Fatalf("delete status %d %s", status, body)
+	}
+	after := srv.Config.Load()
+	if _, ok := after.Providers["local"]; ok || after.DefaultProvider != "" || !reflect.DeepEqual(after.Fallbacks, []string{"openai/gpt-4o"}) {
+		t.Fatalf("after delete %+v", after)
+	}
+	if _, ok := after.Providers["openai"]; !ok {
+		t.Fatal("unrelated provider removed")
+	}
+	persisted, err := config.Load(ctx, srv.Store, srv.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(persisted, after) {
+		t.Fatalf("persisted %+v holder %+v", persisted, after)
+	}
+	status, _ = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/local", "")
+	if status != http.StatusNotFound {
+		t.Fatalf("second delete status %d", status)
+	}
+	status, _ = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/missing", "")
+	if status != http.StatusNotFound {
+		t.Fatalf("missing delete status %d", status)
+	}
+}
+
+func TestStatusEndpoint(t *testing.T) {
+	ts, srv := newSettingsServer(t, &config.RuntimeConfig{Providers: map[string]config.Provider{}})
+	client := loginClient(t, ts)
+	srv.WorkspaceHealth = func(context.Context) (ipc.HealthResponse, error) {
+		return ipc.HealthResponse{Status: "ok", UptimeSec: 42, DiskFreeBytes: 1000}, nil
+	}
+	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/status", "")
+	if status != http.StatusOK {
+		t.Fatalf("status %d %s", status, body)
+	}
+	var okResp struct {
+		Core           string              `json:"core"`
+		Workspace      *ipc.HealthResponse `json:"workspace"`
+		WorkspaceError *string             `json:"workspace_error"`
+	}
+	if err := json.Unmarshal(body, &okResp); err != nil {
+		t.Fatal(err)
+	}
+	if okResp.Core != "ok" || okResp.Workspace == nil || okResp.Workspace.UptimeSec != 42 || okResp.WorkspaceError != nil {
+		t.Fatalf("ok response %+v", okResp)
+	}
+	srv.WorkspaceHealth = func(context.Context) (ipc.HealthResponse, error) {
+		return ipc.HealthResponse{}, errors.New("sandbox down")
+	}
+	status, body = doJSON(t, client, http.MethodGet, ts.URL+"/api/status", "")
+	if status != http.StatusOK {
+		t.Fatalf("status %d %s", status, body)
+	}
+	var errResp struct {
+		Core           string              `json:"core"`
+		Workspace      *ipc.HealthResponse `json:"workspace"`
+		WorkspaceError *string             `json:"workspace_error"`
+	}
+	if err := json.Unmarshal(body, &errResp); err != nil {
+		t.Fatal(err)
+	}
+	if errResp.Core != "ok" || errResp.Workspace != nil || errResp.WorkspaceError == nil || *errResp.WorkspaceError != "sandbox down" {
+		t.Fatalf("error response %+v", errResp)
+	}
+}

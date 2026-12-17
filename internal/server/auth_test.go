@@ -55,6 +55,11 @@ func TestAuthRejectsUnauthenticated(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/sessions"},
 		{http.MethodPost, "/api/sessions"},
+		{http.MethodGet, "/api/settings"},
+		{http.MethodPut, "/api/settings"},
+		{http.MethodPut, "/api/providers/openai"},
+		{http.MethodDelete, "/api/providers/openai"},
+		{http.MethodGet, "/api/status"},
 		{http.MethodGet, "/ws"},
 		{http.MethodGet, "/api/auth/login"},
 		{http.MethodGet, "/api/auth/me"},

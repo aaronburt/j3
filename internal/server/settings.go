@@ -1,0 +1,273 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/aaronburt/j3/internal/config"
+)
+
+type providerJSON struct {
+	Name       string   `json:"name"`
+	Configured bool     `json:"configured"`
+	KeyHint    string   `json:"key_hint"`
+	BaseURL    string   `json:"base_url"`
+	Models     []string `json:"models"`
+}
+
+type settingsJSON struct {
+	DefaultProvider string            `json:"default_provider"`
+	DefaultModel    string            `json:"default_model"`
+	Fallbacks       []string          `json:"fallbacks"`
+	MaxSteps        int               `json:"max_steps"`
+	Approvals       map[string]string `json:"approvals"`
+	Providers       []providerJSON    `json:"providers"`
+}
+
+type settingsUpdate struct {
+	DefaultProvider *string            `json:"default_provider"`
+	DefaultModel    *string            `json:"default_model"`
+	Fallbacks       *[]string          `json:"fallbacks"`
+	MaxSteps        *int               `json:"max_steps"`
+	Approvals       *map[string]string `json:"approvals"`
+}
+
+type providerUpdate struct {
+	APIKey  *string   `json:"api_key"`
+	BaseURL *string   `json:"base_url"`
+	Models  *[]string `json:"models"`
+}
+
+func keyHint(key string) string {
+	if key == "" {
+		return ""
+	}
+	r := []rune(key)
+	if len(r) <= 4 {
+		return "••••"
+	}
+	return "••••" + string(r[len(r)-4:])
+}
+
+func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
+	fallbacks := append([]string{}, rc.Fallbacks...)
+	approvals := make(map[string]string, len(rc.Approvals))
+	for k, v := range rc.Approvals {
+		approvals[k] = v
+	}
+	names := make([]string, 0, len(rc.Providers))
+	for name := range rc.Providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	providers := make([]providerJSON, 0, len(names))
+	for _, name := range names {
+		p := rc.Providers[name]
+		providers = append(providers, providerJSON{
+			Name:       name,
+			Configured: p.APIKey != "",
+			KeyHint:    keyHint(p.APIKey),
+			BaseURL:    p.BaseURL,
+			Models:     append([]string{}, p.Models...),
+		})
+	}
+	return settingsJSON{
+		DefaultProvider: rc.DefaultProvider,
+		DefaultModel:    rc.DefaultModel,
+		Fallbacks:       fallbacks,
+		MaxSteps:        rc.MaxSteps,
+		Approvals:       approvals,
+		Providers:       providers,
+	}
+}
+
+func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
+	out := &config.RuntimeConfig{
+		Providers:       make(map[string]config.Provider, len(rc.Providers)),
+		DefaultProvider: rc.DefaultProvider,
+		DefaultModel:    rc.DefaultModel,
+		Fallbacks:       append([]string(nil), rc.Fallbacks...),
+		MaxSteps:        rc.MaxSteps,
+		Approvals:       make(map[string]string, len(rc.Approvals)),
+	}
+	for name, p := range rc.Providers {
+		cp := p
+		cp.Models = append([]string(nil), p.Models...)
+		out.Providers[name] = cp
+	}
+	for k, v := range rc.Approvals {
+		out.Approvals[k] = v
+	}
+	return out
+}
+
+func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
+	if req.DefaultProvider != nil {
+		if _, ok := rc.Providers[*req.DefaultProvider]; !ok {
+			return fmt.Errorf("unknown default provider %q", *req.DefaultProvider)
+		}
+		rc.DefaultProvider = *req.DefaultProvider
+	}
+	if req.DefaultModel != nil {
+		rc.DefaultModel = *req.DefaultModel
+	}
+	if req.Fallbacks != nil {
+		out := make([]string, 0, len(*req.Fallbacks))
+		for _, f := range *req.Fallbacks {
+			provider, model, ok := strings.Cut(f, "/")
+			if !ok || provider == "" || model == "" {
+				return fmt.Errorf("invalid fallback %q", f)
+			}
+			if _, exists := rc.Providers[provider]; !exists {
+				return fmt.Errorf("unknown fallback provider %q", provider)
+			}
+			out = append(out, f)
+		}
+		rc.Fallbacks = out
+	}
+	if req.MaxSteps != nil {
+		if *req.MaxSteps < 1 || *req.MaxSteps > 100 {
+			return errors.New("max_steps must be between 1 and 100")
+		}
+		rc.MaxSteps = *req.MaxSteps
+	}
+	if req.Approvals != nil {
+		out := make(map[string]string, len(*req.Approvals))
+		for tool, mode := range *req.Approvals {
+			if tool == "" || utf8.RuneCountInString(tool) > 64 {
+				return errors.New("approval tool name must be 1 to 64 characters")
+			}
+			switch mode {
+			case "auto", "ask", "deny":
+			default:
+				return fmt.Errorf("invalid approval mode %q", mode)
+			}
+			out[tool] = mode
+		}
+		rc.Approvals = out
+	}
+	return nil
+}
+
+func validateBaseURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid base_url: %w", err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("base_url must be an http(s) URL")
+	}
+	return nil
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, settingsFrom(s.Config.Load()))
+}
+
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var req settingsUpdate
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	next := cloneRuntime(s.Config.Load())
+	if err := applySettings(next, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.commitSettings(w, r, next)
+}
+
+func (s *Server) putProvider(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider name is required"})
+		return
+	}
+	var req providerUpdate
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	next := cloneRuntime(s.Config.Load())
+	prov, ok := next.Providers[name]
+	if !ok {
+		prov = config.Provider{Name: name}
+	}
+	prov.Name = name
+	if req.APIKey != nil {
+		prov.APIKey = *req.APIKey
+	}
+	if req.BaseURL != nil {
+		if err := validateBaseURL(*req.BaseURL); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		prov.BaseURL = *req.BaseURL
+	}
+	if req.Models != nil {
+		prov.Models = append([]string(nil), (*req.Models)...)
+	}
+	next.Providers[name] = prov
+	s.commitSettings(w, r, next)
+}
+
+func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	next := cloneRuntime(s.Config.Load())
+	if _, ok := next.Providers[name]; !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "provider not found"})
+		return
+	}
+	delete(next.Providers, name)
+	if next.DefaultProvider == name {
+		next.DefaultProvider = ""
+	}
+	kept := make([]string, 0, len(next.Fallbacks))
+	for _, f := range next.Fallbacks {
+		if provider, _, ok := strings.Cut(f, "/"); ok && provider == name {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	next.Fallbacks = kept
+	s.commitSettings(w, r, next)
+}
+
+func (s *Server) commitSettings(w http.ResponseWriter, r *http.Request, next *config.RuntimeConfig) {
+	if s.Cipher == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "settings encryption not configured"})
+		return
+	}
+	if err := config.Save(r.Context(), s.Store, s.Cipher, next); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.Config.Store(next)
+	writeJSON(w, http.StatusOK, settingsFrom(next))
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	resp := map[string]any{"core": "ok"}
+	if s.WorkspaceHealth == nil {
+		resp["workspace_error"] = "workspace health not configured"
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	h, err := s.WorkspaceHealth(r.Context())
+	if err != nil {
+		resp["workspace_error"] = err.Error()
+	} else {
+		resp["workspace"] = h
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
