@@ -1,14 +1,11 @@
 package main
 
 import (
-<<<<<<< HEAD
 	"bytes"
 	"crypto/sha256"
-	"slices"
-=======
 	"net/http"
 	"net/http/httptest"
->>>>>>> origin/deepseek/D2-browser-proxy
+	"slices"
 	"testing"
 )
 
@@ -45,7 +42,6 @@ func TestBrowserProxyAddr(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
 func TestSessionKey(t *testing.T) {
 	master := []byte("0123456789abcdef0123456789abcdef")
 	base := sessionKey(master, "token-a")
@@ -83,7 +79,9 @@ func TestParseOrigins(t *testing.T) {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})
-=======
+	}
+}
+
 func TestDefaultInternalCIDR(t *testing.T) {
 	blocked, err := parseCIDRs(defaultInternalCIDR)
 	if err != nil {
@@ -112,6 +110,5 @@ func TestDefaultInternalCIDR(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("%s: got %d want %d", tc.remote, rec.Code, tc.want)
 		}
->>>>>>> origin/deepseek/D2-browser-proxy
 	}
 }
