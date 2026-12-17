@@ -137,9 +137,65 @@ func ToolDefs() []schemas.ChatTool {
 	return out
 }
 
+type MCPToolset interface {
+	MCPTools(ctx context.Context) []schemas.ChatTool
+	ExecuteMCPTool(ctx context.Context, name, arguments string) (string, error)
+}
+
+func (a *Agent) toolDefs(ctx context.Context) []schemas.ChatTool {
+	tools := ToolDefs()
+	if mcp, ok := a.LLM.(MCPToolset); ok {
+		tools = append(tools, mcp.MCPTools(ctx)...)
+	}
+	return tools
+}
+
+func (a *Agent) mcpToolServer(name string) (string, bool) {
+	if a.Config == nil {
+		return "", false
+	}
+	best := ""
+	for _, s := range a.Config.Load().MCPServers {
+		prefix := "mcp_" + s.Name + "_"
+		if len(name) > len(prefix) && strings.HasPrefix(name, prefix) && len(s.Name) > len(best) {
+			best = s.Name
+		}
+	}
+	return best, best != ""
+}
+
+func (a *Agent) runMCPTool(ctx context.Context, name, arguments string) (string, bool) {
+	mcp, ok := a.LLM.(MCPToolset)
+	if !ok {
+		return "", false
+	}
+	server, ok := a.mcpToolServer(name)
+	if !ok {
+		return "", false
+	}
+	found := false
+	for _, def := range mcp.MCPTools(ctx) {
+		if def.Function != nil && def.Function.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", false
+	}
+	out, err := mcp.ExecuteMCPTool(ctx, name, arguments)
+	if err != nil {
+		return "error: " + Truncate(err.Error()), true
+	}
+	return "[mcp:" + server + "]\n" + Truncate(out), true
+}
+
 func (a *Agent) RunTool(ctx context.Context, name, arguments, cwd string) string {
 	t, ok := toolTable[name]
 	if !ok {
+		if out, ok := a.runMCPTool(ctx, name, arguments); ok {
+			return out
+		}
 		return "error: unknown tool " + name
 	}
 	out, err := t.run(ctx, a, json.RawMessage(arguments), cwd)
