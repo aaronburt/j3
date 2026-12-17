@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -24,6 +25,7 @@ type Server struct {
 	Origins     []string
 	AccessToken string
 	SessionKey  []byte
+	configMu    sync.Mutex
 }
 
 type clientMessage struct {

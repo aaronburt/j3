@@ -111,6 +111,8 @@ func TestPutMCPValidation(t *testing.T) {
 		{"ftp url", `{"servers":[{"name":"a","url":"ftp://example.com/mcp"}]}`},
 		{"relative url", `{"servers":[{"name":"a","url":"/mcp"}]}`},
 		{"no host", `{"servers":[{"name":"a","url":"https:///mcp"}]}`},
+		{"user and pass", `{"servers":[{"name":"a","url":"http://user:pass@example.com/mcp"}]}`},
+		{"user only", `{"servers":[{"name":"a","url":"https://user@example.com/mcp"}]}`},
 		{"duplicate name", `{"servers":[{"name":"a","url":"https://example.com/mcp"},{"name":"a","url":"https://example.com/other"}]}`},
 		{"bad header name", `{"servers":[{"name":"a","url":"https://example.com/mcp","headers":{"Bad Name":"x"}}]}`},
 		{"bad header value", `{"servers":[{"name":"a","url":"https://example.com/mcp","headers":{"X-Test":"x\r\ny"}}]}`},
