@@ -1,11 +1,21 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { IconButton } from "./ui";
+import { IconButton, cx } from "./ui";
 import type { Socket } from "./ws";
 
 const ptyID = "main";
+
+type TerminalStatus = "connecting" | "attached" | "exited" | "disconnected" | "error";
+
+const statusLabels: Record<TerminalStatus, string> = {
+  connecting: "connecting…",
+  attached: "workspace · bash",
+  exited: "session exited",
+  disconnected: "disconnected",
+  error: "terminal error",
+};
 
 function cssColor(variable: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(variable).trim();
@@ -45,10 +55,15 @@ function fromBase64(data: string): Uint8Array | null {
 
 export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: () => void }) {
   const host = useRef<HTMLDivElement>(null);
+  const reconnect = useRef<() => void>(() => {});
+  const [status, setStatus] = useState<TerminalStatus>("connecting");
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const el = host.current;
     if (!el) return;
+    setStatus("connecting");
+    setError("");
     const term = new XTerm({
       cursorBlink: true,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
@@ -64,32 +79,71 @@ export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: 
     fit.fit();
 
     const encoder = new TextEncoder();
-    const input = term.onData((data) => {
-      if (!socket) return;
-      socket.send({ type: "pty_input", id: ptyID, data: toBase64(encoder.encode(data)) });
-    });
-    const off = socket?.onEvent((event) => {
-      if (event.type !== "pty_output" || event.id !== ptyID || typeof event.data !== "string") return;
-      const bytes = fromBase64(event.data);
-      if (bytes) term.write(bytes);
-    });
-
+    let active = false;
     let lastCols = 0;
     let lastRows = 0;
-    const sendResize = () => {
+
+    const sendResize = (force: boolean) => {
       if (!socket || term.cols < 1 || term.rows < 1) return;
-      if (term.cols === lastCols && term.rows === lastRows) return;
+      if (!force && term.cols === lastCols && term.rows === lastRows) return;
       lastCols = term.cols;
       lastRows = term.rows;
       socket.send({ type: "pty_resize", id: ptyID, cols: term.cols, rows: term.rows });
     };
 
-    socket?.send({ type: "pty_attach", id: ptyID });
-    sendResize();
+    const attach = () => {
+      if (!socket || socket.status !== "open") return;
+      setError("");
+      setStatus("connecting");
+      active = true;
+      term.reset();
+      fit.fit();
+      socket.send({ type: "pty_attach", id: ptyID });
+      lastCols = 0;
+      lastRows = 0;
+      sendResize(true);
+    };
+    reconnect.current = attach;
+
+    const input = term.onData((data) => {
+      if (!active || !socket || socket.status !== "open") return;
+      socket.send({ type: "pty_input", id: ptyID, data: toBase64(encoder.encode(data)) });
+    });
+    const offEvent = socket?.onEvent((event) => {
+      if (event.type === "pty_output") {
+        if (event.id !== ptyID || !active || typeof event.data !== "string") return;
+        const bytes = fromBase64(event.data);
+        if (bytes) {
+          setStatus((current) => (current === "connecting" ? "attached" : current));
+          term.write(bytes);
+        }
+        return;
+      }
+      if (event.type === "pty_exit") {
+        if (event.id !== ptyID) return;
+        active = false;
+        setStatus("exited");
+        return;
+      }
+      if (event.type === "error" && !event.session_id) {
+        setError(event.text || "terminal error");
+        setStatus("error");
+      }
+    });
+    const offStatus = socket?.onStatus((next) => {
+      if (next === "closed") {
+        active = false;
+        setStatus("disconnected");
+        return;
+      }
+      attach();
+    });
+
+    if (socket && socket.status === "open") attach();
 
     const resize = () => {
       fit.fit();
-      sendResize();
+      sendResize(false);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
@@ -99,18 +153,34 @@ export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: 
       window.removeEventListener("resize", resize);
       observer.disconnect();
       input.dispose();
-      off?.();
-      socket?.send({ type: "pty_detach", id: ptyID });
+      offEvent?.();
+      offStatus?.();
+      reconnect.current = () => {};
+      if (socket && socket.status === "open") socket.send({ type: "pty_detach", id: ptyID });
       term.dispose();
     };
   }, [socket]);
+
+  const retryable = status === "exited" || status === "error";
 
   return (
     <section aria-label="Terminal" className="border-t border-line bg-[var(--dock)] text-[var(--dock-fg)]">
       <div className="flex items-center gap-2.5 px-4 py-1.5 text-xs">
         <span className="font-mono">/pty/main</span>
-        <span className="opacity-70">workspace · bash</span>
-        <IconButton icon="x" label="Close terminal" className="ml-auto border-transparent bg-transparent" onClick={onClose} />
+        <span className={cx(status === "error" ? "text-err" : "opacity-70")}>{statusLabels[status]}</span>
+        {error && <span className="min-w-0 truncate text-err">{error}</span>}
+        <div className="ml-auto flex items-center gap-2">
+          {retryable && socket?.status === "open" && (
+            <button
+              type="button"
+              className="rounded-md border border-line px-2 py-0.5 text-xs"
+              onClick={() => reconnect.current()}
+            >
+              Reconnect
+            </button>
+          )}
+          <IconButton icon="x" label="Close terminal" className="border-transparent bg-transparent" onClick={onClose} />
+        </div>
       </div>
       <div ref={host} className="h-64 px-4 pb-3.5 pt-1" />
     </section>
