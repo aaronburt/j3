@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	maxResponseBytes = 1 << 20
-	maxTitleRunes    = 200
-	maxSnippetRunes  = 400
-	maxQueryRunes    = 300
-	maxURLBytes      = 2048
-	searchTimeout    = 10 * time.Second
+	maxResponseBytes  = 1 << 20
+	maxTitleRunes     = 200
+	maxSnippetRunes   = 400
+	maxQueryRunes     = 300
+	maxSearchURLBytes = 2048
+	searchTimeout     = 10 * time.Second
 )
 
 type Result struct {
@@ -116,7 +116,7 @@ func (s *Searcher) Search(ctx context.Context, query string, count int) ([]Resul
 		if len(out) >= count {
 			break
 		}
-		if len(r.URL) > maxURLBytes {
+		if len(r.URL) > maxSearchURLBytes {
 			continue
 		}
 		u, err := url.Parse(r.URL)

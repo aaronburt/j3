@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,13 +14,17 @@ import (
 	"github.com/aaronburt/j3/internal/store"
 )
 
-func newMCPSettingsServer(t *testing.T) (*httptest.Server, *config.Holder) {
+func newMCPSettingsServer(t *testing.T) (*httptest.Server, *config.Holder, *store.Store) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	cipher, err := config.NewCipher(testCipherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := config.NewHolder(&config.RuntimeConfig{
 		Providers:  map[string]config.Provider{},
 		MaxSteps:   3,
@@ -28,13 +33,14 @@ func newMCPSettingsServer(t *testing.T) (*httptest.Server, *config.Holder) {
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,
+		Cipher:      cipher,
 		Agent:       &agent.Agent{Store: st, Config: cfg},
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts, cfg
+	return ts, cfg, st
 }
 
 func putMCP(t *testing.T, client *http.Client, ts *httptest.Server, body string) (*http.Response, string) {
@@ -56,7 +62,11 @@ func putMCP(t *testing.T, client *http.Client, ts *httptest.Server, body string)
 }
 
 func TestPutMCPServers(t *testing.T) {
-	ts, cfg := newMCPSettingsServer(t)
+	ts, cfg, st := newMCPSettingsServer(t)
+	cipher, err := config.NewCipher(testCipherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	client := loginClient(t, ts)
 	resp, body := putMCP(t, client, ts, `{"servers":[{"name":"alpha_1","url":"https://mcp.example/sse","headers":{"Authorization":"Bearer secret-token","X-Api-Key":"k"}}]}`)
 	if resp.StatusCode != http.StatusOK {
@@ -69,15 +79,29 @@ func TestPutMCPServers(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "alpha_1" || got[0].URL != "https://mcp.example/sse" || got[0].Headers["Authorization"] != "Bearer secret-token" || got[0].Headers["X-Api-Key"] != "k" {
 		t.Fatalf("servers %+v", got)
 	}
+	loaded, err := config.Load(context.Background(), st, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.MCPServers) != 1 || loaded.MCPServers[0].Headers["Authorization"] != "Bearer secret-token" {
+		t.Fatalf("persisted servers %+v", loaded.MCPServers)
+	}
 
 	resp, body = putMCP(t, client, ts, `{"servers":[]}`)
 	if resp.StatusCode != http.StatusOK || len(cfg.Load().MCPServers) != 0 {
 		t.Fatalf("clear: %d %s %+v", resp.StatusCode, body, cfg.Load().MCPServers)
 	}
+	loaded, err = config.Load(context.Background(), st, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.MCPServers) != 0 {
+		t.Fatalf("persisted servers after clear %+v", loaded.MCPServers)
+	}
 }
 
 func TestPutMCPRequiresAuth(t *testing.T) {
-	ts, _ := newMCPSettingsServer(t)
+	ts, _, _ := newMCPSettingsServer(t)
 	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/mcp", strings.NewReader(`{"servers":[]}`))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -117,7 +141,7 @@ func TestPutMCPValidation(t *testing.T) {
 		{"bad header name", `{"servers":[{"name":"a","url":"https://example.com/mcp","headers":{"Bad Name":"x"}}]}`},
 		{"bad header value", `{"servers":[{"name":"a","url":"https://example.com/mcp","headers":{"X-Test":"x\r\ny"}}]}`},
 	}
-	ts, cfg := newMCPSettingsServer(t)
+	ts, cfg, _ := newMCPSettingsServer(t)
 	client := loginClient(t, ts)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

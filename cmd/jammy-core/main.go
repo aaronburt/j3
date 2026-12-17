@@ -153,6 +153,9 @@ func main() {
 		log.Fatal(err)
 	}
 	config.ApplyEnvKeys(rc)
+	if err := config.ApplyEnvPrices(rc); err != nil {
+		log.Fatal(err)
+	}
 	runtime := config.NewHolder(rc)
 	llmClient, err := llm.New(ctx, runtime)
 	if err != nil {
@@ -241,8 +244,9 @@ func main() {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(resp)
 	})
-	mux.Handle("/api/", srv.Handler())
-	mux.Handle("/ws", srv.Handler())
+	handler := srv.Handler()
+	mux.Handle("/api/", handler)
+	mux.Handle("/ws", handler)
 	mux.Handle("/", server.SPA())
 	api := &http.Server{
 		Addr:              env("JAMMY_LISTEN_ADDR", ":8080"),

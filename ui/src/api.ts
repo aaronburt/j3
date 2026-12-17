@@ -22,7 +22,7 @@ export type ChatItem =
   | { type: "approval"; tool: string; note: string; diff: string; state: "pending" | "approved" | "denied" | "cancelled"; toolCallId: string };
 
 export type AllowEntry = { domain: string; added_by: string };
-export type AuditEntry = { id: number; method: string; domain: string; allowed: boolean; created_at: string };
+export type AuditEntry = { id: number; method: string; domain: string; allowed: boolean; source: string; created_at: string };
 export type Cron = { id: string; name: string; prompt: string; schedule: string; last: string; status: string; enabled: boolean };
 export type CronJSON = {
   id: string;

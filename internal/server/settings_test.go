@@ -52,7 +52,7 @@ func newSettingsServer(t *testing.T, rc *config.RuntimeConfig) (*httptest.Server
 	return ts, srv
 }
 
-func sendJSON(client *http.Client, method, url, body string) (int, []byte, error) {
+func sendSettingsJSON(client *http.Client, method, url, body string) (int, []byte, error) {
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
@@ -75,7 +75,7 @@ func sendJSON(client *http.Client, method, url, body string) (int, []byte, error
 
 func doJSON(t *testing.T, client *http.Client, method, url, body string) (int, []byte) {
 	t.Helper()
-	status, out, err := sendJSON(client, method, url, body)
+	status, out, err := sendSettingsJSON(client, method, url, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestSettingsMutationsSerialized(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			name := fmt.Sprintf("p%d", i)
-			status, body, err := sendJSON(client, http.MethodPut, ts.URL+"/api/providers/"+name, `{"api_key":"sk-parallel-key-0000000000","models":["m"]}`)
+			status, body, err := sendSettingsJSON(client, http.MethodPut, ts.URL+"/api/providers/"+name, `{"api_key":"sk-parallel-key-0000000000","models":["m"]}`)
 			if err != nil {
 				errs <- fmt.Sprintf("%s: %v", name, err)
 				return
@@ -758,4 +758,34 @@ func TestStatusWebProbes(t *testing.T) {
 	if got := read(); got.Browser != "invalid browser cdp url" {
 		t.Fatalf("bad cdp scheme: %+v", got)
 	}
+}
+
+func TestSettingsPreservesPricesAndMCP(t *testing.T) {
+	rc := settingsFixture()
+	rc.Prices = map[string]config.Price{"openai/gpt-4o": {InUSDPerMTok: 1.25, OutUSDPerMTok: 2.5}}
+	rc.MCPServers = []config.MCPServer{{
+		Name: "alpha", URL: "https://mcp.example/mcp",
+		Headers: map[string]string{"Authorization": "Bearer secret"},
+	}}
+	ts, srv := newSettingsServer(t, rc)
+	client := loginClient(t, ts)
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"max_steps":12}`)
+	if status != http.StatusOK {
+		t.Fatalf("status %d body %s", status, body)
+	}
+	check := func(label string, got *config.RuntimeConfig) {
+		t.Helper()
+		if got.Prices["openai/gpt-4o"] != (config.Price{InUSDPerMTok: 1.25, OutUSDPerMTok: 2.5}) {
+			t.Fatalf("%s prices %+v", label, got.Prices)
+		}
+		if len(got.MCPServers) != 1 || got.MCPServers[0].Name != "alpha" || got.MCPServers[0].Headers["Authorization"] != "Bearer secret" {
+			t.Fatalf("%s mcp %+v", label, got.MCPServers)
+		}
+	}
+	check("memory", srv.Config.Load())
+	loaded, err := config.Load(context.Background(), srv.Store, srv.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("stored", loaded)
 }

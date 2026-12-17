@@ -112,6 +112,8 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		Fallbacks:       append([]string(nil), rc.Fallbacks...),
 		MaxSteps:        rc.MaxSteps,
 		Approvals:       make(map[string]string, len(rc.Approvals)),
+		Prices:          make(map[string]config.Price, len(rc.Prices)),
+		MCPServers:      cloneMCPServers(rc.MCPServers),
 	}
 	for name, p := range rc.Providers {
 		cp := p
@@ -120,6 +122,9 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 	}
 	for k, v := range rc.Approvals {
 		out.Approvals[k] = v
+	}
+	for k, v := range rc.Prices {
+		out.Prices[k] = v
 	}
 	return out
 }

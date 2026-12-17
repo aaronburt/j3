@@ -117,6 +117,10 @@ export function App() {
     );
   }, []);
 
+  const refreshAudit = useCallback(() => {
+    listAudit(100).then(setAudit, () => {});
+  }, []);
+
   useEffect(() => {
     let cancel = false;
     me().then(
@@ -203,13 +207,15 @@ export function App() {
       } else if (event.type === "cron_completed") {
         refreshCrons();
         refreshSessions();
+      } else if (event.type === "egress_blocked") {
+        refreshAudit();
       }
     });
     return () => {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit]);
 
   useEffect(() => {
     if (!authed) return;
