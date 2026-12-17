@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -112,6 +113,104 @@ func TestStreamSendsTools(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(body, "probe_tool") {
 		t.Fatalf("tools not sent: %s", body)
+	}
+}
+
+func TestSyncProvidersUpdatesAndRemoves(t *testing.T) {
+	var mu sync.Mutex
+	hitsA, hitsB := 0, 0
+	var authB string
+	chunk := func(text string) string {
+		return `{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"` + text + `"},"finish_reason":"stop"}]}`
+	}
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hitsA++
+		mu.Unlock()
+		sse(w, chunk("from-a"))
+	}))
+	defer srvA.Close()
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hitsB++
+		authB = r.Header.Get("Authorization")
+		mu.Unlock()
+		sse(w, chunk("from-b"))
+	}))
+	defer srvB.Close()
+
+	rc := &config.RuntimeConfig{
+		Providers: map[string]config.Provider{
+			"openai": {Name: "openai", APIKey: "old-key", BaseURL: srvA.URL, InputUSDPerMTok: 1, OutputUSDPerMTok: 2},
+		},
+		DefaultProvider: "openai",
+		DefaultModel:    "m",
+	}
+	holder := config.NewHolder(rc)
+	c, err := New(context.Background(), holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	turn, err := c.StreamTurn(context.Background(), "openai", "m", []schemas.ChatMessage{userMsg("hi")}, nil, func(string) {})
+	if err != nil || turn.Text != "from-a" {
+		t.Fatalf("first turn %+v %v", turn, err)
+	}
+
+	next := &config.RuntimeConfig{
+		Providers: map[string]config.Provider{
+			"openai": {Name: "openai", APIKey: "new-key", BaseURL: srvB.URL, InputUSDPerMTok: 1, OutputUSDPerMTok: 2},
+			"gemini": {Name: "gemini", APIKey: "gem-key"},
+		},
+		DefaultProvider: "openai",
+		DefaultModel:    "m",
+	}
+	holder.Store(next)
+	if err := c.SyncProviders(next); err != nil {
+		t.Fatal(err)
+	}
+	turn, err = c.StreamTurn(context.Background(), "openai", "m", []schemas.ChatMessage{userMsg("hi")}, nil, func(string) {})
+	if err != nil || turn.Text != "from-b" {
+		t.Fatalf("second turn %+v %v", turn, err)
+	}
+	mu.Lock()
+	if hitsA != 1 || hitsB != 1 || !strings.Contains(authB, "new-key") {
+		t.Fatalf("hitsA=%d hitsB=%d auth=%q", hitsA, hitsB, authB)
+	}
+	mu.Unlock()
+
+	providers, err := c.b.GetConfiguredProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(providers))
+	for i, p := range providers {
+		names[i] = string(p)
+	}
+	if !slices.Contains(names, "openai") || !slices.Contains(names, "gemini") {
+		t.Fatalf("providers %v", names)
+	}
+
+	next2 := &config.RuntimeConfig{Providers: map[string]config.Provider{
+		"gemini": {Name: "gemini", APIKey: "gem-key"},
+	}}
+	holder.Store(next2)
+	if err := c.SyncProviders(next2); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SyncProviders(next2); err != nil {
+		t.Fatalf("idempotent sync: %v", err)
+	}
+	providers, err = c.b.GetConfiguredProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 1 || providers[0] != schemas.Gemini {
+		t.Fatalf("providers after removal %v", providers)
+	}
+	if err := c.SyncProviders(nil); err == nil {
+		t.Fatal("nil config accepted")
 	}
 }
 
