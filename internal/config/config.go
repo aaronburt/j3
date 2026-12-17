@@ -71,15 +71,8 @@ var DefaultApprovals = map[string]string{
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {
-	if rc != nil {
-		if v, ok := rc.Approvals[tool]; ok {
-			switch v {
-			case "auto", "ask", "deny":
-				return v
-			default:
-				return "ask"
-			}
-		}
+	if v, ok := rc.ExplicitPolicy(tool); ok {
+		return v
 	}
 	if v, ok := DefaultApprovals[tool]; ok {
 		switch v {
@@ -88,6 +81,22 @@ func (rc *RuntimeConfig) Policy(tool string) string {
 		}
 	}
 	return "ask"
+}
+
+func (rc *RuntimeConfig) ExplicitPolicy(tool string) (string, bool) {
+	if rc == nil {
+		return "", false
+	}
+	v, ok := rc.Approvals[tool]
+	if !ok {
+		return "", false
+	}
+	switch v {
+	case "auto", "ask", "deny":
+		return v, true
+	default:
+		return "ask", true
+	}
 }
 
 var envProviders = []struct{ name, env string }{
