@@ -106,6 +106,10 @@ func approvalPreview(tc llm.ToolCall) string {
 		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
 			return args.Name + "\n" + args.Description + "\n\n" + args.Body
 		}
+	case "web_fetch":
+		if u, ok := fetchURLArg(tc.Arguments); ok {
+			return u
+		}
 	}
 	return tc.Arguments
 }

@@ -189,7 +189,7 @@ func TestSessionSearchToolLimits(t *testing.T) {
 
 func TestToolDefsIncludeBrainTools(t *testing.T) {
 	names := make(map[string]bool)
-	for _, d := range ToolDefs() {
+	for _, d := range (&Agent{}).ToolDefs() {
 		if d.Function == nil {
 			t.Fatal("tool def without function")
 		}

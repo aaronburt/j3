@@ -138,7 +138,8 @@ func TestApprovalPreview(t *testing.T) {
 		{"memory_replace", `{"old_text":"old","new_text":"new"}`, "- old\n+ new"},
 		{"skill_save", `{"name":"deploy","description":"Ship it","body":"line one\nline two"}`, "deploy\nShip it\n\nline one\nline two"},
 		{"shell_exec", `{"command":"ls"}`, `{"command":"ls"}`},
-		{"web_fetch", `{"url":"https://example.com/a?b=c"}`, `{"url":"https://example.com/a?b=c"}`},
+		{"web_fetch", `{"url":"https://example.com/a?b=c"}`, `https://example.com/a?b=c`},
+		{"web_fetch", `{bad`, `{bad`},
 		{"memory_append", `{bad`, `{bad`},
 	}
 	for _, tc := range cases {
@@ -167,9 +168,10 @@ func TestApprovalPreviewFull(t *testing.T) {
 	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "skill_save", Arguments: skillSave}); got != wantSkill {
 		t.Fatalf("skill_save preview len %d, want %d", len(got), len(wantSkill))
 	}
-	fetchArgs := fmt.Sprintf(`{"url":"https://example.com/%s","headers":{"x":"%s"}}`, strings.Repeat("a", 9000), strings.Repeat("b", 9000))
-	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "web_fetch", Arguments: fetchArgs}); got != fetchArgs {
-		t.Fatalf("web_fetch raw arguments len %d, want %d", len(got), len(fetchArgs))
+	fetchURL := "https://example.com/" + strings.Repeat("a", 9000)
+	fetchArgs := fmt.Sprintf(`{"url":%q,"headers":{"x":"%s"}}`, fetchURL, strings.Repeat("b", 9000))
+	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "web_fetch", Arguments: fetchArgs}); got != fetchURL {
+		t.Fatalf("web_fetch preview len %d, want %d", len(got), len(fetchURL))
 	}
 }
 
