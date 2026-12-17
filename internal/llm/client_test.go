@@ -1,0 +1,129 @@
+package llm
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/maximhq/bifrost/core/schemas"
+
+	"github.com/aaronburt/j3/internal/config"
+)
+
+func sse(w http.ResponseWriter, chunks ...string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, c := range chunks {
+		fmt.Fprintf(w, "data: %s\n\n", c)
+		w.(http.Flusher).Flush()
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+func newClient(t *testing.T, h http.HandlerFunc, rc *config.RuntimeConfig) *Client {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	p := rc.Providers["openai"]
+	p.BaseURL = srv.URL
+	rc.Providers["openai"] = p
+	c, err := New(context.Background(), config.NewHolder(rc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	return c
+}
+
+func baseConfig() *config.RuntimeConfig {
+	return &config.RuntimeConfig{
+		Providers: map[string]config.Provider{"openai": {Name: "openai", APIKey: "k", InputUSDPerMTok: 1, OutputUSDPerMTok: 2}},
+	}
+}
+
+func userMsg(s string) schemas.ChatMessage {
+	return schemas.ChatMessage{Role: schemas.ChatMessageRoleUser, Content: &schemas.ChatMessageContent{ContentStr: &s}}
+}
+
+func TestStreamTextAndUsage(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"lo"}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":1000000,"completion_tokens":500000,"total_tokens":1500000}}`,
+		)
+	}, baseConfig())
+	var deltas []string
+	turn, err := c.StreamTurn(context.Background(), "openai", "m", []schemas.ChatMessage{userMsg("hi")}, nil, func(d string) { deltas = append(deltas, d) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn.Text != "Hello" || strings.Join(deltas, "|") != "Hel|lo" {
+		t.Fatalf("text %q deltas %v", turn.Text, deltas)
+	}
+	if turn.TokensIn != 1000000 || turn.TokensOut != 500000 || turn.CostUSD != 2 {
+		t.Fatalf("usage %+v", turn)
+	}
+}
+
+func TestStreamToolCallAssembly(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"shell_exec","arguments":""}}]}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":"}}]}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"ls\"}"}}]}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_b","type":"function","function":{"name":"file_read","arguments":"{}"}}]}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		)
+	}, baseConfig())
+	turn, err := c.StreamTurn(context.Background(), "openai", "m", []schemas.ChatMessage{userMsg("go")}, nil, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turn.ToolCalls) != 2 || turn.ToolCalls[0] != (ToolCall{ID: "call_a", Name: "shell_exec", Arguments: `{"command":"ls"}`}) || turn.ToolCalls[1].Name != "file_read" {
+		t.Fatalf("%+v", turn.ToolCalls)
+	}
+	msg := turn.Message()
+	if msg.ChatAssistantMessage == nil || len(msg.ToolCalls) != 2 || *msg.ToolCalls[0].ID != "call_a" {
+		t.Fatalf("message %+v", msg)
+	}
+}
+
+func TestStreamSendsTools(t *testing.T) {
+	var mu sync.Mutex
+	var body string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 1<<16)
+		n, _ := r.Body.Read(b)
+		mu.Lock()
+		body = string(b[:n])
+		mu.Unlock()
+		sse(w, `{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+	}, baseConfig())
+	tools := []schemas.ChatTool{{Type: schemas.ChatToolTypeFunction, Function: &schemas.ChatToolFunction{Name: "probe_tool"}}}
+	if _, err := c.StreamTurn(context.Background(), "openai", "m", []schemas.ChatMessage{userMsg("x")}, tools, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(body, "probe_tool") {
+		t.Fatalf("tools not sent: %s", body)
+	}
+}
+
+func TestProviderErrors(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"error":{"message":"bad key","type":"invalid_request_error"}}`)
+	}, baseConfig())
+	if _, err := c.StreamTurn(context.Background(), "openai", "m", []schemas.ChatMessage{userMsg("x")}, nil, func(string) {}); err == nil {
+		t.Error("expected provider error")
+	}
+	if _, err := c.StreamTurn(context.Background(), "nope", "m", nil, nil, func(string) {}); err == nil {
+		t.Error("expected unconfigured provider error")
+	}
+}

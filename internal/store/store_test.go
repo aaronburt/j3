@@ -1,0 +1,150 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func open(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "jammy.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, path
+}
+
+func TestPragmasAndMigrationIdempotent(t *testing.T) {
+	s, path := open(t)
+	var mode string
+	s.db.QueryRow("PRAGMA journal_mode").Scan(&mode)
+	if mode != "wal" {
+		t.Errorf("journal_mode %q", mode)
+	}
+	var fk int
+	s.db.QueryRow("PRAGMA foreign_keys").Scan(&fk)
+	if fk != 1 {
+		t.Error("foreign_keys off")
+	}
+	s.Close()
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2.Close()
+}
+
+func TestSessionsMessagesAndFTS(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	if err := s.CreateSession(ctx, Session{ID: "a", Title: "A", Provider: "p", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	s.CreateSession(ctx, Session{ID: "b", Title: "B", Provider: "p", Model: "m"})
+	id1, err := s.AddMessage(ctx, Message{SessionID: "a", Role: "user", Text: "the zebracorn migration plan", TokensIn: 10, TokensOut: 5, CostUSD: 0.01})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AddMessage(ctx, Message{SessionID: "b", Role: "assistant", Text: "unrelated text", TokensIn: 1, CostUSD: 0.02, ToolCallID: "call1"})
+
+	hits, err := s.SearchMessages(ctx, "zebracorn", 5)
+	if err != nil || len(hits) != 1 || hits[0].SessionID != "a" || hits[0].MessageID != id1 {
+		t.Fatalf("hits %+v %v", hits, err)
+	}
+
+	msgs, _ := s.Messages(ctx, "b", 0)
+	if len(msgs) != 1 || msgs[0].ToolCallID != "call1" || msgs[0].PayloadJSON != "{}" {
+		t.Fatalf("%+v", msgs)
+	}
+	if after, _ := s.Messages(ctx, "a", id1); len(after) != 0 {
+		t.Error("afterID filter")
+	}
+	in, out, cost, _ := s.SessionCost(ctx, "a")
+	if in != 10 || out != 5 || cost != 0.01 {
+		t.Errorf("cost %d %d %v", in, out, cost)
+	}
+
+	if err := s.DeleteSession(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := s.SearchMessages(ctx, "zebracorn", 5); len(hits) != 0 {
+		t.Error("fts not cleaned by cascade delete")
+	}
+	if m, _ := s.Messages(ctx, "a", 0); len(m) != 0 {
+		t.Error("messages not cascaded")
+	}
+}
+
+func TestSessionMetadata(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	s.CreateSession(ctx, Session{ID: "a", Title: "A", Provider: "p", Model: "m"})
+	s.RenameSession(ctx, "a", "Renamed")
+	s.SetCompaction(ctx, "a", "summary", 42)
+	got, err := s.GetSession(ctx, "a")
+	if err != nil || got.Title != "Renamed" || got.CompactionSummary != "summary" || got.CompactedBeforeID != 42 || got.WorkingDir != "/workspace" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	list, _ := s.ListSessions(ctx)
+	if len(list) != 1 {
+		t.Error("list")
+	}
+}
+
+func TestEgress(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	if err := s.SeedAllowlist(ctx, []string{"b.test", "a.test"}); err != nil {
+		t.Fatal(err)
+	}
+	s.RemoveDomain(ctx, "a.test")
+	s.SeedAllowlist(ctx, []string{"a.test", "c.test"})
+	s.AddDomain(ctx, "d.test", "user")
+	domains, _ := s.AllowedDomains(ctx)
+	if len(domains) != 2 || domains[0] != "b.test" || domains[1] != "d.test" {
+		t.Fatalf("seed must run once only: %v", domains)
+	}
+	s.LogEgress(ctx, "x.test", "CONNECT", false)
+	s.LogEgress(ctx, "y.test", "GET", true)
+	log, _ := s.RecentEgress(ctx, 10)
+	if len(log) != 2 || log[0].Domain != "y.test" || !log[0].Allowed || log[1].Allowed {
+		t.Fatalf("%+v", log)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	if _, _, err := s.GetSetting(ctx, "k"); err != ErrNotFound {
+		t.Fatalf("got %v", err)
+	}
+	s.SetSetting(ctx, "k", []byte("v1"), false)
+	s.SetSetting(ctx, "k", []byte("v2"), true)
+	v, enc, err := s.GetSetting(ctx, "k")
+	if err != nil || string(v) != "v2" || !enc {
+		t.Fatalf("%q %v %v", v, enc, err)
+	}
+}
+
+func TestCrons(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	s.SaveCron(ctx, CronJob{ID: "1", Name: "daily", Schedule: "0 9 * * *", Prompt: "hi", Enabled: true})
+	s.SaveCron(ctx, CronJob{ID: "1", Name: "daily2", Schedule: "0 9 * * *", Prompt: "hi", MaxSteps: 5, Enabled: false})
+	s.RecordCronRun(ctx, "1", "ok", "sess")
+	jobs, err := s.ListCrons(ctx)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("%v %v", jobs, err)
+	}
+	j := jobs[0]
+	if j.Name != "daily2" || j.MaxSteps != 5 || j.Enabled || j.LastStatus != "ok" || j.LastSessionID != "sess" || j.LastRunAt == nil {
+		t.Fatalf("%+v", j)
+	}
+	s.DeleteCron(ctx, "1")
+	if jobs, _ := s.ListCrons(ctx); len(jobs) != 0 {
+		t.Error("delete")
+	}
+}
