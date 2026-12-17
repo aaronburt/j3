@@ -2,6 +2,8 @@ type EventFields = {
   session_id?: string;
   text?: string;
   tool_call_id?: string;
+  id?: string;
+  data?: string;
   name?: string;
   arguments?: string;
   tokens_in?: number;
@@ -25,7 +27,12 @@ export type ServerEvent =
 
 export type ClientMessage =
   | { type: "prompt_send"; session_id: string; prompt: string }
-  | { type: "turn_cancel" };
+  | { type: "turn_cancel" }
+  | { type: "approval_reply"; tool_call_id: string; approve: boolean }
+  | { type: "pty_attach"; id: string }
+  | { type: "pty_input"; id: string; data: string }
+  | { type: "pty_resize"; id: string; cols: number; rows: number }
+  | { type: "pty_detach"; id: string };
 
 const eventTypes = new Set<string>([
   "token_delta",
@@ -42,7 +49,7 @@ const eventTypes = new Set<string>([
   "pty_output",
 ]);
 
-const stringFields = ["session_id", "text", "tool_call_id", "name", "arguments"];
+const stringFields = ["session_id", "text", "tool_call_id", "id", "data", "name", "arguments"];
 const numberFields = ["tokens_in", "tokens_out", "cost_usd"];
 
 function isServerEvent(value: unknown): value is ServerEvent {

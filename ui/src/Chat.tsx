@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { listMessages, type ChatItem } from "./api";
 import { Icon } from "./icons";
-import { applyToolOutput, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, outputOk, outputSummary, toChatItems, toolItem, type ToolItem } from "./messages";
+import { Terminal } from "./Terminal";
 import { Card, IconButton, Pill, cx, inputClass } from "./ui";
 import type { Socket } from "./ws";
 
@@ -18,6 +19,13 @@ type Props = {
 type Totals = { tokensIn: number; tokensOut: number; cost: number };
 
 const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
+
+function approvalNote(tool: string): string {
+  if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
+  if (tool === "skill_save") return "saves a skill · its index is injected into every prompt";
+  if (tool === "web_fetch") return "fetches a URL the search did not return";
+  return "tool call needs approval";
+}
 
 function sumTotals(rows: { tokens_in: number; tokens_out: number; cost_usd: number }[]): Totals {
   let tokensIn = 0;
@@ -103,6 +111,19 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
           setItems(sessionId, (xs) => xs.map((x) => (x === current ? updated : x)));
           break;
         }
+        case "approval_required": {
+          const tool = event.name ?? "";
+          const approval: ChatItem = {
+            type: "approval",
+            tool,
+            note: approvalNote(tool),
+            diff: event.text ?? "",
+            state: "pending",
+            toolCallId: event.tool_call_id ?? "",
+          };
+          setItems(sessionId, (xs) => [...xs, approval]);
+          break;
+        }
         case "cost_update": {
           setLiveTotals((t) => ({
             tokensIn: t.tokensIn + (event.tokens_in ?? 0),
@@ -140,22 +161,25 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
   };
   const context = Math.min(100, Math.round((lastTokensIn / 128000) * 100));
 
-  const decide = (index: number, state: "approved" | "denied") =>
-    setItems(sessionId, (xs) => xs.map((x, i) => (i === index && x.type === "approval" ? { ...x, state } : x)));
+  const decide = (item: ChatItem, state: "approved" | "denied") => {
+    if (item.type !== "approval") return;
+    setItems(sessionId, (xs) => xs.map((x) => (x === item ? { ...x, state } : x)));
+    socket?.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved" });
+  };
 
   return (
     <>
       <div className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
         <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4">
           {items.map((item, i) => (
-            <Item key={i} item={item} onDecide={(s) => decide(i, s)} />
+            <Item key={i} item={item} onDecide={(s) => decide(item, s)} />
           ))}
           {error && <div className="whitespace-pre-wrap text-err">{error}</div>}
           <div ref={end} />
         </div>
       </div>
 
-      {terminalOpen && <Terminal onClose={closeTerminal} />}
+      {terminalOpen && <Terminal socket={socket} onClose={closeTerminal} />}
 
       <div className="border-t border-line bg-surface px-4 pb-4 pt-3 md:px-6">
         <div className="mx-auto flex max-w-[820px] flex-col gap-2">
@@ -226,14 +250,14 @@ function Item({ item, onDecide }: { item: ChatItem; onDecide: (s: "approved" | "
         <span className="font-mono font-semibold">{item.tool}</span>
         <span className="text-xs text-muted md:ml-auto">{item.note}</span>
       </div>
-      <div className="rounded-lg bg-code px-3 py-2.5 font-mono text-[12.5px] text-codefg">{item.diff}</div>
+      <div className="whitespace-pre-wrap break-words rounded-lg bg-code px-3 py-2.5 font-mono text-[12.5px] text-codefg">{item.diff}</div>
       {item.state === "pending" && (
         <div className="flex gap-2">
           <IconButton icon="check" label="Approve" tone="primary" wide className="flex-1 md:w-10 md:flex-none" onClick={() => onDecide("approved")} />
           <IconButton icon="x" label="Deny" tone="danger" wide className="flex-1 md:w-10 md:flex-none" onClick={() => onDecide("denied")} />
         </div>
       )}
-      {item.state === "approved" && <div className="font-semibold text-ok">Approved · saved to MEMORY.md</div>}
+      {item.state === "approved" && <div className="font-semibold text-ok">Approved</div>}
       {item.state === "denied" && <div className="font-semibold text-err">Denied · the agent was told "Denied by user"</div>}
     </Card>
   );
@@ -285,25 +309,5 @@ function ToolCard({ item }: { item: Extract<ChatItem, { type: "tool" }> }) {
         </div>
       )}
     </div>
-  );
-}
-
-function Terminal({ onClose }: { onClose: () => void }) {
-  return (
-    <section aria-label="Terminal" className="border-t border-line bg-[var(--dock)] text-[var(--dock-fg)]">
-      <div className="flex items-center gap-2.5 px-4 py-1.5 text-xs">
-        <span className="font-mono">/pty/main</span>
-        <span className="opacity-70">workspace · bash</span>
-        <IconButton icon="x" label="Close terminal" className="ml-auto border-transparent bg-transparent" onClick={onClose} />
-      </div>
-      <div className="px-4 pb-3.5 pt-1 font-mono text-[12.5px] leading-relaxed">
-        <div>root@jammy-workspace:/workspace# export JAMMY_TEST=42</div>
-        <div>root@jammy-workspace:/workspace# echo $JAMMY_TEST</div>
-        <div>42</div>
-        <div>
-          root@jammy-workspace:/workspace# <span className="bg-[var(--dock-fg)] text-[var(--dock)]">&nbsp;</span>
-        </div>
-      </div>
-    </section>
   );
 }
