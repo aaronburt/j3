@@ -256,9 +256,9 @@ Complete every checkbox and pass the phase's gate before committing; then reset 
 - [ ] Gate → `git commit -m "feat: phase 2a config, crypto, sqlite store"` → reset.
 
 **Phase 2B — LLM layer & agent loop**
-- [ ] `internal/llm/` per `docs/bifrost-notes.md`.
-- [ ] `internal/agent/tools.go` (workspace tools, 16 KB truncation) and `loop.go` (streaming, cancel, compaction).
-- [ ] Minimal HTTP/WS endpoint in `internal/server/` for end-to-end turns.
+- [x] `internal/llm/` per `docs/bifrost-notes.md`.
+- [x] `internal/agent/tools.go` (workspace tools, 16 KB truncation) and `loop.go` (streaming, cancel, compaction).
+- [x] Minimal HTTP/WS endpoint in `internal/server/` for end-to-end turns.
 - [ ] Gate → `git commit -m "feat: phase 2b embedded bifrost and tool loop"` → reset.
 
 **Phase 3 — Soul, memory, skills, PTY, MCP, crons**

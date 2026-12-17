@@ -10,12 +10,18 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/aaronburt/j3/internal/agent"
+	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/execclient"
+	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
+	"github.com/aaronburt/j3/internal/server"
+	"github.com/aaronburt/j3/internal/store"
 )
 
 func env(key, fallback string) string {
@@ -59,19 +65,61 @@ func main() {
 	}
 	exec := execclient.New(env("JAMMY_EXEC_SOCKET", "/run/jammy/execd.sock"))
 
-	allow := proxy.NewAllowlist(proxy.StarterDomains...)
+	cfgEnv, err := config.LoadEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	db, err := store.Open(filepath.Join(cfgEnv.DataDir, "jammy.db"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SeedAllowlist(ctx, proxy.StarterDomains); err != nil {
+		log.Fatal(err)
+	}
+	domains, err := db.AllowedDomains(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	allow := proxy.NewAllowlist(domains...)
+
+	audit := make(chan proxy.Event, 256)
+	go func() {
+		for e := range audit {
+			db.LogEgress(context.Background(), e.Host, e.Method, e.Allowed)
+		}
+	}()
+
+	runtime := config.NewHolder(config.SeedRuntime())
+	llmClient, err := llm.New(ctx, runtime)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer llmClient.Close()
+	srv := &server.Server{
+		Store:  db,
+		Config: runtime,
+		Agent:  &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
 		Handler: &proxy.Proxy{
 			Allowlist: allow,
 			Audit: func(e proxy.Event) {
-				log.Printf("egress host=%s method=%s allowed=%t", e.Host, e.Method, e.Allowed)
+				select {
+				case audit <- e:
+				default:
+				}
 			},
 		},
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/", srv.Handler())
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		resp := map[string]any{"status": "ok"}
 		status := http.StatusOK
@@ -106,8 +154,6 @@ func main() {
 	go serve("egress proxy", egress)
 	go serve("api", api)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

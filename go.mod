@@ -3,6 +3,7 @@ module github.com/aaronburt/j3
 go 1.27.4
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/maximhq/bifrost/core v1.20.0
 	modernc.org/sqlite v1.64.0
 )
