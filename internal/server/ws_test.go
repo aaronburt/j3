@@ -147,3 +147,56 @@ func TestWebSocketNoOriginWithBearer(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 }
+
+func TestWebSocketRejectsOversizedMessage(t *testing.T) {
+	ts := newOriginsServer(t, &fakeLLM{}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, wsEndpoint(ts), &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	payload := `{"type":"prompt_send","session_id":"missing","prompt":"` + strings.Repeat("x", 1<<20) + `"}`
+	if writeErr := conn.Write(ctx, websocket.MessageText, []byte(payload)); writeErr != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("write timed out: %v", writeErr)
+		}
+		return
+	}
+	var e agent.Event
+	readErr := wsjson.Read(ctx, conn, &e)
+	if readErr == nil {
+		t.Fatalf("oversized message was accepted: %+v", e)
+	}
+	if status := websocket.CloseStatus(readErr); status != websocket.StatusMessageTooBig {
+		t.Fatalf("close status %d err %v", status, readErr)
+	}
+}
+
+func TestWebSocketAcceptsMessageUnderReadLimit(t *testing.T) {
+	ts := newOriginsServer(t, &fakeLLM{}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, wsEndpoint(ts), &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: "missing", Prompt: strings.Repeat("x", 1<<20/2)}); err != nil {
+		t.Fatal(err)
+	}
+	var e agent.Event
+	if err := wsjson.Read(ctx, conn, &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != "error" {
+		t.Fatalf("event %+v", e)
+	}
+}
