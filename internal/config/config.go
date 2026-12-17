@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync/atomic"
 )
@@ -29,12 +31,15 @@ func LoadEnv() (Env, error) {
 }
 
 type Provider struct {
-	Name             string   `json:"name"`
-	APIKey           string   `json:"api_key"`
-	BaseURL          string   `json:"base_url,omitempty"`
-	Models           []string `json:"models,omitempty"`
-	InputUSDPerMTok  float64  `json:"input_usd_per_mtok,omitempty"`
-	OutputUSDPerMTok float64  `json:"output_usd_per_mtok,omitempty"`
+	Name    string   `json:"name"`
+	APIKey  string   `json:"api_key"`
+	BaseURL string   `json:"base_url,omitempty"`
+	Models  []string `json:"models,omitempty"`
+}
+
+type Price struct {
+	InUSDPerMTok  float64 `json:"in_usd_per_mtok"`
+	OutUSDPerMTok float64 `json:"out_usd_per_mtok"`
 }
 
 type RuntimeConfig struct {
@@ -44,6 +49,7 @@ type RuntimeConfig struct {
 	Fallbacks       []string            `json:"fallbacks,omitempty"`
 	MaxSteps        int                 `json:"max_steps"`
 	Approvals       map[string]string   `json:"approvals,omitempty"`
+	Prices          map[string]Price    `json:"prices,omitempty"`
 }
 
 var envProviders = []struct{ name, env string }{
@@ -53,7 +59,7 @@ var envProviders = []struct{ name, env string }{
 	{"opencode-go", "OPENCODE_API_KEY"},
 }
 
-func SeedRuntime() *RuntimeConfig {
+func SeedRuntime() (*RuntimeConfig, error) {
 	rc := &RuntimeConfig{Providers: map[string]Provider{}, MaxSteps: 25}
 	for _, p := range envProviders {
 		if key := os.Getenv(p.env); key != "" {
@@ -63,8 +69,13 @@ func SeedRuntime() *RuntimeConfig {
 			}
 		}
 	}
+	if raw := os.Getenv("JAMMY_MODEL_PRICES"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &rc.Prices); err != nil {
+			return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %w", err)
+		}
+	}
 	rc.DefaultModel = os.Getenv("JAMMY_DEFAULT_MODEL")
-	return rc
+	return rc, nil
 }
 
 type Holder struct {
