@@ -26,6 +26,10 @@ func spaHandler(fsys fs.FS) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if hasHiddenSegment(name) {
+			http.NotFound(w, r)
+			return
+		}
 		if name != "" {
 			if info, err := fs.Stat(fsys, name); err == nil && !info.IsDir() {
 				switch {
@@ -49,4 +53,13 @@ func spaHandler(fsys fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFileFS(w, r, fsys, "index.html")
 	})
+}
+
+func hasHiddenSegment(name string) bool {
+	for _, segment := range strings.Split(name, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return true
+		}
+	}
+	return false
 }
