@@ -114,7 +114,7 @@ func main() {
 	srv := &server.Server{
 		Store:       db,
 		Config:      runtime,
-		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}, Approvals: agent.NewApprovals()},
 		Origins:     parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
 		AccessToken: cfgEnv.AccessToken,
 		SessionKey:  sessionKey[:],
