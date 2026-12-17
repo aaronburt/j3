@@ -70,19 +70,35 @@ func hostOnly(hostport string) string {
 	return strings.ToLower(strings.Trim(h, "[]"))
 }
 
-func (p *Proxy) permit(w http.ResponseWriter, host, method string) bool {
-	allowed := p.AllowAll || p.Allowlist.Allowed(host)
+func (p *Proxy) audit(host, method string, allowed bool) {
+	if p.Audit == nil {
+		return
+	}
 	source := p.Source
 	if source == "" {
 		source = "workspace"
 	}
-	if p.Audit != nil {
-		p.Audit(Event{Host: host, Method: method, Allowed: allowed, Source: source})
+	p.Audit(Event{Host: host, Method: method, Allowed: allowed, Source: source})
+}
+
+func (p *Proxy) permit(w http.ResponseWriter, host, method string) bool {
+	if p.AllowAll || p.Allowlist.Allowed(host) {
+		return true
 	}
-	if !allowed {
-		http.Error(w, "domain not allowed: "+host, http.StatusForbidden)
-	}
-	return allowed
+	p.audit(host, method, false)
+	http.Error(w, "domain not allowed: "+host, http.StatusForbidden)
+	return false
+}
+
+type auditTransport struct {
+	next http.RoundTripper
+	done func(error)
+}
+
+func (t auditTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	t.done(err)
+	return resp, err
 }
 
 func dialStatus(err error) int {
@@ -101,9 +117,11 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	upstream, err := p.dial()(ctx, "tcp", r.Host)
 	if err != nil {
+		p.audit(host, http.MethodConnect, !errors.Is(err, ErrBlockedAddress))
 		http.Error(w, err.Error(), dialStatus(err))
 		return
 	}
+	p.audit(host, http.MethodConnect, true)
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		upstream.Close()
@@ -152,12 +170,18 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "proxy requests must be absolute http URLs", http.StatusBadRequest)
 		return
 	}
-	if !p.permit(w, hostOnly(r.URL.Host), r.Method) {
+	host := hostOnly(r.URL.Host)
+	if !p.permit(w, host, r.Method) {
 		return
 	}
 	rp := &httputil.ReverseProxy{
-		Rewrite:   func(pr *httputil.ProxyRequest) {},
-		Transport: p.transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {},
+		Transport: auditTransport{
+			next: p.transport,
+			done: func(err error) {
+				p.audit(host, r.Method, !errors.Is(err, ErrBlockedAddress))
+			},
+		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			http.Error(w, err.Error(), dialStatus(err))
 		},
