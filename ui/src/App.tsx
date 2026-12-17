@@ -1,5 +1,14 @@
-import { useEffect, useState } from "react";
-import { createSession, listSessions, logout as apiLogout, me, type Page, type Session, type SessionJSON } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import {
+  createSession,
+  listSessions,
+  logout as apiLogout,
+  me,
+  type ChatItem,
+  type Page,
+  type Session,
+  type SessionJSON,
+} from "./api";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { Crons } from "./Crons";
@@ -9,6 +18,7 @@ import { Settings, type Flavour } from "./Settings";
 import { Header, MobileNav, Sidebar } from "./Shell";
 import { relativeTime } from "./time";
 import { Card, IconButton, Row } from "./ui";
+import { Socket } from "./ws";
 
 const titles: Partial<Record<Page, string>> = {
   brain: "Brain",
@@ -18,12 +28,16 @@ const titles: Partial<Record<Page, string>> = {
   sessions: "Sessions",
 };
 
-export type AppState = { sessions: Session[] };
+type SessionRow = Session & { provider: string; model: string };
 
-function toSession(s: SessionJSON): Session {
+export type AppState = { sessions: SessionRow[] };
+
+const noItems: ChatItem[] = [];
+
+function toSession(s: SessionJSON): SessionRow {
   const when = relativeTime(s.updated_at) || "now";
   const meta = s.provider ? `${when} · ${s.provider}` : when;
-  return { id: s.id, title: s.title, meta, snippet: "" };
+  return { id: s.id, title: s.title, meta, snippet: "", provider: s.provider, model: s.model };
 }
 
 function useTheme() {
@@ -53,6 +67,12 @@ export function App() {
   const [page, setPage] = useState<Page>("chat");
   const [sessionId, setSessionId] = useState("");
   const [terminal, setTerminal] = useState(false);
+  const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
+  const [socket, setSocket] = useState<Socket | null>(null);
+
+  const setChatItems = useCallback((id: string, fn: (items: ChatItem[]) => ChatItem[]) => {
+    setChats((all) => ({ ...all, [id]: fn(all[id] ?? []) }));
+  }, []);
 
   useEffect(() => {
     let cancel = false;
@@ -75,6 +95,7 @@ export function App() {
       setState({ sessions: [] });
       setSessionId("");
       setPage("chat");
+      setChats({});
     };
     window.addEventListener("jammy:unauthorized", onUnauthorized);
     return () => window.removeEventListener("jammy:unauthorized", onUnauthorized);
@@ -95,6 +116,34 @@ export function App() {
       cancel = true;
     };
   }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
+    const sock = new Socket();
+    setSocket(sock);
+    return () => {
+      sock.close();
+      setSocket(null);
+    };
+  }, [authed]);
+
+  useEffect(() => {
+    if (!socket) return;
+    let cancel = false;
+    const off = socket.onEvent((event) => {
+      if (event.type !== "session_updated" && event.type !== "turn_done") return;
+      listSessions().then(
+        (list) => {
+          if (!cancel) setState({ sessions: list.map(toSession) });
+        },
+        () => {},
+      );
+    });
+    return () => {
+      cancel = true;
+      off();
+    };
+  }, [socket]);
 
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
@@ -123,9 +172,12 @@ export function App() {
     setState({ sessions: [] });
     setSessionId("");
     setPage("chat");
+    setChats({});
   };
 
   const isChat = page === "chat";
+  const session = state.sessions.find((s) => s.id === sessionId);
+  const items = sessionId ? (chats[sessionId] ?? noItems) : noItems;
 
   return (
     <div className="flex h-dvh bg-bg text-fg">
@@ -153,9 +205,11 @@ export function App() {
         />
         {isChat && (
           <Chat
-            snap={{ chats: {}, model: "", context: 0, tokens: "", cost: "" }}
             sessionId={sessionId}
-            setItems={() => {}}
+            session={session}
+            items={items}
+            setItems={setChatItems}
+            socket={socket}
             terminalOpen={terminal}
             closeTerminal={() => setTerminal(false)}
           />
