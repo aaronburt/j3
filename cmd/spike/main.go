@@ -23,6 +23,7 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 	return &schemas.ProviderConfig{
 		NetworkConfig:            schemas.DefaultNetworkConfig,
 		ConcurrencyAndBufferSize: schemas.DefaultConcurrencyAndBufferSize,
+		ProxyConfig:              &schemas.ProxyConfig{Type: schemas.EnvProxy},
 	}, nil
 }
 
