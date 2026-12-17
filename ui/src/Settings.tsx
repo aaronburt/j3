@@ -1,4 +1,4 @@
-import type { Policy, Snapshot } from "./api";
+import type { Container, Policy, Provider } from "./api";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
 export type Flavour = "strawberry" | "blueberry" | "apricot" | "kiwi";
@@ -11,7 +11,7 @@ const flavours: { value: Flavour; hue: number }[] = [
 ];
 
 type Props = {
-  snap: Snapshot;
+  snap: { providers: Provider[]; fallback: string; policies: Record<string, Policy>; containers: Container[] };
   setPolicy: (tool: string, p: Policy) => void;
   flavour: Flavour;
   setFlavour: (f: Flavour) => void;
