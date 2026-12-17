@@ -165,6 +165,7 @@ func main() {
 		WorkspaceHealth: exec.Health,
 		SearxngURL:      cfgEnv.SearxngURL,
 		BrowserCDP:      cfgEnv.BrowserCDP,
+		PTY:             exec.DialPTY,
 	}
 	auditHook := func(e proxy.Event) {
 		select {

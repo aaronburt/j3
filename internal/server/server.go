@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,6 +34,7 @@ type Server struct {
 	Origins         []string
 	AccessToken     string
 	SessionKey      []byte
+	PTY             func(ctx context.Context, id string) (*websocket.Conn, error)
 }
 
 type clientMessage struct {
@@ -41,8 +43,31 @@ type clientMessage struct {
 	Prompt     string `json:"prompt"`
 	ToolCallID string `json:"tool_call_id"`
 	Approve    bool   `json:"approve"`
+	ID         string `json:"id"`
+	Data       string `json:"data"`
+	Cols       int    `json:"cols"`
+	Rows       int    `json:"rows"`
 }
 
+type sessionJSON struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Provider  string    `json:"provider"`
+	Model     string    `json:"model"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type messageJSON struct {
+	ID         int64           `json:"id"`
+	Role       string          `json:"role"`
+	Text       string          `json:"text"`
+	Payload    json.RawMessage `json:"payload"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	TokensIn   int             `json:"tokens_in"`
+	TokensOut  int             `json:"tokens_out"`
+	CostUSD    float64         `json:"cost_usd"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
@@ -102,8 +127,11 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	var (
 		cancelTurn context.CancelFunc
 		done       chan struct{}
+		writeMu    sync.Mutex
 	)
 	send := func(v any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		wsjson.Write(wctx, conn, v)
@@ -120,6 +148,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	pty := newPTYHub(ctx, s.PTY, send)
+	defer pty.closeAll()
 	defer func() {
 		if cancelTurn != nil {
 			cancelTurn()
@@ -166,6 +196,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if s.Agent.Approvals != nil {
 				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
 			}
+		case "pty_attach":
+			pty.attach(msg.ID)
+		case "pty_input":
+			pty.input(msg.ID, msg.Data)
+		case "pty_resize":
+			pty.resize(msg.ID, msg.Cols, msg.Rows)
+		case "pty_detach":
+			pty.detach(msg.ID)
 		}
 	}
 }
