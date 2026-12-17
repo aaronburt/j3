@@ -1,0 +1,366 @@
+# Jammy v2 — Agent-Ready Implementation Plan (rev 2)
+
+**How to use:** Treat this file as the durable `PLAN.md`. Execute one phase per session, run every command in that phase's Verification Gate, commit, check off completed items, then `/clear` (Claude Code) or `/compact` (Antigravity) before the next phase. In Antigravity, open in Planning Mode and approve phase by phase.
+
+**Changes from rev 1:** added Phase 0 spike; split Phase 2 → 2A/2B and Phase 4 → 4A/4B; GitHub hosts no longer in the default allowlist; memory writes default to `ask`; proxy binds to the internal interface only; WS Origin check + test; execd responses treated as untrusted; Gate 8 covers `setsid` children; RAM target is measured, not assumed; plan filename unified to `PLAN.md`.
+
+## 1. Goal & Architecture
+
+Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a multi-container stack into a lean, hardened 2-container Go architecture:
+
+1. `jammy-core` (trusted control plane): one static Go binary serving the embedded Web UI (`//go:embed`), the agent loop, memory/skills/cron, SQLite (`WAL` + `FTS5`), in-process `github.com/maximhq/bifrost/core` LLM/MCP router, and a built-in SSRF-hardened HTTP/HTTPS `CONNECT` egress proxy.
+2. `jammy-workspace` (untrusted sandbox): minimal Ubuntu container on an `internal: true` Docker network, container root (`apt`, compilers), plus a tiny Go daemon `jammy-execd` on a shared `tmpfs` Unix socket.
+
+```text
+[Browser] --(HTTPS/WS + Auth Cookie)--> [jammy-core] --(HTTPS)--> [LLM APIs & allowlisted hosts]
+                                          |          ^
+                     Unix Socket (IPC)    |          | HTTP_PROXY (internal network only)
+                     (core is client)     v          |
+                                    [jammy-workspace: untrusted, NO direct internet, NO API keys]
+```
+
+## 2. User Review Required
+
+- **[!IMPORTANT] Package:** import `github.com/maximhq/bifrost/core` in-process. Never `bifrost-go-sdk` (HTTP client for an external server). Exact API names in this plan are *assumptions until Phase 0 verifies them*.
+- **[!WARNING] Container root in `jammy-workspace`.** Security relies on: (1) `internal: true` network only; (2) no `/var/run/docker.sock` anywhere; (3) the proxy validates resolved IPs in `net.Dialer.Control` (defeats DNS rebinding and RFC1918/localhost SSRF).
+- **[!WARNING] Workspace is hostile.** It also owns the shared `/run/jammy` tmpfs, so core treats every execd response as untrusted input (see Component 6).
+- **[!CAUTION] Host exposure.** Compose binds `127.0.0.1:8080:8080` only. Don't use `0.0.0.0` on a public VPS (Docker bypasses UFW). For remote access use Tailscale/WireGuard or a TLS reverse proxy, and set strong random `JAMMY_ACCESS_TOKEN` and `JAMMY_MASTER_KEY`.
+- **[!NOTE] Allowlisting `github.com` allows pushing data out** (no TLS MITM, so paths can't be filtered). It is therefore *not* in the default allowlist; add it from the UI when you want clone/push.
+
+## 3. Hard Constraints & Non-Goals
+
+**Locked stack**
+- Go `1.27+`, `CGO_ENABLED=0` for both binaries
+- `github.com/maximhq/bifrost/core` (version pinned in Phase 0)
+- `modernc.org/sqlite` (WAL + FTS5)
+- `github.com/coder/websocket` (not `gorilla`), `github.com/creack/pty`, `github.com/robfig/cron/v3`
+- UI: TypeScript + Vite + React (or Preact) + Tailwind, embedded via `//go:embed` (`@xterm/xterm` only in Phase 4B)
+- Bases: `gcr.io/distroless/static-debian13:nonroot` (core); `ubuntu:26.04` or `debian:13-slim` (workspace)
+
+**Do NOT build**
+- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx)
+- Postgres, Redis, vector DBs or embeddings (SQLite FTS5 + Markdown only)
+- gRPC, Protobuf, SSH (use JSON/NDJSON HTTP + WS over the Unix socket)
+- Docker socket mounts
+- RBAC, OAuth/OIDC, Kubernetes/Helm (single-user token + `HttpOnly` cookie only)
+- TLS MITM / custom CA in the proxy (hostname allowlisting on `CONNECT` only)
+- cgroup management for exec cleanup
+
+## 4. Repository Structure
+
+Single Go module so core and execd share IPC structs with no codegen.
+
+```text
+jammy/
+├── CLAUDE.md                 # agent rules (copy/symlink to GEMINI.md)
+├── PLAN.md                   # this file
+├── go.mod / go.sum
+├── docker-compose.yml
+├── .env.example
+├── docker/
+│   ├── Dockerfile.core       # Node UI -> Go binary -> distroless
+│   └── Dockerfile.workspace  # Go execd -> Ubuntu 26.04
+├── cmd/
+│   ├── jammy-core/main.go
+│   ├── jammy-execd/main.go
+│   └── spike/main.go         # Phase 0 only; delete after Phase 0
+├── internal/
+│   ├── ipc/types.go
+│   ├── config/{config.go,crypto.go}
+│   ├── store/{db.go,sessions.go,crons.go,egress.go,settings.go}
+│   ├── proxy/{egress.go,ssrf.go}
+│   ├── execclient/client.go
+│   ├── llm/{account.go,client.go,hooks.go}
+│   ├── agent/{loop.go,prompt.go,memory.go,tools.go,approval.go}
+│   ├── cron/scheduler.go
+│   └── server/{server.go,ws.go,api.go,embed.go}
+└── ui/                       # Vite + TS + Tailwind SPA
+```
+
+## 5. Components
+
+### 0. Bifrost spike (Phase 0, `cmd/spike/`)
+Throwaway program that proves the assumptions before anything is built on them:
+- Pin an exact `bifrost/core` version in `go.mod` (not "v1.16.0+").
+- Compile and run: init with a custom `schemas.Account`, one **streaming** chat completion, one **MCP tool call**, and one post-response **token/cost** read.
+- Write the *real* symbol names into a short `docs/bifrost-notes.md` (e.g. what this plan calls `ExecuteChatMCPTool`, `CalculateCostBreakdown`, `PostLLMHook`) and update Components 5–6 here if they differ. Later phases use that file, not guesses.
+- Measure idle RSS of the spike binary and record it. Confirm `golang:1.27` and `ubuntu:26.04` images exist; if not, record the substitute.
+- If Bifrost cannot do something the plan needs (MCP, streaming, fallbacks), stop and report rather than shimming.
+
+### 1. IPC contracts (`internal/ipc/types.go`)
+- `ExecRequest{Command, Cwd, Env, TimeoutSec}` (default 120, max 1800)
+- `ExecChunk{Stream: stdout|stderr|exit|error, Data, ExitCode *int, Truncated bool, LogPath}`
+- `FileReadRequest/Response{Path, StartLine, EndLine} -> {Content, TotalLines, IsBinary}`
+- `FileWriteRequest{Path, Content, CreateDirs}`
+- `FilePatchRequest{Path, OldText, NewText}` (exact unique match; error on 0 or >1)
+- `FileSearchRequest/Response{Pattern, Path, Glob, MaxResults} -> Matches`
+- `HealthResponse{Status, UptimeSec, DiskFreeBytes, ActivePTYs}`
+
+### 2. Workspace daemon (`cmd/jammy-execd/`)
+Listens on `JAMMY_EXEC_SOCKET` (default `/run/jammy/execd.sock`).
+- **Startup:** remove stale socket; listen; `chmod 0660`; `chown 0:$JAMMY_SOCKET_GID` (65532); run `/workspace/.jammy-bootstrap.sh` async if executable, log to `/tmp/jammy-bootstrap.log`.
+- `GET /health`.
+- `POST /exec`: `bash -lc <cmd>` in its own process group (`Setpgid`), tagged with env `JAMMY_EXEC_ID=<uuid>`, NDJSON chunks flushed immediately. On timeout/cancel: `SIGKILL` the process group, **then** scan `/proc/*/environ` for that `JAMMY_EXEC_ID` and `SIGKILL` every match (catches `setsid`/double-forked children that left the group). This is hygiene, not a security boundary.
+- `WS /pty/{id}`: persistent `creack/pty` bash keyed by id; binary stdin + JSON `resize` frames; 64 KB ring buffer for reconnects.
+- `POST /fs/{read,write,patch,search}`: `filepath.Clean` + `rg --json` for search.
+- Graceful shutdown on `SIGTERM`/`SIGINT`: kill children, remove socket.
+
+### 3. Egress proxy (`internal/proxy/`)
+- `ssrf.go`: `SafeDialContext` using `net.Dialer{Control}` to reject, after DNS resolution and right before `connect()`: loopback, RFC1918, `fc00::/7`, link-local/metadata (`169.254.0.0/16`, `fe80::/10`), unspecified, multicast, and IPv4-mapped IPv6 (unmapped and re-checked).
+- `egress.go`: HTTP + `CONNECT` forward proxy (hijack + bidirectional copy with idle timeouts; plain HTTP is needed for `apt`).
+  - **Binds to core's static address on `jammy_internal` only** (`JAMMY_PROXY_ADDR`, default `172.30.0.2:3128`), never `0.0.0.0`.
+  - Host check (lowercased, port stripped) against an in-memory allowlist backed by SQLite (exact or `*.domain` suffix).
+  - **Starter allowlist (seeded on first boot only):** `archive.ubuntu.com`, `security.ubuntu.com`, `deb.debian.org`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `proxy.golang.org`, `sum.golang.org`, `crates.io`, `raw.githubusercontent.com`, `objects.githubusercontent.com`. (GitHub proper is opt-in; see §2.)
+  - Logs allowed/blocked requests asynchronously to `egress_audit`; blocked ones emit a WS event so the UI can offer "Allow domain".
+
+### 4. Config & store (`internal/config/`, `internal/store/`)
+- `JAMMY_MASTER_KEY` (hex/base64, validated on boot) → AES-256-GCM for provider keys in SQLite.
+- Runtime config in `atomic.Pointer[RuntimeConfig]` so UI edits apply without restart.
+- `/data/jammy.db`: pragmas `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`; `SetMaxOpenConns(1)`; embedded numbered migrations.
+
+```sql
+-- 001_init.sql
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+    provider TEXT NOT NULL, model TEXT NOT NULL,
+    working_dir TEXT NOT NULL DEFAULT '/workspace',
+    compaction_summary TEXT NOT NULL DEFAULT '',
+    compacted_before_id INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,              -- user | assistant | tool | system
+    content_text TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL,
+    tool_call_id TEXT,
+    tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+    content_text, session_id UNINDEXED, content='messages', content_rowid='id'
+);
+-- AFTER INSERT/DELETE/UPDATE triggers on messages keep messages_fts in sync
+CREATE TABLE cron_jobs (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    schedule TEXT NOT NULL,          -- 5-field cron
+    prompt TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+    max_steps INTEGER NOT NULL DEFAULT 15, enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at DATETIME, last_status TEXT NOT NULL DEFAULT '',
+    last_session_id TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE egress_allowlist (
+    domain TEXT PRIMARY KEY, added_by TEXT NOT NULL DEFAULT 'system',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE egress_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL,
+    method TEXT NOT NULL, allowed INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY, value_blob BLOB NOT NULL,
+    encrypted INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+### 5. Embedded Bifrost layer (`internal/llm/`)
+*(Symbol names below are provisional; use `docs/bifrost-notes.md` from Phase 0.)*
+- `account.go`: implement `schemas.Account` from the atomic `RuntimeConfig` (seeded from `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENCODE_API_KEY`, plus custom OpenAI-compatible providers); decrypted keys, timeouts, retries, base URLs.
+- `client.go`: `bifrost.Init` once, `Shutdown()` on exit; `StreamTurn(ctx, req, onDelta)` with configured fallbacks; `ExecuteMCPTool(ctx, call)` for user-configured MCP servers.
+- `hooks.go`: record exact token counts and USD cost per step.
+
+### 6. Agent, memory, skills, crons (`internal/agent/`, `internal/cron/`, `internal/execclient/`)
+**execclient** (`http.Client` with a Unix-socket `DialContext`, plus PTY dialer): `Health`, `ExecStream`, `FileRead/Write/Patch/Search`, `DialPTY`. **Everything it returns is untrusted:**
+- Per-request timeouts; cap on total response bytes, NDJSON line length, chunk count, and search matches.
+- Reject malformed or oversized JSON rather than truncating silently.
+- Never open, read, or follow a path execd returns (e.g. `LogPath` is display-only and is passed back to the workspace, never read by core).
+- Unit-test with a fake hostile execd (huge line, endless stream, bad JSON).
+
+**Memory & skills** (`/data`):
+- `SOUL.md`: default persona; read-only to the agent (human edits only).
+- `MEMORY.md`: via `memory_read`, `memory_append`, `memory_replace`; 8 KB soft cap (over cap → system note asking the agent to consolidate).
+- `skills/*.md` with `name`/`description` frontmatter; the prompt carries only the index, and `skill_load(name)` pulls full text; `skill_save` writes new ones.
+- Prompt order: `SOUL.md` → `MEMORY.md` → `/workspace/CONTEXT.md` (if present) → skills index → `compaction_summary` → UTC time + environment.
+
+**Tools** (dispatched in Go): `shell_exec` (LLM-visible output capped at 16 KB: first 6 + last 10; full log saved in workspace `/tmp/jammy-outputs/<id>.log`), `file_read/write/patch/search`, `memory_*`, `skill_load/save`, `session_search` (BM25 over `messages_fts`), plus MCP tools from Bifrost.
+
+**Approval gate** (`auto` | `ask` | `deny`, per tool, stored in settings):
+- `auto`: workspace tools, `memory_read`, `skill_load`, `session_search`.
+- **`ask`: `memory_append`, `memory_replace`, `skill_save`, write-capable MCP tools.** Memory/skill text is injected into every future prompt, so a prompt-injected write must not persist silently. The approval card shows the exact text to be written.
+- Blocked loop waits on a per-call channel (with `ctx.Done()`), emits `approval_required`, and resumes or injects "Denied by user".
+
+**Loop:** cancellable steps (`max_steps` default 25); persist every message/tool result immediately; compaction at ~75% of context budget (summarize all but the last 6 messages).
+
+**Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunHeadless` with the job's `max_steps`; `ask`-gated tools are auto-denied (never hang); record status; broadcast `cron_completed`.
+
+### 7. Server & UI (`internal/server/`, `ui/`)
+- **Network guard:** reject requests to `:8080` whose `RemoteAddr` is in `JAMMY_INTERNAL_CIDR` (`172.30.0.0/24`) with 403, so the workspace can't reach the UI/API.
+- **Auth:** `POST /api/auth/login` (constant-time compare of `JAMMY_ACCESS_TOKEN`) sets a signed `HttpOnly; SameSite=Strict; Path=/` cookie. All other `/api/*` and `/ws` need the cookie or `Authorization: Bearer`.
+- **WebSocket (`/ws`, `coder/websocket`):** enforce `Origin` matching the request host (never `InsecureSkipVerify`; allow extra origins only via an explicit env list). Mismatch → 403, covered by a test.
+  - Client→server: `prompt_send`, `turn_cancel`, `approval_reply`, `pty_attach`, `pty_input`, `pty_resize`.
+  - Server→client: `token_delta`, `tool_start`, `tool_output`, `tool_end`, `approval_required`, `cost_update`, `turn_done`, `egress_blocked`, `cron_completed`, `pty_output`, `error`.
+- **REST:** CRUD for sessions, `SOUL.md`/`MEMORY.md`/skills, egress allowlist + audit, provider keys/routing, crons.
+- **SPA:** `embed.go` serves `dist/` with fallback to `index.html`.
+- **UI (no component libraries):** Chat & sessions (streaming Markdown, collapsible tool cards, inline Approve/Deny, cost pill, Stop, FTS search); Brain (SOUL/MEMORY with 8 KB meter/skills); Network (allowlist editor, audit feed, 1-click allow); Settings & Crons; optional xterm drawer on `/pty/main`.
+
+### 8. Containers (`docker/`, `docker-compose.yml`)
+- `Dockerfile.core`: `node:22-alpine` → `golang:1.27-bookworm` → distroless static; `ui/dist` embedded.
+- `Dockerfile.workspace`: `golang:1.27-bookworm` (execd) → `ubuntu:26.04` + `ca-certificates curl git ripgrep fd-find jq python3 python3-venv build-essential`.
+- `jammy-core`: `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `127.0.0.1:8080:8080`, `mem_limit: 512m`, `pids_limit: 128`, networks `[jammy_egress, jammy_internal]` with static `ipv4_address: 172.30.0.2` on `jammy_internal`, volumes `jammy_data:/data`, `jammy_ipc:/run/jammy`.
+- `jammy-workspace`: `init: true`, `cap_drop: [ALL]` + `cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID, KILL]`, `no-new-privileges`, `mem_limit: 4g`, `cpus: 2.0`, `pids_limit: 512`, network `jammy_internal` ONLY, `HTTP_PROXY`/`HTTPS_PROXY=http://172.30.0.2:3128`, volumes `jammy_workspace:/workspace`, `jammy_ipc:/run/jammy`.
+- `jammy_ipc`: `tmpfs` (`size=1m,noexec,nosuid,nodev`). `jammy_internal`: bridge, `internal: true`, subnet `172.30.0.0/24`.
+
+## 6. Phased Checklist
+
+Complete every checkbox and pass the phase's gate before committing; then reset context.
+
+**Phase 0 — Bifrost spike & baselines**
+- [ ] `go.mod`, `cmd/spike/` per Component 0 (pinned version, stream, MCP call, cost read).
+- [ ] Write `docs/bifrost-notes.md` (real symbol names, version, idle RSS, image availability); patch Components 5–6 if names differ.
+- [ ] Gate → `git commit -m "chore: phase 0 bifrost spike and notes"` → reset.
+
+**Phase 1 — Sandbox bridge, egress proxy, Docker hardening**
+- [ ] `internal/ipc/types.go`, both Dockerfiles (placeholder UI dist), `docker-compose.yml`.
+- [ ] `cmd/jammy-execd` (`/health`, `/exec` with group kill + `JAMMY_EXEC_ID` sweep, `/fs/*`, socket `0660` + GID 65532).
+- [ ] `internal/proxy/` with tests (IPv4, IPv6, IPv4-mapped, domain matching).
+- [ ] `internal/execclient/` (with hostile-execd tests) and minimal `cmd/jammy-core` wiring proxy + health.
+- [ ] Gate → `git commit -m "feat: phase 1 sandbox bridge, SSRF-safe egress proxy, 2-container compose"` → reset.
+
+**Phase 2A — Config & store**
+- [ ] `internal/config/` (AES-256-GCM, atomic runtime config).
+- [ ] `internal/store/` (WAL, migrations, sessions/messages, FTS5 triggers, egress, settings, crons) with tests.
+- [ ] Gate → `git commit -m "feat: phase 2a config, crypto, sqlite store"` → reset.
+
+**Phase 2B — LLM layer & agent loop**
+- [ ] `internal/llm/` per `docs/bifrost-notes.md`.
+- [ ] `internal/agent/tools.go` (workspace tools, 16 KB truncation) and `loop.go` (streaming, cancel, compaction).
+- [ ] Minimal HTTP/WS endpoint in `internal/server/` for end-to-end turns.
+- [ ] Gate → `git commit -m "feat: phase 2b embedded bifrost and tool loop"` → reset.
+
+**Phase 3 — Soul, memory, skills, PTY, MCP, crons**
+- [ ] `memory.go`, `prompt.go`; `session_search`; `approval.go` (memory/skill writes = `ask`).
+- [ ] `WS /pty/{id}` in execd, relayed via `execclient` + `server/ws.go`.
+- [ ] MCP config loading and routing.
+- [ ] `internal/cron/scheduler.go`.
+- [ ] Gate → `git commit -m "feat: phase 3 memory, skills, PTY, MCP, approvals, crons"` → reset.
+
+**Phase 4A — Server & auth hardening**
+- [ ] Auth cookie flow, internal-subnet 403 guard, WS Origin check, complete `/api/*` + `/ws`.
+- [ ] Gate → `git commit -m "feat: phase 4a server auth and ws hardening"` → reset.
+
+**Phase 4B — Web UI & packaging**
+- [ ] Build `ui/` per Component 7; wire `Dockerfile.core` so `ui/dist` embeds.
+- [ ] Delete `cmd/spike/`.
+- [ ] Gate → `git commit -m "feat: phase 4b embedded web ui"` → final Walkthrough.
+
+## 7. Verification Gates (never weaken a test to pass)
+
+**Phase 0**
+```bash
+go build ./... && go run ./cmd/spike     # streams text, completes one MCP call, prints tokens + cost
+# Confirm docs/bifrost-notes.md exists with pinned version, real symbol names, idle RSS
+```
+
+**Phase 1**
+```bash
+go test -race -v ./internal/proxy/... ./internal/execclient/...
+docker compose up -d --build
+
+# 3. No direct internet (no proxy)
+docker exec jammy-workspace sh -c 'unset HTTP_PROXY HTTPS_PROXY; curl -sS --max-time 3 https://example.com'   # non-zero exit
+# 4. Allowlisted host works through proxy
+docker exec jammy-workspace curl -fsSI --max-time 5 https://pypi.org | head -n 1                              # 200
+# 5. Unlisted domain blocked (github.com is NOT in the default list)
+docker exec jammy-workspace curl -sS -o /dev/null -w "%{http_code}\n" https://example.com                    # 403
+docker exec jammy-workspace curl -sS -o /dev/null -w "%{http_code}\n" https://github.com                     # 403
+# 6. SSRF blocked
+docker exec jammy-workspace curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/api/health       # 403
+docker exec jammy-workspace curl -sS -o /dev/null -w "%{http_code}\n" http://169.254.169.254/latest/meta-data/ # 403
+# 7. Workspace cannot reach core admin API
+docker exec jammy-workspace sh -c 'unset HTTP_PROXY HTTPS_PROXY; curl -sS -o /dev/null -w "%{http_code}\n" http://jammy-core:8080/api/health'  # 403
+# 7b. Proxy is not listening on the egress/host side
+docker exec jammy-core netstat -ltn 2>/dev/null | grep 3128                                                   # only 172.30.0.2:3128
+
+# 8. Kill leaves no orphans, including setsid / double-forked children
+# Via an execclient test: POST /exec {"command":"sleep 300 & setsid sleep 301 & (setsid sleep 302 &) ; sleep 300","timeout_sec":2}
+docker exec jammy-workspace pgrep -a sleep || echo "CLEAN: no orphan sleep"                                  # CLEAN
+```
+
+**Phase 2A**
+```bash
+go test -race -v ./internal/config/... ./internal/store/...
+```
+
+**Phase 2B**
+```bash
+go test -race -v ./internal/llm/... ./internal/agent/...    # mock LLM provider
+# Live smoke test (needs an API key in .env): ask Jammy to create /workspace/hello.py, run it, report stdout. Verify:
+#  - tokens stream incrementally
+#  - /workspace/hello.py exists in jammy-workspace
+#  - cost/tokens persisted in /data/jammy.db
+#  - `docker compose restart jammy-core` preserves session history
+```
+
+**Phase 3**
+```bash
+go test -race -v ./internal/agent/... ./internal/cron/...
+# 1. Memory: a preference stated in Session A triggers an approval card; after Approve, /data/MEMORY.md updates and Session B applies it. After Deny, MEMORY.md is unchanged.
+# 2. Skills: with 2 skills in /data/skills/, the prompt holds only index lines until skill_load runs.
+# 3. FTS5: session_search from Session B finds a distinctive phrase from Session A.
+# 4. PTY: `export JAMMY_TEST=42` then `echo $JAMMY_TEST` on /pty/test returns 42.
+# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool is denied, not hung.
+```
+
+**Phase 4A**
+```bash
+go test -race -v ./internal/server/...
+# Includes: unauthenticated /api/sessions -> 401; WS upgrade with foreign Origin -> 403; WS with matching Origin + cookie -> 101; internal-CIDR request -> 403
+```
+
+**Phase 4B**
+```bash
+cd ui && npm ci && npm run build && cd ..
+docker compose down && docker compose up -d --build
+docker stats --no-stream jammy-core jammy-workspace
+# Record jammy-core idle RAM. Pass if within ~1.5x of the Phase 0 baseline plus UI/store overhead and well under mem_limit (512m). Do not chase an arbitrary number.
+docker inspect jammy-core --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}'    # true [ALL]
+docker inspect jammy-workspace --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'   # only the jammy_internal network
+```
+Browser check:
+1. `http://127.0.0.1:8080` → unauthenticated `/api/sessions` is 401 and the login screen shows.
+2. Log in → cookie is `HttpOnly` and `SameSite=Strict`.
+3. Coding prompt → live streaming, collapsible tool card, cost badge, working Stop.
+4. `ask`-gated tool (e.g. a memory write) → inline Approve/Deny blocks until clicked.
+5. Brain tab → edit `MEMORY.md`, save, reload, persists.
+6. Network tab → blocked `example.com` from Phase 1 appears in the audit log; "Allow domain" works.
+
+## 8. Companion Rule File (`CLAUDE.md` / `GEMINI.md`)
+
+Keep under 60 lines.
+
+```markdown
+# Jammy Workspace Rules
+
+## Architecture (Non-Negotiable)
+- **2 containers only:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy) and `jammy-workspace` (Ubuntu sandbox + `jammy-execd`).
+- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`.
+- **Treat execd as hostile:** cap sizes and timeouts on everything it returns; never follow paths it returns.
+- **LLM SDK:** import `github.com/maximhq/bifrost/core` (NOT `bifrost-go-sdk`). Use symbol names from `docs/bifrost-notes.md`; never invent shims.
+- **No bloat:** no Postgres, Redis, vector DBs, gRPC, or sidecar containers.
+
+## Authoritative Plan
+- Follow `PLAN.md` strictly, one phase per session.
+- Check off completed tasks in `PLAN.md` before ending a phase.
+
+## Mandatory Verification Before Claiming Done
+- Go changes: `go test -race ./... && go vet ./...`
+- UI changes: `cd ui && npm run build`
+- Container/security changes: run the phase's Verification Gate from `PLAN.md` against `docker compose up -d --build`.
+- Never disable or weaken a test or security check to make a build pass.
+```
