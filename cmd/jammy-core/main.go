@@ -128,7 +128,10 @@ func main() {
 	rc, err := config.Load(ctx, db, cipher)
 	switch {
 	case errors.Is(err, config.ErrNoRuntime) && errors.Is(err, store.ErrNotFound):
-		rc = config.SeedRuntime()
+		rc, err = config.SeedRuntime()
+		if err != nil {
+			log.Fatal(err)
+		}
 	case err != nil:
 		log.Fatal(err)
 	}

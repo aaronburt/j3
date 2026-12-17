@@ -87,7 +87,11 @@ func TestSeedAndHolder(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("OPENCODE_API_KEY", "oc-key")
-	rc := SeedRuntime()
+	t.Setenv("JAMMY_MODEL_PRICES", "")
+	rc, err := SeedRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if rc.DefaultProvider != "opencode-go" || rc.Providers["opencode-go"].APIKey != "oc-key" || rc.MaxSteps != 25 {
 		t.Fatalf("%+v", rc)
 	}
@@ -96,5 +100,44 @@ func TestSeedAndHolder(t *testing.T) {
 	h.Store(next)
 	if h.Load() != next {
 		t.Error("holder did not swap")
+	}
+}
+
+func TestSeedRuntimePrices(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want map[string]Price
+		fail bool
+	}{
+		{name: "empty", raw: "", want: nil},
+		{name: "valid", raw: `{"opencode-go/glm-5.1":{"in_usd_per_mtok":0.6,"out_usd_per_mtok":2.2}}`, want: map[string]Price{"opencode-go/glm-5.1": {InUSDPerMTok: 0.6, OutUSDPerMTok: 2.2}}},
+		{name: "multiple", raw: `{"openai/gpt":{ "in_usd_per_mtok": 1, "out_usd_per_mtok": 2 },"anthropic/c":{ "in_usd_per_mtok": 3, "out_usd_per_mtok": 4 }}`, want: map[string]Price{"openai/gpt": {InUSDPerMTok: 1, OutUSDPerMTok: 2}, "anthropic/c": {InUSDPerMTok: 3, OutUSDPerMTok: 4}}},
+		{name: "invalid json", raw: `{"opencode-go/glm-5.1":`, fail: true},
+		{name: "not an object", raw: `["x"]`, fail: true},
+		{name: "trailing garbage", raw: `{} {}`, fail: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("JAMMY_MODEL_PRICES", tc.raw)
+			rc, err := SeedRuntime()
+			if tc.fail {
+				if err == nil {
+					t.Fatalf("expected error for %q", tc.raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rc.Prices) != len(tc.want) {
+				t.Fatalf("prices %+v want %+v", rc.Prices, tc.want)
+			}
+			for k, v := range tc.want {
+				if rc.Prices[k] != v {
+					t.Fatalf("prices[%q] = %+v want %+v", k, rc.Prices[k], v)
+				}
+			}
+		})
 	}
 }

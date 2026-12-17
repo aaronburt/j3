@@ -40,7 +40,42 @@ func newClient(t *testing.T, h http.HandlerFunc, rc *config.RuntimeConfig) *Clie
 
 func baseConfig() *config.RuntimeConfig {
 	return &config.RuntimeConfig{
-		Providers: map[string]config.Provider{"openai": {Name: "openai", APIKey: "k", InputUSDPerMTok: 1, OutputUSDPerMTok: 2}},
+		Providers: map[string]config.Provider{"openai": {Name: "openai", APIKey: "k"}},
+		Prices:    map[string]config.Price{"openai/m": {InUSDPerMTok: 1, OutUSDPerMTok: 2}},
+	}
+}
+
+func TestCost(t *testing.T) {
+	rc := &config.RuntimeConfig{
+		Prices: map[string]config.Price{
+			"opencode-go/glm-5.1": {InUSDPerMTok: 0.6, OutUSDPerMTok: 2.2},
+			"openai/zero":         {},
+		},
+	}
+	cases := []struct {
+		name     string
+		provider string
+		model    string
+		in       int
+		out      int
+		want     float64
+	}{
+		{name: "missing entry", provider: "openai", model: "m", in: 1000000, out: 1000000, want: 0},
+		{name: "missing model", provider: "opencode-go", model: "other", in: 1000, out: 1000, want: 0},
+		{name: "missing provider", provider: "other", model: "glm-5.1", in: 1000, out: 1000, want: 0},
+		{name: "one million each", provider: "opencode-go", model: "glm-5.1", in: 1000000, out: 1000000, want: 2.8},
+		{name: "mixed tokens", provider: "opencode-go", model: "glm-5.1", in: 1000000, out: 500000, want: 1.7},
+		{name: "small counts", provider: "opencode-go", model: "glm-5.1", in: 1000, out: 200, want: 0.00104},
+		{name: "no tokens", provider: "opencode-go", model: "glm-5.1", in: 0, out: 0, want: 0},
+		{name: "zero price", provider: "openai", model: "zero", in: 1000000, out: 1000000, want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := cost(rc, tc.provider, tc.model, tc.in, tc.out)
+			if diff := got - tc.want; diff < -1e-12 || diff > 1e-12 {
+				t.Fatalf("cost = %v want %v", got, tc.want)
+			}
+		})
 	}
 }
 
