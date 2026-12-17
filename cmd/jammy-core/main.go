@@ -44,6 +44,16 @@ func parseCIDRs(list string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+func parseOrigins(list string) []string {
+	var out []string
+	for _, s := range strings.Split(list, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
@@ -105,6 +115,7 @@ func main() {
 		Store:       db,
 		Config:      runtime,
 		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+		Origins:     parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
 		AccessToken: cfgEnv.AccessToken,
 		SessionKey:  sessionKey[:],
 	}
