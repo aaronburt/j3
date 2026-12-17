@@ -62,6 +62,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
+	mux.HandleFunc("PUT /api/mcp", s.putMCP)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }

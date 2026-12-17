@@ -37,6 +37,12 @@ type Provider struct {
 	OutputUSDPerMTok float64  `json:"output_usd_per_mtok,omitempty"`
 }
 
+type MCPServer struct {
+	Name    string            `json:"name"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
 type RuntimeConfig struct {
 	Providers       map[string]Provider `json:"providers"`
 	DefaultProvider string              `json:"default_provider"`
@@ -44,6 +50,7 @@ type RuntimeConfig struct {
 	Fallbacks       []string            `json:"fallbacks,omitempty"`
 	MaxSteps        int                 `json:"max_steps"`
 	Approvals       map[string]string   `json:"approvals,omitempty"`
+	MCPServers      []MCPServer         `json:"mcp_servers,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{
