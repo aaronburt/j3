@@ -94,7 +94,19 @@ func main() {
 		}
 	}()
 
-	runtime := config.NewHolder(config.SeedRuntime())
+	cipher, err := config.NewCipher(cfgEnv.MasterKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+	rc, err := config.Load(ctx, db, cipher)
+	switch {
+	case errors.Is(err, config.ErrNoRuntime) && errors.Is(err, store.ErrNotFound):
+		rc = config.SeedRuntime()
+	case err != nil:
+		log.Fatal(err)
+	}
+	config.ApplyEnvKeys(rc)
+	runtime := config.NewHolder(rc)
 	llmClient, err := llm.New(ctx, runtime)
 	if err != nil {
 		log.Fatal(err)
@@ -102,11 +114,13 @@ func main() {
 	defer llmClient.Close()
 	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
 	srv := &server.Server{
-		Store:       db,
-		Config:      runtime,
-		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
-		AccessToken: cfgEnv.AccessToken,
-		SessionKey:  sessionKey[:],
+		Store:           db,
+		Config:          runtime,
+		Cipher:          cipher,
+		Agent:           &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+		AccessToken:     cfgEnv.AccessToken,
+		SessionKey:      sessionKey[:],
+		WorkspaceHealth: exec.Health,
 	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
