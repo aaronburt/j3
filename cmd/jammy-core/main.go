@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log"
@@ -42,6 +43,19 @@ func parseCIDRs(list string) ([]netip.Prefix, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+func sessionKey(masterKey []byte, accessToken string) []byte {
+	h := sha256.New()
+	h.Write([]byte("jammy-session-v1:"))
+	var n [8]byte
+	binary.BigEndian.PutUint64(n[:], uint64(len(masterKey)))
+	h.Write(n[:])
+	h.Write(masterKey)
+	binary.BigEndian.PutUint64(n[:], uint64(len(accessToken)))
+	h.Write(n[:])
+	h.Write([]byte(accessToken))
+	return h.Sum(nil)
 }
 
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
@@ -100,13 +114,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer llmClient.Close()
-	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
 	srv := &server.Server{
 		Store:       db,
 		Config:      runtime,
 		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
 		AccessToken: cfgEnv.AccessToken,
-		SessionKey:  sessionKey[:],
+		SessionKey:  sessionKey(cfgEnv.MasterKey, cfgEnv.AccessToken),
 	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
