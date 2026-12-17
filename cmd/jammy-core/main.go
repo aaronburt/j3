@@ -102,7 +102,7 @@ func main() {
 	srv := &server.Server{
 		Store:  db,
 		Config: runtime,
-		Agent:  &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime},
+		Agent:  &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}},
 	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
