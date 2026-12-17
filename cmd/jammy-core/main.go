@@ -121,6 +121,7 @@ func main() {
 		AccessToken:     cfgEnv.AccessToken,
 		SessionKey:      sessionKey[:],
 		WorkspaceHealth: exec.Health,
+		SyncProviders:   llmClient.SyncProviders,
 	}
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
