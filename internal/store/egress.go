@@ -7,6 +7,7 @@ import (
 
 type AuditEntry struct {
 	ID        int64
+	Source    string
 	Domain    string
 	Method    string
 	Allowed   bool
@@ -86,14 +87,14 @@ func (s *Store) SeedAllowlist(ctx context.Context, domains []string) error {
 	return tx.Commit()
 }
 
-func (s *Store) LogEgress(ctx context.Context, domain, method string, allowed bool) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO egress_audit (domain, method, allowed) VALUES (?, ?, ?)`, domain, method, allowed)
+func (s *Store) LogEgress(ctx context.Context, source, domain, method string, allowed bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO egress_audit (source, domain, method, allowed) VALUES (?, ?, ?, ?)`, source, domain, method, allowed)
 	return err
 }
 
 func (s *Store) RecentEgress(ctx context.Context, limit int) ([]AuditEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, domain, method, allowed, created_at FROM egress_audit ORDER BY id DESC LIMIT ?`, limit)
+		`SELECT id, source, domain, method, allowed, created_at FROM egress_audit ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +102,7 @@ func (s *Store) RecentEgress(ctx context.Context, limit int) ([]AuditEntry, erro
 	var out []AuditEntry
 	for rows.Next() {
 		var e AuditEntry
-		if err := rows.Scan(&e.ID, &e.Domain, &e.Method, &e.Allowed, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Source, &e.Domain, &e.Method, &e.Allowed, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

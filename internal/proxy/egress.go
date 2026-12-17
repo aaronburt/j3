@@ -21,10 +21,13 @@ type Event struct {
 	Host    string
 	Method  string
 	Allowed bool
+	Source  string
 }
 
 type Proxy struct {
 	Allowlist   *Allowlist
+	AllowAll    bool
+	Source      string
 	Audit       func(Event)
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
 
@@ -68,9 +71,13 @@ func hostOnly(hostport string) string {
 }
 
 func (p *Proxy) permit(w http.ResponseWriter, host, method string) bool {
-	allowed := p.Allowlist.Allowed(host)
+	allowed := p.AllowAll || p.Allowlist.Allowed(host)
+	source := p.Source
+	if source == "" {
+		source = "workspace"
+	}
 	if p.Audit != nil {
-		p.Audit(Event{Host: host, Method: method, Allowed: allowed})
+		p.Audit(Event{Host: host, Method: method, Allowed: allowed, Source: source})
 	}
 	if !allowed {
 		http.Error(w, "domain not allowed: "+host, http.StatusForbidden)
