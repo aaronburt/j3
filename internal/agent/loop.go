@@ -43,6 +43,7 @@ type Agent struct {
 	LLM           LLM
 	Workspace     Workspace
 	Config        *config.Holder
+	Brain         *Brain
 	ContextTokens int
 }
 
@@ -107,12 +108,8 @@ func (a *Agent) load(ctx context.Context, sess store.Session) (loaded, error) {
 	return l, nil
 }
 
-func (a *Agent) request(sess store.Session, history []schemas.ChatMessage) []schemas.ChatMessage {
-	system := systemPrompt + "\nWorking directory: " + sess.WorkingDir
-	if sess.CompactionSummary != "" {
-		system += "\n\nSummary of the earlier conversation:\n" + sess.CompactionSummary
-	}
-	return append([]schemas.ChatMessage{textMessage(schemas.ChatMessageRoleSystem, system)}, history...)
+func (a *Agent) request(ctx context.Context, sess store.Session, history []schemas.ChatMessage) []schemas.ChatMessage {
+	return append([]schemas.ChatMessage{textMessage(schemas.ChatMessageRoleSystem, a.system(ctx, sess))}, history...)
 }
 
 func estimateTokens(msgs []schemas.ChatMessage) int {
@@ -152,7 +149,7 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 			}
 		}
 
-		turn, err := a.LLM.StreamTurn(ctx, sess.Provider, sess.Model, a.request(sess, hist.msgs), tools, func(d string) {
+		turn, err := a.LLM.StreamTurn(ctx, sess.Provider, sess.Model, a.request(ctx, sess, hist.msgs), tools, func(d string) {
 			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
 		})
 		if err != nil {
