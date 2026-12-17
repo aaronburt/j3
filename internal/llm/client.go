@@ -151,6 +151,7 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 
 	var turn Turn
 	var reportedCost float64
+	servedProvider, servedModel := provider, model
 	var text strings.Builder
 	calls := map[uint16]*ToolCall{}
 	for chunk := range stream {
@@ -160,6 +161,14 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 		resp := chunk.BifrostChatResponse
 		if resp == nil {
 			continue
+		}
+		if p := resp.ExtraFields.RoutingInfo.Provider; p != "" {
+			servedProvider = string(p)
+		}
+		if resp.Model != "" {
+			servedModel = resp.Model
+		} else if m := resp.ExtraFields.RoutingInfo.Model; m != "" {
+			servedModel = m
 		}
 		if resp.Usage != nil {
 			turn.TokensIn = resp.Usage.PromptTokens
@@ -213,7 +222,7 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 	if reportedCost > 0 {
 		turn.CostUSD = reportedCost
 	} else {
-		turn.CostUSD = cost(c.cfg.Load(), provider, model, turn.TokensIn, turn.TokensOut)
+		turn.CostUSD = cost(c.cfg.Load(), servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
 	}
 	return turn, nil
 }
