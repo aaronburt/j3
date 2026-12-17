@@ -73,6 +73,11 @@ func SeedRuntime() (*RuntimeConfig, error) {
 		if err := json.Unmarshal([]byte(raw), &rc.Prices); err != nil {
 			return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %w", err)
 		}
+		for model, p := range rc.Prices {
+			if p.InUSDPerMTok < 0 || p.OutUSDPerMTok < 0 {
+				return nil, fmt.Errorf("JAMMY_MODEL_PRICES: %q has negative price", model)
+			}
+		}
 	}
 	rc.DefaultModel = os.Getenv("JAMMY_DEFAULT_MODEL")
 	return rc, nil

@@ -97,17 +97,21 @@ func TestSeedAndHolder(t *testing.T) {
 
 func TestSeedRuntimePrices(t *testing.T) {
 	cases := []struct {
-		name string
-		raw  string
-		want map[string]Price
-		fail bool
+		name    string
+		raw     string
+		want    map[string]Price
+		fail    bool
+		errText string
 	}{
 		{name: "empty", raw: "", want: nil},
 		{name: "valid", raw: `{"opencode-go/glm-5.1":{"in_usd_per_mtok":0.6,"out_usd_per_mtok":2.2}}`, want: map[string]Price{"opencode-go/glm-5.1": {InUSDPerMTok: 0.6, OutUSDPerMTok: 2.2}}},
 		{name: "multiple", raw: `{"openai/gpt":{ "in_usd_per_mtok": 1, "out_usd_per_mtok": 2 },"anthropic/c":{ "in_usd_per_mtok": 3, "out_usd_per_mtok": 4 }}`, want: map[string]Price{"openai/gpt": {InUSDPerMTok: 1, OutUSDPerMTok: 2}, "anthropic/c": {InUSDPerMTok: 3, OutUSDPerMTok: 4}}},
-		{name: "invalid json", raw: `{"opencode-go/glm-5.1":`, fail: true},
-		{name: "not an object", raw: `["x"]`, fail: true},
-		{name: "trailing garbage", raw: `{} {}`, fail: true},
+		{name: "invalid json", raw: `{"opencode-go/glm-5.1":`, fail: true, errText: "JAMMY_MODEL_PRICES"},
+		{name: "not an object", raw: `["x"]`, fail: true, errText: "JAMMY_MODEL_PRICES"},
+		{name: "trailing garbage", raw: `{} {}`, fail: true, errText: "JAMMY_MODEL_PRICES"},
+		{name: "negative input", raw: `{"opencode-go/glm-5.1":{"in_usd_per_mtok":-1,"out_usd_per_mtok":2.2}}`, fail: true, errText: "negative price"},
+		{name: "negative output", raw: `{"opencode-go/glm-5.1":{"in_usd_per_mtok":0.6,"out_usd_per_mtok":-2.2}}`, fail: true, errText: "negative price"},
+		{name: "zero prices", raw: `{"openai/free":{"in_usd_per_mtok":0,"out_usd_per_mtok":0}}`, want: map[string]Price{"openai/free": {}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,6 +120,9 @@ func TestSeedRuntimePrices(t *testing.T) {
 			if tc.fail {
 				if err == nil {
 					t.Fatalf("expected error for %q", tc.raw)
+				}
+				if tc.errText != "" && !strings.Contains(err.Error(), tc.errText) {
+					t.Fatalf("error %q missing %q", err.Error(), tc.errText)
 				}
 				return
 			}
