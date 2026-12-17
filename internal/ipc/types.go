@@ -70,6 +70,7 @@ type HealthResponse struct {
 	Status        string `json:"status"`
 	UptimeSec     int64  `json:"uptime_sec"`
 	DiskFreeBytes uint64 `json:"disk_free_bytes"`
+	ActivePTYs    int    `json:"active_ptys"`
 }
 
 type ErrorResponse struct {
