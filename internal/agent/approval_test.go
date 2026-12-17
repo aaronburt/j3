@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/maximhq/bifrost/core/schemas"
 
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
@@ -28,10 +32,14 @@ func approvalAgent(t *testing.T, l LLM, rc *config.RuntimeConfig) (*Agent, *fake
 }
 
 func startRun(ctx context.Context, a *Agent, prompt string) (<-chan Event, <-chan error) {
+	return startRunOn(ctx, a, "s", prompt)
+}
+
+func startRunOn(ctx context.Context, a *Agent, sessionID, prompt string) (<-chan Event, <-chan error) {
 	events := make(chan Event, 64)
 	errs := make(chan error, 1)
 	go func() {
-		errs <- a.Run(ctx, "s", prompt, func(e Event) { events <- e })
+		errs <- a.Run(ctx, sessionID, prompt, func(e Event) { events <- e })
 	}()
 	return events, errs
 }
@@ -64,8 +72,12 @@ func waitErr(t *testing.T, errs <-chan error) error {
 }
 
 func toolMessages(t *testing.T, a *Agent) []store.Message {
+	return toolMessagesFor(t, a, "s")
+}
+
+func toolMessagesFor(t *testing.T, a *Agent, sessionID string) []store.Message {
 	t.Helper()
-	msgs, err := a.Store.Messages(context.Background(), "s", 0)
+	msgs, err := a.Store.Messages(context.Background(), sessionID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,24 +92,26 @@ func toolMessages(t *testing.T, a *Agent) []store.Message {
 
 func TestPolicy(t *testing.T) {
 	rc := &config.RuntimeConfig{}
-	for _, name := range []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search", "memory_read", "skill_load", "session_search", "web_search", "web_fetch"} {
+	for _, name := range []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search", "memory_read", "skill_load", "session_search", "web_search"} {
 		if got := rc.Policy(name); got != "auto" {
 			t.Errorf("%s: got %q want auto", name, got)
 		}
 	}
-	for _, name := range []string{"memory_append", "memory_replace", "skill_save", "mcp_tool", "mcp__server__tool", ""} {
+	for _, name := range []string{"memory_append", "memory_replace", "skill_save", "web_fetch", "mcp_tool", "mcp__server__tool", ""} {
 		if got := rc.Policy(name); got != "ask" {
 			t.Errorf("%s: got %q want ask", name, got)
 		}
 	}
 	rc.Approvals = map[string]string{
 		"memory_append": "auto",
+		"web_fetch":     "auto",
 		"shell_exec":    "deny",
 		"file_read":     "ask",
 		"skill_save":    "bogus",
 	}
 	cases := map[string]string{
 		"memory_append":  "auto",
+		"web_fetch":      "auto",
 		"shell_exec":     "deny",
 		"file_read":      "ask",
 		"skill_save":     "ask",
@@ -187,13 +201,13 @@ func TestApprovalApproveMemory(t *testing.T) {
 	defer cancel()
 	events, errs := startRun(ctx, a, "remember")
 	req := waitEvent(t, events, "approval_required")
-	if req.SessionID != "s" || req.ToolCallID != "c1" || req.Name != "memory_append" || req.Arguments != args || req.Text != full {
+	if req.SessionID != "s" || req.ToolCallID == "" || req.ToolCallID == "c1" || req.Name != "memory_append" || req.Arguments != args || req.Text != full {
 		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c1", true) {
+	if !a.Approvals.Reply(req.ToolCallID, true) {
 		t.Fatal("reply not accepted")
 	}
-	if a.Approvals.Reply("c1", false) {
+	if a.Approvals.Reply(req.ToolCallID, false) {
 		t.Fatal("second reply accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
@@ -204,7 +218,7 @@ func TestApprovalApproveMemory(t *testing.T) {
 		t.Fatalf("memory len %d err %v, want %d", len(mem), err, len(full))
 	}
 	tools := toolMessages(t, a)
-	if len(tools) != 1 || !strings.HasPrefix(tools[0].Text, "appended") {
+	if len(tools) != 1 || !strings.HasPrefix(tools[0].Text, "appended") || tools[0].ToolCallID != "c1" {
 		t.Fatalf("tool messages: %+v", tools)
 	}
 }
@@ -220,13 +234,13 @@ func TestApprovalDenyUser(t *testing.T) {
 	defer cancel()
 	events, errs := startRun(ctx, a, "remember")
 	req := waitEvent(t, events, "approval_required")
-	if req.Text != "do not save this" || req.ToolCallID != "c1" {
+	if req.Text != "do not save this" || req.ToolCallID == "" || req.ToolCallID == "c1" {
 		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c1", false) {
+	if !a.Approvals.Reply(req.ToolCallID, false) {
 		t.Fatal("deny reply not accepted")
 	}
-	if a.Approvals.Reply("c1", true) {
+	if a.Approvals.Reply(req.ToolCallID, true) {
 		t.Fatal("reply after deny accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
@@ -237,7 +251,7 @@ func TestApprovalDenyUser(t *testing.T) {
 		t.Fatalf("memory changed on deny: %q %v", mem, err)
 	}
 	tools := toolMessages(t, a)
-	if len(tools) != 1 || tools[0].Text != "Denied by user" {
+	if len(tools) != 1 || tools[0].Text != "Denied by user" || tools[0].ToolCallID != "c1" {
 		t.Fatalf("tool messages: %+v", tools)
 	}
 }
@@ -278,17 +292,17 @@ func TestApprovalUnknownToolAsks(t *testing.T) {
 	defer cancel()
 	events, errs := startRun(ctx, a, "find")
 	req := waitEvent(t, events, "approval_required")
-	if req.Name != "mcp_search" || req.ToolCallID != "c1" || req.Arguments != args || req.Text != args {
+	if req.Name != "mcp_search" || req.ToolCallID == "" || req.ToolCallID == "c1" || req.Arguments != args || req.Text != args {
 		t.Fatalf("approval event: %+v", req)
 	}
-	if !a.Approvals.Reply("c1", false) {
+	if !a.Approvals.Reply(req.ToolCallID, false) {
 		t.Fatal("deny reply not accepted")
 	}
 	if err := waitErr(t, errs); err != nil {
 		t.Fatal(err)
 	}
 	tools := toolMessages(t, a)
-	if len(tools) != 1 || tools[0].Text != "Denied by user" {
+	if len(tools) != 1 || tools[0].Text != "Denied by user" || tools[0].ToolCallID != "c1" {
 		t.Fatalf("tool messages: %+v", tools)
 	}
 }
@@ -382,7 +396,10 @@ func TestApprovalCancelWhileWaiting(t *testing.T) {
 	a, _ := approvalAgent(t, script, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	events, errs := startRun(ctx, a, "wait")
-	waitEvent(t, events, "approval_required")
+	req := waitEvent(t, events, "approval_required")
+	if req.ToolCallID == "" || req.ToolCallID == "c1" {
+		t.Fatalf("approval event: %+v", req)
+	}
 	start := time.Now()
 	cancel()
 	err := waitErr(t, errs)
@@ -392,15 +409,68 @@ func TestApprovalCancelWhileWaiting(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("cancel took %s", elapsed)
 	}
-	if a.Approvals.Reply("c1", true) {
+	if a.Approvals.Reply(req.ToolCallID, true) {
 		t.Fatal("cancelled approval is still pending")
 	}
 	mem, err := a.Brain.Memory()
 	if err != nil || mem != "" {
 		t.Fatalf("memory changed after cancel: %q %v", mem, err)
 	}
-	if tools := toolMessages(t, a); len(tools) != 0 {
-		t.Fatalf("tool messages persisted after cancel: %+v", tools)
+	tools := toolMessages(t, a)
+	if len(tools) != 1 || tools[0].Text != "Cancelled" || tools[0].ToolCallID != "c1" {
+		t.Fatalf("tool messages after cancel: %+v", tools)
+	}
+}
+
+func TestApprovalCancelRepairsHistoryForNextTurn(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "memory_append", `{"text":"never"}`),
+	}}
+	a, _ := approvalAgent(t, script, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	events, errs := startRun(ctx, a, "wait")
+	req := waitEvent(t, events, "approval_required")
+	if req.ToolCallID == "" {
+		t.Fatalf("approval event: %+v", req)
+	}
+	cancel()
+	if err := waitErr(t, errs); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v want context.Canceled", err)
+	}
+	script.mu.Lock()
+	script.turns = []llm.Turn{{Text: "done"}}
+	script.mu.Unlock()
+	if err := a.Run(context.Background(), "s", "second", func(Event) {}); err != nil {
+		t.Fatalf("second turn: %v", err)
+	}
+	script.mu.Lock()
+	calls := append([][]schemas.ChatMessage(nil), script.calls...)
+	script.mu.Unlock()
+	last := calls[len(calls)-1]
+	foundAssistantCall := false
+	for i, m := range last {
+		if m.ChatAssistantMessage == nil || len(m.ToolCalls) == 0 {
+			continue
+		}
+		foundAssistantCall = true
+		for _, tc := range m.ToolCalls {
+			if tc.ID == nil {
+				t.Fatal("assistant tool call missing id")
+			}
+			matched := false
+			for j := i + 1; j < len(last); j++ {
+				if last[j].ChatToolMessage != nil && last[j].ToolCallID != nil && *last[j].ToolCallID == *tc.ID {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("assistant tool call %s has no tool message in replayed history: %+v", *tc.ID, last)
+			}
+		}
+	}
+	if !foundAssistantCall {
+		t.Fatal("assistant tool call missing from replayed history")
 	}
 }
 
@@ -409,29 +479,35 @@ func TestApprovalsFastReply(t *testing.T) {
 	if a.Reply("missing", true) {
 		t.Fatal("unknown id accepted")
 	}
-	a.Register("x")
-	if !a.Reply("x", true) {
+	id := a.Register("x")
+	if id == "" || id == "x" {
+		t.Fatalf("unexpected approval id %q", id)
+	}
+	if a.Reply("x", true) {
+		t.Fatal("raw call id accepted")
+	}
+	if !a.Reply(id, true) {
 		t.Fatal("reply not accepted")
 	}
-	if a.Reply("x", false) {
+	if a.Reply(id, false) {
 		t.Fatal("second reply accepted")
 	}
-	ok, err := a.Wait(context.Background(), "x")
+	ok, err := a.Wait(context.Background(), id)
 	if err != nil || !ok {
 		t.Fatalf("fast reply lost: %v %v", ok, err)
 	}
-	if a.Reply("x", true) {
+	if a.Reply(id, true) {
 		t.Fatal("reply accepted after wait finished")
 	}
 }
 
 func TestApprovalsWaitCancelCleansUp(t *testing.T) {
 	a := NewApprovals()
-	a.Register("x")
+	id := a.Register("x")
 	ctx, cancel := context.WithCancel(context.Background())
 	errs := make(chan error, 1)
 	go func() {
-		_, err := a.Wait(ctx, "x")
+		_, err := a.Wait(ctx, id)
 		errs <- err
 	}()
 	cancel()
@@ -443,7 +519,7 @@ func TestApprovalsWaitCancelCleansUp(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Wait did not return after cancel")
 	}
-	if a.Reply("x", true) {
+	if a.Reply(id, true) {
 		t.Fatal("cancelled entry still pending")
 	}
 	if len(a.pending) != 0 || len(a.replied) != 0 {
@@ -457,11 +533,11 @@ func TestApprovalsWaitCancelCleansUp(t *testing.T) {
 	if len(a.pending) != 0 || len(a.replied) != 0 {
 		t.Fatalf("unknown replies grew maps: pending=%d replied=%d", len(a.pending), len(a.replied))
 	}
-	a.Register("y")
-	if !a.Reply("y", true) {
+	idY := a.Register("y")
+	if !a.Reply(idY, true) {
 		t.Fatal("reply not accepted")
 	}
-	ok, err := a.Wait(context.Background(), "y")
+	ok, err := a.Wait(context.Background(), idY)
 	if err != nil || !ok {
 		t.Fatalf("wait: %v %v", ok, err)
 	}
@@ -472,8 +548,11 @@ func TestApprovalsWaitCancelCleansUp(t *testing.T) {
 
 func TestApprovalsConcurrent(t *testing.T) {
 	a := NewApprovals()
-	a.Register("a1")
-	a.Register("b2")
+	a1 := a.Register("call_0")
+	b2 := a.Register("call_0")
+	if a1 == "" || b2 == "" || a1 == b2 {
+		t.Fatalf("approval ids not unique: %q %q", a1, b2)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	type result struct {
@@ -483,20 +562,20 @@ func TestApprovalsConcurrent(t *testing.T) {
 	ra := make(chan result, 1)
 	rb := make(chan result, 1)
 	go func() {
-		ok, err := a.Wait(ctx, "a1")
+		ok, err := a.Wait(ctx, a1)
 		ra <- result{ok, err}
 	}()
 	go func() {
-		ok, err := a.Wait(ctx, "b2")
+		ok, err := a.Wait(ctx, b2)
 		rb <- result{ok, err}
 	}()
-	if !a.Reply("b2", false) {
+	if !a.Reply(b2, false) {
 		t.Fatal("reply b2 not accepted")
 	}
-	if !a.Reply("a1", true) {
+	if !a.Reply(a1, true) {
 		t.Fatal("reply a1 not accepted")
 	}
-	if a.Reply("b2", true) || a.Reply("a1", false) || a.Reply("other", true) {
+	if a.Reply(b2, true) || a.Reply(a1, false) || a.Reply("other", true) || a.Reply("call_0", true) {
 		t.Fatal("extra reply accepted")
 	}
 	gotA := <-ra
@@ -506,5 +585,141 @@ func TestApprovalsConcurrent(t *testing.T) {
 	}
 	if gotB.err != nil || gotB.approve {
 		t.Fatalf("b2: %+v", gotB)
+	}
+}
+
+func TestApprovalDelayedReplyDoesNotResolveLaterCall(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("call_0", "memory_append", `{"text":"first"}`),
+		{Text: "done"},
+	}}
+	a, _ := approvalAgent(t, script, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events, errs := startRun(ctx, a, "one")
+	reqOne := waitEvent(t, events, "approval_required")
+	if !a.Approvals.Reply(reqOne.ToolCallID, true) {
+		t.Fatal("first reply not accepted")
+	}
+	if err := waitErr(t, errs); err != nil {
+		t.Fatal(err)
+	}
+	script.mu.Lock()
+	script.turns = []llm.Turn{
+		toolTurn("call_0", "memory_append", `{"text":"second"}`),
+		{Text: "done"},
+	}
+	script.mu.Unlock()
+	events, errs = startRun(ctx, a, "two")
+	reqTwo := waitEvent(t, events, "approval_required")
+	if reqTwo.ToolCallID == reqOne.ToolCallID {
+		t.Fatalf("reused approval id %q", reqTwo.ToolCallID)
+	}
+	if a.Approvals.Reply(reqOne.ToolCallID, true) {
+		t.Fatal("delayed reply resolved a later approval")
+	}
+	if !a.Approvals.Reply(reqTwo.ToolCallID, false) {
+		t.Fatal("second reply not accepted")
+	}
+	if err := waitErr(t, errs); err != nil {
+		t.Fatal(err)
+	}
+	mem, err := a.Brain.Memory()
+	if err != nil || mem != "first" {
+		t.Fatalf("memory: %q %v", mem, err)
+	}
+}
+
+type keyedLLM struct {
+	mu    sync.Mutex
+	turns map[string][]llm.Turn
+}
+
+func (k *keyedLLM) StreamTurn(_ context.Context, _, _ string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	key := ""
+	for _, m := range msgs {
+		if m.Role == schemas.ChatMessageRoleUser {
+			key = messageText(m)
+			break
+		}
+	}
+	k.mu.Lock()
+	turns := k.turns[key]
+	if len(turns) == 0 {
+		k.mu.Unlock()
+		return llm.Turn{}, errors.New("no scripted turn for " + key)
+	}
+	t := turns[0]
+	k.turns[key] = turns[1:]
+	k.mu.Unlock()
+	if t.Text != "" {
+		onDelta(t.Text)
+	}
+	return t, nil
+}
+
+func TestApprovalConcurrentDuplicateCallIDs(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	for _, id := range []string{"s1", "s2"} {
+		if err := st.CreateSession(context.Background(), store.Session{ID: id, Title: id, Provider: "p", Model: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.NewHolder(&config.RuntimeConfig{MaxSteps: 5})
+	l := &keyedLLM{turns: map[string][]llm.Turn{
+		"one": {
+			toolTurn("call_0", "skill_save", `{"name":"one","description":"first","body":"body one"}`),
+			{Text: "done"},
+		},
+		"two": {
+			toolTurn("call_0", "skill_save", `{"name":"two","description":"second","body":"body two"}`),
+			{Text: "done"},
+		},
+	}}
+	a := &Agent{
+		Store: st, LLM: l, Workspace: &fakeWorkspace{files: map[string]string{}}, Config: cfg,
+		Brain: &Brain{Dir: t.TempDir()}, Approvals: NewApprovals(),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	eventsOne, errsOne := startRunOn(ctx, a, "s1", "one")
+	eventsTwo, errsTwo := startRunOn(ctx, a, "s2", "two")
+	reqOne := waitEvent(t, eventsOne, "approval_required")
+	reqTwo := waitEvent(t, eventsTwo, "approval_required")
+	if reqOne.Name != "skill_save" || reqTwo.Name != "skill_save" {
+		t.Fatalf("events: %+v %+v", reqOne, reqTwo)
+	}
+	if reqOne.ToolCallID == "" || reqTwo.ToolCallID == "" || reqOne.ToolCallID == reqTwo.ToolCallID {
+		t.Fatalf("approval ids not unique: %q %q", reqOne.ToolCallID, reqTwo.ToolCallID)
+	}
+	if !a.Approvals.Reply(reqOne.ToolCallID, true) {
+		t.Fatal("reply one not accepted")
+	}
+	if !a.Approvals.Reply(reqTwo.ToolCallID, false) {
+		t.Fatal("reply two not accepted")
+	}
+	if err := waitErr(t, errsOne); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitErr(t, errsTwo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Brain.LoadSkill("one"); err != nil {
+		t.Fatalf("approved skill not saved: %v", err)
+	}
+	if _, err := a.Brain.LoadSkill("two"); err == nil {
+		t.Fatal("denied skill was saved")
+	}
+	oneTools := toolMessagesFor(t, a, "s1")
+	twoTools := toolMessagesFor(t, a, "s2")
+	if len(oneTools) != 1 || oneTools[0].ToolCallID != "call_0" || oneTools[0].Text != "saved skill one" {
+		t.Fatalf("s1 tool messages: %+v", oneTools)
+	}
+	if len(twoTools) != 1 || twoTools[0].ToolCallID != "call_0" || twoTools[0].Text != "Denied by user" {
+		t.Fatalf("s2 tool messages: %+v", twoTools)
 	}
 }

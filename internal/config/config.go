@@ -64,7 +64,7 @@ var DefaultApprovals = map[string]string{
 	"skill_load":     "auto",
 	"session_search": "auto",
 	"web_search":     "auto",
-	"web_fetch":      "auto",
+	"web_fetch":      "ask",
 	"memory_append":  "ask",
 	"memory_replace": "ask",
 	"skill_save":     "ask",
