@@ -246,19 +246,19 @@ Complete every checkbox and pass the phase's gate before committing; then reset 
 **Phase 1 — Sandbox bridge, egress proxy, Docker hardening**
 - [ ] `internal/ipc/types.go`, both Dockerfiles (placeholder UI dist), `docker-compose.yml`.
 - [ ] `cmd/jammy-execd` (`/health`, `/exec` with group kill + `JAMMY_EXEC_ID` sweep, `/fs/*`, socket `0660` + GID 65532).
-- [ ] `internal/proxy/` with tests (IPv4, IPv6, IPv4-mapped, domain matching).
-- [ ] `internal/execclient/` (with hostile-execd tests) and minimal `cmd/jammy-core` wiring proxy + health.
+- [x] `internal/proxy/` with tests (IPv4, IPv6, IPv4-mapped, domain matching).
+- [x] `internal/execclient/` (with hostile-execd tests) and minimal `cmd/jammy-core` wiring proxy + health.
 - [ ] Gate → `git commit -m "feat: phase 1 sandbox bridge, SSRF-safe egress proxy, 2-container compose"` → reset.
 
 **Phase 2A — Config & store**
-- [ ] `internal/config/` (AES-256-GCM, atomic runtime config).
-- [ ] `internal/store/` (WAL, migrations, sessions/messages, FTS5 triggers, egress, settings, crons) with tests.
+- [x] `internal/config/` (AES-256-GCM, atomic runtime config).
+- [x] `internal/store/` (WAL, migrations, sessions/messages, FTS5 triggers, egress, settings, crons) with tests.
 - [ ] Gate → `git commit -m "feat: phase 2a config, crypto, sqlite store"` → reset.
 
 **Phase 2B — LLM layer & agent loop**
-- [ ] `internal/llm/` per `docs/bifrost-notes.md`.
-- [ ] `internal/agent/tools.go` (workspace tools, 16 KB truncation) and `loop.go` (streaming, cancel, compaction).
-- [ ] Minimal HTTP/WS endpoint in `internal/server/` for end-to-end turns.
+- [x] `internal/llm/` per `docs/bifrost-notes.md`.
+- [x] `internal/agent/tools.go` (workspace tools, 16 KB truncation) and `loop.go` (streaming, cancel, compaction).
+- [x] Minimal HTTP/WS endpoint in `internal/server/` for end-to-end turns.
 - [ ] Gate → `git commit -m "feat: phase 2b embedded bifrost and tool loop"` → reset.
 
 **Phase 3 — Soul, memory, skills, PTY, MCP, crons**

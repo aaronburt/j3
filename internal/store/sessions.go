@@ -1,0 +1,172 @@
+package store
+
+import (
+	"context"
+	"time"
+)
+
+type Session struct {
+	ID                string
+	Title             string
+	Provider          string
+	Model             string
+	WorkingDir        string
+	CompactionSummary string
+	CompactedBeforeID int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type Message struct {
+	ID          int64
+	SessionID   string
+	Role        string
+	Text        string
+	PayloadJSON string
+	ToolCallID  string
+	TokensIn    int
+	TokensOut   int
+	CostUSD     float64
+	CreatedAt   time.Time
+}
+
+type SearchHit struct {
+	MessageID int64
+	SessionID string
+	Snippet   string
+}
+
+const sessionCols = `id, title, provider, model, working_dir, compaction_summary, compacted_before_id, created_at, updated_at`
+
+type scanner interface{ Scan(...any) error }
+
+func scanSession(r scanner) (Session, error) {
+	var s Session
+	err := r.Scan(&s.ID, &s.Title, &s.Provider, &s.Model, &s.WorkingDir, &s.CompactionSummary, &s.CompactedBeforeID, &s.CreatedAt, &s.UpdatedAt)
+	return s, err
+}
+
+func (s *Store) CreateSession(ctx context.Context, sess Session) error {
+	if sess.WorkingDir == "" {
+		sess.WorkingDir = "/workspace"
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO sessions (id, title, provider, model, working_dir) VALUES (?, ?, ?, ?, ?)`,
+		sess.ID, sess.Title, sess.Provider, sess.Model, sess.WorkingDir)
+	return err
+}
+
+func (s *Store) GetSession(ctx context.Context, id string) (Session, error) {
+	return scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id = ?`, id))
+}
+
+func (s *Store) ListSessions(ctx context.Context) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions ORDER BY updated_at DESC, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		sess, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sess)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RenameSession(ctx context.Context, id, title string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, title, id)
+	return err
+}
+
+func (s *Store) SetCompaction(ctx context.Context, id, summary string, beforeID int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET compaction_summary = ?, compacted_before_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		summary, beforeID, id)
+	return err
+}
+
+func (s *Store) DeleteSession(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) AddMessage(ctx context.Context, m Message) (int64, error) {
+	if m.PayloadJSON == "" {
+		m.PayloadJSON = "{}"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var toolCallID any
+	if m.ToolCallID != "" {
+		toolCallID = m.ToolCallID
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO messages (session_id, role, content_text, payload_json, tool_call_id, tokens_in, tokens_out, cost_usd)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.SessionID, m.Role, m.Text, m.PayloadJSON, toolCallID, m.TokensIn, m.TokensOut, m.CostUSD)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`, m.SessionID); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) Messages(ctx context.Context, sessionID string, afterID int64) ([]Message, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, session_id, role, content_text, payload_json, COALESCE(tool_call_id, ''), tokens_in, tokens_out, cost_usd, created_at
+		 FROM messages WHERE session_id = ? AND id > ? ORDER BY id`, sessionID, afterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Text, &m.PayloadJSON, &m.ToolCallID, &m.TokensIn, &m.TokensOut, &m.CostUSD, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SessionCost(ctx context.Context, sessionID string) (tokensIn, tokensOut int, costUSD float64, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost_usd), 0) FROM messages WHERE session_id = ?`,
+		sessionID).Scan(&tokensIn, &tokensOut, &costUSD)
+	return
+}
+
+func (s *Store) SearchMessages(ctx context.Context, query string, limit int) ([]SearchHit, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT rowid, session_id, snippet(messages_fts, 0, '[', ']', '…', 12)
+		 FROM messages_fts WHERE messages_fts MATCH ? ORDER BY bm25(messages_fts) LIMIT ?`, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SearchHit
+	for rows.Next() {
+		var h SearchHit
+		if err := rows.Scan(&h.MessageID, &h.SessionID, &h.Snippet); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}

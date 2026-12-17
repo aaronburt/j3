@@ -1,0 +1,92 @@
+package config
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
+	"strings"
+	"testing"
+)
+
+func TestParseMasterKey(t *testing.T) {
+	raw := bytes.Repeat([]byte{7}, 32)
+	good := []string{
+		hex.EncodeToString(raw),
+		base64.StdEncoding.EncodeToString(raw),
+		base64.RawURLEncoding.EncodeToString(raw),
+		"  " + hex.EncodeToString(raw) + "\n",
+	}
+	for _, s := range good {
+		got, err := ParseMasterKey(s)
+		if err != nil || !bytes.Equal(got, raw) {
+			t.Errorf("%q: %v", s, err)
+		}
+	}
+	for _, s := range []string{"", "short", hex.EncodeToString(raw[:16]), strings.Repeat("z", 64)} {
+		if _, err := ParseMasterKey(s); err == nil {
+			t.Errorf("%q should fail", s)
+		}
+	}
+}
+
+func TestCipherRoundTrip(t *testing.T) {
+	c, err := NewCipher(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := c.Seal([]byte("secret"))
+	b, _ := c.Seal([]byte("secret"))
+	if bytes.Equal(a, b) {
+		t.Error("nonce reused")
+	}
+	got, err := c.Open(a)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("%q %v", got, err)
+	}
+	a[len(a)-1] ^= 1
+	if _, err := c.Open(a); err == nil {
+		t.Error("tampered ciphertext accepted")
+	}
+	if _, err := c.Open([]byte("x")); err == nil {
+		t.Error("short ciphertext accepted")
+	}
+	other, _ := NewCipher(bytes.Repeat([]byte{2}, 32))
+	good, _ := c.Seal([]byte("secret"))
+	if _, err := other.Open(good); err == nil {
+		t.Error("wrong key accepted")
+	}
+}
+
+func TestLoadEnv(t *testing.T) {
+	t.Setenv("JAMMY_MASTER_KEY", strings.Repeat("ab", 32))
+	t.Setenv("JAMMY_ACCESS_TOKEN", "")
+	if _, err := LoadEnv(); err == nil {
+		t.Error("missing token accepted")
+	}
+	t.Setenv("JAMMY_ACCESS_TOKEN", "tok")
+	e, err := LoadEnv()
+	if err != nil || e.DataDir != "/data" || e.AccessToken != "tok" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	t.Setenv("JAMMY_MASTER_KEY", "bad")
+	if _, err := LoadEnv(); err == nil {
+		t.Error("bad key accepted")
+	}
+}
+
+func TestSeedAndHolder(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("OPENCODE_API_KEY", "oc-key")
+	rc := SeedRuntime()
+	if rc.DefaultProvider != "opencode-go" || rc.Providers["opencode-go"].APIKey != "oc-key" || rc.MaxSteps != 25 {
+		t.Fatalf("%+v", rc)
+	}
+	h := NewHolder(rc)
+	next := &RuntimeConfig{MaxSteps: 3}
+	h.Store(next)
+	if h.Load() != next {
+		t.Error("holder did not swap")
+	}
+}
