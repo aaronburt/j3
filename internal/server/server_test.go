@@ -61,6 +61,10 @@ var testSessionKey = func() []byte {
 }()
 
 func newTestServer(t *testing.T, l agent.LLM) (*httptest.Server, *Server) {
+	return newTestServerWith(t, l, nil)
+}
+
+func newTestServerWith(t *testing.T, l agent.LLM, configure func(*Server)) (*httptest.Server, *Server) {
 	t.Helper()
 	ts, srv, _ := newTestServerWithStore(t, l)
 	return ts, srv
@@ -95,6 +99,9 @@ func newTestServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *Serve
 		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
+	}
+	if configure != nil {
+		configure(srv)
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)

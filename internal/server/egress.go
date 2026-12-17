@@ -11,6 +11,18 @@ import (
 
 var domainPattern = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
 
+func validDomain(domain string) bool {
+	if len(domain) > 253 || !domainPattern.MatchString(domain) {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimPrefix(domain, "*."), ".") {
+		if len(label) > 63 {
+			return false
+		}
+	}
+	return true
+}
+
 type allowEntryJSON struct {
 	Domain  string `json:"domain"`
 	AddedBy string `json:"added_by"`
@@ -47,7 +59,7 @@ func (s *Server) addEgressAllowlist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
-	if !domainPattern.MatchString(domain) {
+	if !validDomain(domain) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
 		return
 	}
@@ -55,7 +67,9 @@ func (s *Server) addEgressAllowlist(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	s.Allow.Add(domain)
+	if s.Allow != nil {
+		s.Allow.Add(domain)
+	}
 	writeJSON(w, http.StatusCreated, allowEntryJSON{Domain: domain, AddedBy: "you"})
 }
 
@@ -65,7 +79,9 @@ func (s *Server) deleteEgressAllowlist(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	s.Allow.Remove(domain)
+	if s.Allow != nil {
+		s.Allow.Remove(domain)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

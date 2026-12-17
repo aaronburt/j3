@@ -110,7 +110,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(1 << 20)
 	defer conn.CloseNow()
-	ctx := r.Context()
+	ctx, cancelWS := context.WithCancel(r.Context())
+	defer cancelWS()
 
 	var (
 		cancelTurn context.CancelFunc
@@ -124,18 +125,29 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		wsjson.Write(wctx, conn, v)
 	}
-	events, unsubscribe := s.Hub.Subscribe()
-	defer unsubscribe()
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case e := <-events:
-				send(e)
+	if s.Hub != nil {
+		events, unsubscribe := s.Hub.Subscribe()
+		doneForward := make(chan struct{})
+		go func() {
+			defer close(doneForward)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case e, ok := <-events:
+					if !ok {
+						return
+					}
+					send(e)
+				}
 			}
-		}
-	}()
+		}()
+		defer func() {
+			unsubscribe()
+			cancelWS()
+			<-doneForward
+		}()
+	}
 	pty := newPTYHub(ctx, s.PTY, send)
 	defer pty.closeAll()
 	defer func() {
