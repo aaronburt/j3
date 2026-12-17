@@ -23,10 +23,14 @@ func (h *Hub) Subscribe() (<-chan agent.Event, func()) {
 	}
 	h.subs[ch] = struct{}{}
 	h.mu.Unlock()
+	var once sync.Once
 	return ch, func() {
-		h.mu.Lock()
-		delete(h.subs, ch)
-		h.mu.Unlock()
+		once.Do(func() {
+			h.mu.Lock()
+			delete(h.subs, ch)
+			close(ch)
+			h.mu.Unlock()
+		})
 	}
 }
 
