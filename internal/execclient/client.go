@@ -10,7 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/aaronburt/j3/internal/ipc"
 )
@@ -24,9 +27,13 @@ const (
 	unaryTimeout     = 30 * time.Second
 	streamGrace      = 15 * time.Second
 	maxErrorBodySize = 4 << 10
+	maxPTYFrameBytes = 1 << 20
 )
 
-var ErrLimit = errors.New("execd response exceeded limits")
+var (
+	ErrLimit     = errors.New("execd response exceeded limits")
+	ptyIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
+)
 
 type Client struct {
 	http *http.Client
@@ -111,6 +118,21 @@ func (c *Client) Health(ctx context.Context) (ipc.HealthResponse, error) {
 		return h, statusError(resp)
 	}
 	return h, decodeBounded(resp, &h)
+}
+
+func (c *Client) DialPTY(ctx context.Context, id string) (*websocket.Conn, error) {
+	if !ptyIDPattern.MatchString(id) {
+		return nil, errors.New("execd: invalid pty id")
+	}
+	conn, resp, err := websocket.Dial(ctx, "http://execd/pty/"+id, &websocket.DialOptions{HTTPClient: c.http})
+	if err != nil {
+		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			return nil, statusError(resp)
+		}
+		return nil, err
+	}
+	conn.SetReadLimit(maxPTYFrameBytes)
+	return conn, nil
 }
 
 func (c *Client) FileRead(ctx context.Context, req ipc.FileReadRequest) (ipc.FileReadResponse, error) {
