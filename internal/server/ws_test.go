@@ -104,19 +104,22 @@ func TestWSApprovalReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := readUntil(t, ctx, conn, "approval_required")
-	if req.SessionID != id || req.ToolCallID != "c1" || req.Name != "memory_append" || req.Text != "remember the cat" || req.Arguments != `{"text":"remember the cat"}` {
+	if req.SessionID != id || req.ToolCallID == "" || req.ToolCallID == "c1" || req.Name != "memory_append" || req.Text != "remember the cat" || req.Arguments != `{"text":"remember the cat"}` {
 		t.Fatalf("approval event: %+v", req)
 	}
 	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "other", Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: strings.Repeat("x", 20000), Approve: true}); err != nil {
-		t.Fatal(err)
-	}
 	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "c1", Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "c1", Approve: false}); err != nil {
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: strings.Repeat("x", 20000), Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: req.ToolCallID, Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: req.ToolCallID, Approve: false}); err != nil {
 		t.Fatal(err)
 	}
 	var outputs []string
@@ -126,6 +129,9 @@ func TestWSApprovalReply(t *testing.T) {
 			t.Fatal(err)
 		}
 		if e.Type == "tool_output" {
+			if e.ToolCallID != "c1" {
+				t.Fatalf("tool output id %q", e.ToolCallID)
+			}
 			outputs = append(outputs, e.Text)
 		}
 		if e.Type == "turn_done" {
@@ -138,6 +144,22 @@ func TestWSApprovalReply(t *testing.T) {
 	mem, err := ag.Brain.Memory()
 	if err != nil || !strings.Contains(mem, "remember the cat") {
 		t.Fatalf("memory: %q %v", mem, err)
+	}
+	msgs, err := ag.Store.Messages(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toolMsgs int
+	for _, m := range msgs {
+		if m.Role == "tool" {
+			toolMsgs++
+			if m.ToolCallID != "c1" || !strings.HasPrefix(m.Text, "appended") {
+				t.Fatalf("stored tool message: %+v", m)
+			}
+		}
+	}
+	if toolMsgs != 1 {
+		t.Fatalf("stored tool messages: %d", toolMsgs)
 	}
 }
 
@@ -176,13 +198,16 @@ func TestWSDisconnectCancelsApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := readUntil(t, ctx, conn, "approval_required")
-	if req.ToolCallID != "c1" {
+	if req.ToolCallID == "" || req.ToolCallID == "c1" {
 		t.Fatalf("approval event: %+v", req)
 	}
 	conn.CloseNow()
 	time.Sleep(500 * time.Millisecond)
-	if ag.Approvals.Reply("c1", true) {
+	if ag.Approvals.Reply(req.ToolCallID, true) {
 		t.Fatal("approval still pending after disconnect")
+	}
+	if ag.Approvals.Reply("c1", true) {
+		t.Fatal("raw call id accepted after disconnect")
 	}
 	if l.callCount() != 1 {
 		t.Fatalf("llm called %d times, want 1", l.callCount())
