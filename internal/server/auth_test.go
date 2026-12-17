@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -55,6 +56,7 @@ func TestAuthRejectsUnauthenticated(t *testing.T) {
 		{http.MethodGet, "/api/sessions"},
 		{http.MethodPost, "/api/sessions"},
 		{http.MethodGet, "/ws"},
+		{http.MethodGet, "/api/auth/login"},
 		{http.MethodGet, "/api/auth/me"},
 		{http.MethodPost, "/api/auth/logout"},
 	}
@@ -103,6 +105,28 @@ func TestAuthLoginWrongToken(t *testing.T) {
 	}
 	if len(resp.Cookies()) != 0 {
 		t.Fatalf("cookies %v", resp.Cookies())
+	}
+}
+
+func TestAuthLoginRespectsContextCancellation(t *testing.T) {
+	srv := &Server{AccessToken: testAccessToken, SessionKey: testSessionKey}
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"token":"wrong-token"}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.authLogin(rec, req)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(400 * time.Millisecond):
+		t.Fatal("handler did not respect context cancellation")
+	}
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d", rec.Code)
 	}
 }
 
