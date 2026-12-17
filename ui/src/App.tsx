@@ -184,8 +184,6 @@ export function App() {
         {page === "crons" && <Crons crons={[]} setEnabled={() => {}} />}
         {page === "settings" && (
           <Settings
-            snap={{ providers: [], fallback: "", policies: {}, containers: [] }}
-            setPolicy={() => {}}
             flavour={theme.flavour}
             setFlavour={theme.setFlavour}
             dark={theme.dark}
