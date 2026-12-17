@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +71,19 @@ func parseOrigins(list string) []string {
 		}
 	}
 	return out
+}
+
+func sessionKey(masterKey []byte, accessToken string) []byte {
+	h := sha256.New()
+	h.Write([]byte("jammy-session-v1:"))
+	var n [8]byte
+	binary.BigEndian.PutUint64(n[:], uint64(len(masterKey)))
+	h.Write(n[:])
+	h.Write(masterKey)
+	binary.BigEndian.PutUint64(n[:], uint64(len(accessToken)))
+	h.Write(n[:])
+	h.Write([]byte(accessToken))
+	return h.Sum(nil)
 }
 
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
@@ -143,7 +157,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer llmClient.Close()
-	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
 	brain := &agent.Brain{Dir: cfgEnv.DataDir}
 	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: brain, Approvals: agent.NewApprovals()}
 	if cfgEnv.SearxngURL != "" {
@@ -162,7 +175,7 @@ func main() {
 		Hub:             server.NewHub(),
 		Origins:         parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
 		AccessToken:     cfgEnv.AccessToken,
-		SessionKey:      sessionKey[:],
+		SessionKey:      sessionKey(cfgEnv.MasterKey, cfgEnv.AccessToken),
 		WorkspaceHealth: exec.Health,
 		SearxngURL:      cfgEnv.SearxngURL,
 		BrowserCDP:      cfgEnv.BrowserCDP,
