@@ -33,6 +33,9 @@ func validateMCPURL(raw string) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("url must be an http(s) URL")
 	}
+	if u.User != nil {
+		return errors.New("url must not include credentials")
+	}
 	return nil
 }
 
@@ -132,9 +135,11 @@ func (s *Server) putMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.configMu.Lock()
 	next := *s.Config.Load()
 	next.MCPServers = cloneMCPServers(servers)
 	s.Config.Store(&next)
+	s.configMu.Unlock()
 	out := make([]mcpServerJSON, len(next.MCPServers))
 	for i, srv := range next.MCPServers {
 		out[i] = mcpServerJSON{Name: srv.Name, URL: srv.URL}

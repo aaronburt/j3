@@ -62,23 +62,33 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 }
 
 type Client struct {
-	mu      sync.RWMutex
-	b       *bifrost.Bifrost
-	cfg     *config.Holder
-	servers []config.MCPServer
-	syncMu  sync.Mutex
-	applied map[string]config.Provider
+	mu       sync.RWMutex
+	reloadMu sync.Mutex
+	b        *bifrost.Bifrost
+	cfg      *config.Holder
+	servers  []config.MCPServer
+	lifeCtx  context.Context
+	cancel   context.CancelFunc
+	closed   bool
+	syncMu   sync.Mutex
+	applied  map[string]config.Provider
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lifeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	servers := cloneServers(cfg.Load().MCPServers)
-	b, err := initBifrost(ctx, cfg, servers)
+	b, err := initBifrost(lifeCtx, cfg, servers)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	c := &Client{b: b, cfg: cfg, servers: servers, applied: map[string]config.Provider{}}
+	c := &Client{b: b, cfg: cfg, servers: servers, lifeCtx: lifeCtx, cancel: cancel, applied: map[string]config.Provider{}}
 	active, err := b.GetConfiguredProviders()
 	if err != nil {
+		cancel()
 		b.Shutdown()
 		return nil, err
 	}
@@ -109,7 +119,7 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.b == nil {
+	if c.closed || c.b == nil {
 		return errors.New("llm client is closed")
 	}
 	for name, prov := range next.Providers {
@@ -134,14 +144,24 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 		delete(c.applied, name)
 	}
 	return nil
-}
 
 func (c *Client) Close() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.b != nil {
-		c.b.Shutdown()
-		c.b = nil
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	cancel := c.cancel
+	old := c.b
+	c.b = nil
+	c.servers = nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if old != nil {
+		old.Shutdown()
 	}
 }
 
@@ -211,7 +231,7 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 	if len(tools) > 0 {
 		req.Params = &schemas.ChatParameters{Tools: tools}
 	}
-	b, _, release, err := c.acquire(ctx)
+	b, _, release, err := c.acquire()
 	if err != nil {
 		return Turn{}, err
 	}

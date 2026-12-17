@@ -159,6 +159,10 @@ type MCPToolset interface {
 	ExecuteMCPTool(ctx context.Context, name, arguments string) (string, error)
 }
 
+type MCPToolResolver interface {
+	MCPServerForTool(ctx context.Context, name string) (string, bool)
+}
+
 func (a *Agent) toolDefs(ctx context.Context) []schemas.ChatTool {
 	tools := a.ToolDefs()
 	if mcp, ok := a.LLM.(MCPToolset); ok {
@@ -186,10 +190,6 @@ func (a *Agent) runMCPTool(ctx context.Context, name, arguments string) (string,
 	if !ok {
 		return "", false
 	}
-	server, ok := a.mcpToolServer(name)
-	if !ok {
-		return "", false
-	}
 	found := false
 	for _, def := range mcp.MCPTools(ctx) {
 		if def.Function != nil && def.Function.Name == name {
@@ -198,6 +198,16 @@ func (a *Agent) runMCPTool(ctx context.Context, name, arguments string) (string,
 		}
 	}
 	if !found {
+		return "", false
+	}
+	server, ok := "", false
+	if resolver, has := a.LLM.(MCPToolResolver); has {
+		server, ok = resolver.MCPServerForTool(ctx, name)
+	}
+	if !ok {
+		server, ok = a.mcpToolServer(name)
+	}
+	if !ok {
 		return "", false
 	}
 	out, err := mcp.ExecuteMCPTool(ctx, name, arguments)
