@@ -89,9 +89,46 @@ func (s *Store) SetCompaction(ctx context.Context, id, summary string, beforeID 
 	return err
 }
 
+func (s *Store) UpdateSession(ctx context.Context, id string, title, provider, model *string) error {
+	var titleArg, providerArg, modelArg any
+	if title != nil {
+		titleArg = *title
+	}
+	if provider != nil {
+		providerArg = *provider
+	}
+	if model != nil {
+		modelArg = *model
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET title = COALESCE(?, title), provider = COALESCE(?, provider), model = COALESCE(?, model), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		titleArg, providerArg, modelArg, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
-	return err
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) AddMessage(ctx context.Context, m Message) (int64, error) {
@@ -147,6 +184,32 @@ func (s *Store) SessionCost(ctx context.Context, sessionID string) (tokensIn, to
 		`SELECT COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost_usd), 0) FROM messages WHERE session_id = ?`,
 		sessionID).Scan(&tokensIn, &tokensOut, &costUSD)
 	return
+}
+
+type SessionCostTotals struct {
+	TokensIn  int
+	TokensOut int
+	CostUSD   float64
+}
+
+func (s *Store) SessionCosts(ctx context.Context) (map[string]SessionCostTotals, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT session_id, COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost_usd), 0)
+		 FROM messages GROUP BY session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]SessionCostTotals{}
+	for rows.Next() {
+		var id string
+		var t SessionCostTotals
+		if err := rows.Scan(&id, &t.TokensIn, &t.TokensOut, &t.CostUSD); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) SearchMessages(ctx context.Context, query string, limit int) ([]SearchHit, error) {

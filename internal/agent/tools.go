@@ -29,7 +29,7 @@ var _ Workspace = (*execclient.Client)(nil)
 
 type tool struct {
 	def schemas.ChatTool
-	run func(ctx context.Context, w Workspace, args json.RawMessage, cwd string) (string, error)
+	run func(ctx context.Context, a *Agent, args json.RawMessage, cwd string) (string, error)
 }
 
 func Truncate(s string) string {
@@ -92,40 +92,156 @@ var toolTable = map[string]tool{
 			schemas.KV("max_results", integer("Maximum matches"))),
 		run: fileSearch,
 	},
+	"memory_read": {
+		def: def("memory_read", "Read MEMORY.md, your persistent notes across sessions.", nil),
+		run: memoryRead,
+	},
+	"memory_append": {
+		def: def("memory_append", "Append text to MEMORY.md, your persistent notes across sessions.", []string{"text"},
+			schemas.KV("text", str("Text to append"))),
+		run: memoryAppend,
+	},
+	"memory_replace": {
+		def: def("memory_replace", "Replace one exact, unique occurrence of old_text in MEMORY.md with new_text.", []string{"old_text", "new_text"},
+			schemas.KV("old_text", str("Exact text to replace; must match once")),
+			schemas.KV("new_text", str("Replacement text"))),
+		run: memoryReplace,
+	},
+	"skill_load": {
+		def: def("skill_load", "Load a skill's full instructions by name.", []string{"name"},
+			schemas.KV("name", str("Skill name"))),
+		run: skillLoad,
+	},
+	"skill_save": {
+		def: def("skill_save", "Create or update a skill with a name, short description and full Markdown body.", []string{"name", "description", "body"},
+			schemas.KV("name", str("Skill name: lowercase letters, digits and hyphens")),
+			schemas.KV("description", str("One-line description, up to 200 characters")),
+			schemas.KV("body", str("Full skill instructions in Markdown"))),
+		run: skillSave,
+	},
+	"session_search": {
+		def: def("session_search", "Search message text across all sessions and return matching message snippets.", []string{"query"},
+			schemas.KV("query", str("Phrase to search for")),
+			schemas.KV("limit", integer("Maximum results, default 10, max 20"))),
+		run: sessionSearch,
+	},
+	"web_search": {
+		def: def("web_search", "Search the web and return result titles, URLs and snippets.", []string{"query"},
+			schemas.KV("query", str("Search query")),
+			schemas.KV("count", integer("Number of results, default 5, max 10"))),
+		run: webSearch,
+	},
+	"web_fetch": {
+		def: def("web_fetch", "Fetch a web page and return its readable text wrapped as untrusted web content.", []string{"url"},
+			schemas.KV("url", str("Absolute http or https URL"))),
+		run: webFetch,
+	},
 }
 
-var toolOrder = []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search"}
+var toolOrder = []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search", "memory_read", "memory_append", "memory_replace", "skill_load", "skill_save", "session_search", "web_search", "web_fetch"}
 
-func ToolDefs() []schemas.ChatTool {
-	out := make([]schemas.ChatTool, len(toolOrder))
-	for i, name := range toolOrder {
-		out[i] = toolTable[name].def
+func (a *Agent) ToolDefs() []schemas.ChatTool {
+	out := make([]schemas.ChatTool, 0, len(toolOrder))
+	for _, name := range toolOrder {
+		if name == "web_search" && a.Search == nil {
+			continue
+		}
+		if name == "web_fetch" && a.Fetch == nil {
+			continue
+		}
+		out = append(out, toolTable[name].def)
 	}
 	return out
 }
 
-func RunTool(ctx context.Context, w Workspace, name, arguments, cwd string) string {
+type MCPToolset interface {
+	MCPTools(ctx context.Context) []schemas.ChatTool
+	ExecuteMCPTool(ctx context.Context, name, arguments string) (string, error)
+}
+
+type MCPToolResolver interface {
+	MCPServerForTool(ctx context.Context, name string) (string, bool)
+}
+
+func (a *Agent) toolDefs(ctx context.Context) []schemas.ChatTool {
+	tools := a.ToolDefs()
+	if mcp, ok := a.LLM.(MCPToolset); ok {
+		tools = append(tools, mcp.MCPTools(ctx)...)
+	}
+	return tools
+}
+
+func (a *Agent) mcpToolServer(name string) (string, bool) {
+	if a.Config == nil {
+		return "", false
+	}
+	best := ""
+	for _, s := range a.Config.Load().MCPServers {
+		prefix := "mcp_" + s.Name + "_"
+		if len(name) > len(prefix) && strings.HasPrefix(name, prefix) && len(s.Name) > len(best) {
+			best = s.Name
+		}
+	}
+	return best, best != ""
+}
+
+func (a *Agent) runMCPTool(ctx context.Context, name, arguments string) (string, bool) {
+	mcp, ok := a.LLM.(MCPToolset)
+	if !ok {
+		return "", false
+	}
+	found := false
+	for _, def := range mcp.MCPTools(ctx) {
+		if def.Function != nil && def.Function.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", false
+	}
+	server, ok := "", false
+	if resolver, has := a.LLM.(MCPToolResolver); has {
+		server, ok = resolver.MCPServerForTool(ctx, name)
+	}
+	if !ok {
+		server, ok = a.mcpToolServer(name)
+	}
+	if !ok {
+		return "", false
+	}
+	out, err := mcp.ExecuteMCPTool(ctx, name, arguments)
+	if err != nil {
+		return "error: " + Truncate(err.Error()), true
+	}
+	return "[mcp:" + server + "]\n" + Truncate(out), true
+}
+
+func (a *Agent) RunTool(ctx context.Context, name, arguments, cwd string) string {
 	t, ok := toolTable[name]
 	if !ok {
+		if out, ok := a.runMCPTool(ctx, name, arguments); ok {
+			return out
+		}
 		return "error: unknown tool " + name
 	}
-	out, err := t.run(ctx, w, json.RawMessage(arguments), cwd)
+	out, err := t.run(ctx, a, json.RawMessage(arguments), cwd)
 	if err != nil {
 		return "error: " + err.Error()
 	}
 	return out
 }
 
-func shellExec(ctx context.Context, w Workspace, raw json.RawMessage, cwd string) (string, error) {
-	var a struct {
+func shellExec(ctx context.Context, a *Agent, raw json.RawMessage, cwd string) (string, error) {
+	var in struct {
 		Command    string `json:"command"`
 		TimeoutSec int    `json:"timeout_sec"`
 	}
-	if err := json.Unmarshal(raw, &a); err != nil {
+	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
 	}
 	var out strings.Builder
-	final, err := w.ExecStream(ctx, ipc.ExecRequest{Command: a.Command, Cwd: cwd, TimeoutSec: a.TimeoutSec}, func(c ipc.ExecChunk) {
+	final, err := a.Workspace.ExecStream(ctx, ipc.ExecRequest{Command: in.Command, Cwd: cwd, TimeoutSec: in.TimeoutSec}, func(c ipc.ExecChunk) {
 		out.WriteString(c.Data)
 	})
 	if err != nil {
@@ -148,12 +264,12 @@ func shellExec(ctx context.Context, w Workspace, raw json.RawMessage, cwd string
 	return text, nil
 }
 
-func fileRead(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+func fileRead(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var req ipc.FileReadRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return "", err
 	}
-	resp, err := w.FileRead(ctx, req)
+	resp, err := a.Workspace.FileRead(ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -163,35 +279,35 @@ func fileRead(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (
 	return Truncate(resp.Content) + fmt.Sprintf("\n[%d lines total]", resp.TotalLines), nil
 }
 
-func fileWrite(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+func fileWrite(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var req ipc.FileWriteRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return "", err
 	}
 	req.CreateDirs = true
-	if err := w.FileWrite(ctx, req); err != nil {
+	if err := a.Workspace.FileWrite(ctx, req); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("wrote %d bytes to %s", len(req.Content), req.Path), nil
 }
 
-func filePatch(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+func filePatch(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var req ipc.FilePatchRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return "", err
 	}
-	if err := w.FilePatch(ctx, req); err != nil {
+	if err := a.Workspace.FilePatch(ctx, req); err != nil {
 		return "", err
 	}
 	return "patched " + req.Path, nil
 }
 
-func fileSearch(ctx context.Context, w Workspace, raw json.RawMessage, _ string) (string, error) {
+func fileSearch(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var req ipc.FileSearchRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return "", err
 	}
-	resp, err := w.FileSearch(ctx, req)
+	resp, err := a.Workspace.FileSearch(ctx, req)
 	if err != nil {
 		return "", err
 	}

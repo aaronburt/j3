@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/maximhq/bifrost/core/schemas"
 
@@ -79,7 +80,8 @@ func setup(t *testing.T, l LLM) (*Agent, *fakeWorkspace) {
 	ws := &fakeWorkspace{files: map[string]string{}}
 	return &Agent{
 		Store: st, LLM: l, Workspace: ws,
-		Config: config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Config:    config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Approvals: NewApprovals(),
 	}, ws
 }
 
@@ -138,14 +140,13 @@ func TestToolLoopPersistsAndReplays(t *testing.T) {
 
 func TestToolErrorsAreReturnedToModel(t *testing.T) {
 	a, _ := setup(t, &scriptedLLM{})
-	ws := a.Workspace
-	if got := RunTool(context.Background(), ws, "nope", "{}", "/workspace"); !strings.HasPrefix(got, "error:") {
+	if got := a.RunTool(context.Background(), "nope", "{}", "/workspace"); !strings.HasPrefix(got, "error:") {
 		t.Error(got)
 	}
-	if got := RunTool(context.Background(), ws, "file_read", `{bad`, "/workspace"); !strings.HasPrefix(got, "error:") {
+	if got := a.RunTool(context.Background(), "file_read", `{bad`, "/workspace"); !strings.HasPrefix(got, "error:") {
 		t.Error(got)
 	}
-	if got := RunTool(context.Background(), ws, "file_read", `{"path":"/missing"}`, "/workspace"); !strings.Contains(got, "no such file") {
+	if got := a.RunTool(context.Background(), "file_read", `{"path":"/missing"}`, "/workspace"); !strings.Contains(got, "no such file") {
 		t.Error(got)
 	}
 }
@@ -224,8 +225,111 @@ func TestTruncate(t *testing.T) {
 	}
 }
 
+func titledSession(t *testing.T, a *Agent, id, title string) {
+	t.Helper()
+	if err := a.Store.CreateSession(context.Background(), store.Session{ID: id, Title: title, Provider: "p", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAutoTitleFirstPromptRenames(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{turns: []llm.Turn{{Text: "hello"}}})
+	titledSession(t, a, "auto", "New session")
+	var events []Event
+	if err := a.Run(context.Background(), "auto", "  first   prompt  ", func(e Event) { events = append(events, e) }); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := a.Store.GetSession(context.Background(), "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Title != "first prompt" {
+		t.Fatalf("title %q", sess.Title)
+	}
+	found := false
+	for _, e := range events {
+		if e.Type == "session_updated" {
+			if e.SessionID != "auto" || e.Text != "first prompt" {
+				t.Fatalf("bad event %+v", e)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing session_updated event")
+	}
+}
+
+func TestAutoTitleSecondPromptDoesNotRename(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{turns: []llm.Turn{{Text: "one"}, {Text: "two"}}})
+	titledSession(t, a, "auto", "New session")
+	if err := a.Run(context.Background(), "auto", "first prompt", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "auto", "second prompt", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := a.Store.GetSession(context.Background(), "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Title != "first prompt" {
+		t.Fatalf("title %q", sess.Title)
+	}
+}
+
+func TestAutoTitleKeepsUserTitle(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{turns: []llm.Turn{{Text: "hello"}}})
+	titledSession(t, a, "named", "My chat")
+	var events []Event
+	if err := a.Run(context.Background(), "named", "first prompt", func(e Event) { events = append(events, e) }); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := a.Store.GetSession(context.Background(), "named")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Title != "My chat" {
+		t.Fatalf("title %q", sess.Title)
+	}
+	for _, e := range events {
+		if e.Type == "session_updated" {
+			t.Fatalf("unexpected event %+v", e)
+		}
+	}
+}
+
+func TestAutoTitleFormatting(t *testing.T) {
+	multibyte := strings.Repeat("é", 70)
+	cases := []struct {
+		name   string
+		prompt string
+		want   string
+	}{
+		{"multiline", "line one\nline two\r\n\tline three", "line one line two line three"},
+		{"long ascii", strings.Repeat("a", 80), strings.Repeat("a", 60)},
+		{"long multibyte", multibyte, strings.Repeat("é", 60)},
+		{"exactly sixty", strings.Repeat("b", 60), strings.Repeat("b", 60)},
+		{"whitespace only", " \n\t ", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := autoTitle(tc.prompt)
+			if got != tc.want {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Fatalf("invalid utf8 %q", got)
+			}
+			if n := utf8.RuneCountInString(got); n > autoTitleRunes {
+				t.Fatalf("%d runes", n)
+			}
+		})
+	}
+}
+
 func TestToolDefsMarshal(t *testing.T) {
-	b, err := json.Marshal(ToolDefs())
+	b, err := json.Marshal((&Agent{}).ToolDefs())
 	if err != nil || !strings.Contains(string(b), `"shell_exec"`) {
 		t.Fatalf("%v %s", err, b)
 	}

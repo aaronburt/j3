@@ -14,10 +14,11 @@ type daemon struct {
 	started time.Time
 	mu      sync.Mutex
 	running map[int]struct{}
+	ptys    *ptyRegistry
 }
 
 func newDaemon() *daemon {
-	return &daemon{started: time.Now(), running: map[int]struct{}{}}
+	return &daemon{started: time.Now(), running: map[int]struct{}{}, ptys: newPTYRegistry(defaultPTYDir())}
 }
 
 func (d *daemon) routes() http.Handler {
@@ -28,6 +29,7 @@ func (d *daemon) routes() http.Handler {
 	mux.HandleFunc("POST /fs/write", d.fsWrite)
 	mux.HandleFunc("POST /fs/patch", d.fsPatch)
 	mux.HandleFunc("POST /fs/search", d.fsSearch)
+	mux.HandleFunc("GET /pty/{id}", d.pty)
 	return mux
 }
 
@@ -41,6 +43,7 @@ func (d *daemon) health(w http.ResponseWriter, r *http.Request) {
 		Status:        "ok",
 		UptimeSec:     int64(time.Since(d.started).Seconds()),
 		DiskFreeBytes: free,
+		ActivePTYs:    d.ptys.count(),
 	})
 }
 
@@ -57,10 +60,11 @@ func (d *daemon) track(pgid int) func() {
 
 func (d *daemon) killAll() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	for pgid := range d.running {
 		syscall.Kill(-pgid, syscall.SIGKILL)
 	}
+	d.mu.Unlock()
+	d.ptys.killAll()
 }
 
 const maxBodyBytes = 64 << 20

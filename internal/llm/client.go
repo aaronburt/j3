@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -60,22 +62,109 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 }
 
 type Client struct {
-	b   *bifrost.Bifrost
-	cfg *config.Holder
+	mu       sync.RWMutex
+	reloadMu sync.Mutex
+	b        *bifrost.Bifrost
+	cfg      *config.Holder
+	servers  []config.MCPServer
+	lifeCtx  context.Context
+	cancel   context.CancelFunc
+	closed   bool
+	syncMu   sync.Mutex
+	applied  map[string]config.Provider
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
-	b, err := bifrost.Init(ctx, schemas.BifrostConfig{
-		Account: &account{cfg: cfg},
-		Logger:  bifrost.NewDefaultLogger(schemas.LogLevelWarn),
-	})
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lifeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	servers := cloneServers(cfg.Load().MCPServers)
+	b, err := initBifrost(lifeCtx, cfg, servers)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	return &Client{b: b, cfg: cfg}, nil
+	c := &Client{b: b, cfg: cfg, servers: servers, lifeCtx: lifeCtx, cancel: cancel, applied: map[string]config.Provider{}}
+	active, err := b.GetConfiguredProviders()
+	if err != nil {
+		cancel()
+		b.Shutdown()
+		return nil, err
+	}
+	rc := cfg.Load()
+	for _, p := range active {
+		if prov, ok := rc.Providers[string(p)]; ok {
+			c.applied[string(p)] = cloneProvider(prov)
+		}
+	}
+	return c, nil
 }
 
-func (c *Client) Close() { c.b.Shutdown() }
+func cloneProvider(p config.Provider) config.Provider {
+	p.Models = append([]string(nil), p.Models...)
+	return p
+}
+
+func sameProvider(a, b config.Provider) bool {
+	return a.Name == b.Name && a.APIKey == b.APIKey && a.BaseURL == b.BaseURL &&
+		slices.Equal(a.Models, b.Models)
+}
+
+func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
+	c.syncMu.Lock()
+	defer c.syncMu.Unlock()
+	if next == nil {
+		return errors.New("runtime config is nil")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.b == nil {
+		return errors.New("llm client is closed")
+	}
+	for name, prov := range next.Providers {
+		if cur, ok := c.applied[name]; ok && sameProvider(cur, prov) {
+			continue
+		}
+		if !schemas.IsKnownProvider(name) {
+			continue
+		}
+		if err := c.b.UpdateProvider(schemas.ModelProvider(name)); err != nil {
+			return fmt.Errorf("sync provider %s: %w", name, err)
+		}
+		c.applied[name] = cloneProvider(prov)
+	}
+	for name := range c.applied {
+		if _, ok := next.Providers[name]; ok {
+			continue
+		}
+		if err := c.b.RemoveProvider(schemas.ModelProvider(name)); err != nil {
+			return fmt.Errorf("remove provider %s: %w", name, err)
+		}
+		delete(c.applied, name)
+	}
+	return nil
+}
+
+func (c *Client) Close() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	cancel := c.cancel
+	old := c.b
+	c.b = nil
+	c.servers = nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if old != nil {
+		old.Shutdown()
+	}
+}
 
 type ToolCall struct {
 	ID        string
@@ -122,9 +211,16 @@ func (c *Client) fallbacks() []schemas.Fallback {
 	return out
 }
 
-func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
-	prov, ok := c.cfg.Load().Providers[provider]
+func cost(rc *config.RuntimeConfig, provider, model string, in, out int) float64 {
+	p, ok := rc.Prices[provider+"/"+model]
 	if !ok {
+		return 0
+	}
+	return float64(in)*p.InUSDPerMTok/1e6 + float64(out)*p.OutUSDPerMTok/1e6
+}
+
+func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
+	if _, ok := c.cfg.Load().Providers[provider]; !ok {
 		return Turn{}, fmt.Errorf("provider %q is not configured", provider)
 	}
 	req := &schemas.BifrostChatRequest{
@@ -136,13 +232,20 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 	if len(tools) > 0 {
 		req.Params = &schemas.ChatParameters{Tools: tools}
 	}
+	b, _, release, err := c.acquire()
+	if err != nil {
+		return Turn{}, err
+	}
+	defer release()
 	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
-	stream, berr := c.b.ChatCompletionStreamRequest(bctx, req)
+	stream, berr := b.ChatCompletionStreamRequest(bctx, req)
 	if berr != nil {
 		return Turn{}, bifrostError(berr)
 	}
 
 	var turn Turn
+	var reportedCost float64
+	servedProvider, servedModel := provider, model
 	var text strings.Builder
 	calls := map[uint16]*ToolCall{}
 	for chunk := range stream {
@@ -153,9 +256,20 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 		if resp == nil {
 			continue
 		}
+		if p := resp.ExtraFields.RoutingInfo.Provider; p != "" {
+			servedProvider = string(p)
+		}
+		if resp.Model != "" {
+			servedModel = resp.Model
+		} else if m := resp.ExtraFields.RoutingInfo.Model; m != "" {
+			servedModel = m
+		}
 		if resp.Usage != nil {
 			turn.TokensIn = resp.Usage.PromptTokens
 			turn.TokensOut = resp.Usage.CompletionTokens
+			if resp.Usage.Cost != nil && resp.Usage.Cost.TotalCost > 0 {
+				reportedCost = resp.Usage.Cost.TotalCost
+			}
 		}
 		for _, choice := range resp.Choices {
 			delta := choice.ChatStreamResponseChoice
@@ -199,7 +313,11 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 		}
 		turn.ToolCalls = append(turn.ToolCalls, *tc)
 	}
-	turn.CostUSD = float64(turn.TokensIn)*prov.InputUSDPerMTok/1e6 + float64(turn.TokensOut)*prov.OutputUSDPerMTok/1e6
+	if reportedCost > 0 {
+		turn.CostUSD = reportedCost
+	} else {
+		turn.CostUSD = cost(c.cfg.Load(), servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
+	}
 	return turn, nil
 }
 
