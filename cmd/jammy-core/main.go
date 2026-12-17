@@ -19,6 +19,7 @@ import (
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/cron"
 	"github.com/aaronburt/j3/internal/execclient"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
@@ -176,6 +177,11 @@ func main() {
 			srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
 		}
 	}
+	scheduler := cron.New(db, srv.Agent, runtime, srv.Hub.Publish)
+	if err := scheduler.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
+	defer scheduler.Stop()
 	egress := &http.Server{
 		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
 		Handler: &proxy.Proxy{
