@@ -251,8 +251,8 @@ Complete every checkbox and pass the phase's gate before committing; then reset 
 - [ ] Gate → `git commit -m "feat: phase 1 sandbox bridge, SSRF-safe egress proxy, 2-container compose"` → reset.
 
 **Phase 2A — Config & store**
-- [ ] `internal/config/` (AES-256-GCM, atomic runtime config).
-- [ ] `internal/store/` (WAL, migrations, sessions/messages, FTS5 triggers, egress, settings, crons) with tests.
+- [x] `internal/config/` (AES-256-GCM, atomic runtime config).
+- [x] `internal/store/` (WAL, migrations, sessions/messages, FTS5 triggers, egress, settings, crons) with tests.
 - [ ] Gate → `git commit -m "feat: phase 2a config, crypto, sqlite store"` → reset.
 
 **Phase 2B — LLM layer & agent loop**
