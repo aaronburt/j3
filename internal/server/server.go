@@ -14,16 +14,19 @@ import (
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/ipc"
 	"github.com/aaronburt/j3/internal/store"
 )
 
 type Server struct {
-	Store       *store.Store
-	Agent       *agent.Agent
-	Config      *config.Holder
-	Origins     []string
-	AccessToken string
-	SessionKey  []byte
+	Store           *store.Store
+	Agent           *agent.Agent
+	Config          *config.Holder
+	Cipher          *config.Cipher
+	WorkspaceHealth func(ctx context.Context) (ipc.HealthResponse, error)
+	Origins         []string
+	AccessToken     string
+	SessionKey      []byte
 }
 
 type clientMessage struct {
@@ -60,6 +63,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
+	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
+	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }
