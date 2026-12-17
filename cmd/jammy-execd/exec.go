@@ -1,0 +1,216 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/aaronburt/j3/internal/ipc"
+)
+
+const (
+	outputDir      = "/tmp/jammy-outputs"
+	maxStreamBytes = 1 << 20
+	readBufBytes   = 32 << 10
+	defaultCwd     = "/workspace"
+)
+
+type execStream struct {
+	mu      sync.Mutex
+	enc     *json.Encoder
+	flusher http.Flusher
+	log     *os.File
+	sent    int
+	dropped bool
+}
+
+func (s *execStream) emit(stream string, p []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.log.Write(p)
+	if s.sent >= maxStreamBytes {
+		s.dropped = true
+		return
+	}
+	room := maxStreamBytes - s.sent
+	if len(p) > room {
+		p = p[:room]
+		s.dropped = true
+	}
+	s.sent += len(p)
+	s.enc.Encode(ipc.ExecChunk{Stream: stream, Data: string(p)})
+	s.flusher.Flush()
+}
+
+func (s *execStream) final(chunk ipc.ExecChunk) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	chunk.Truncated = s.dropped
+	chunk.LogPath = s.log.Name()
+	s.enc.Encode(chunk)
+	s.flusher.Flush()
+}
+
+func newExecID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
+	var req ipc.ExecRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Command) == "" {
+		writeJSON(w, http.StatusBadRequest, ipc.ErrorResponse{Error: "command is required"})
+		return
+	}
+	timeout := req.TimeoutSec
+	if timeout <= 0 {
+		timeout = ipc.DefaultTimeoutSec
+	}
+	timeout = min(timeout, ipc.MaxTimeoutSec)
+	cwd := req.Cwd
+	if cwd == "" {
+		cwd = defaultCwd
+	}
+
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
+		return
+	}
+	id := newExecID()
+	logFile, err := os.Create(filepath.Join(outputDir, id+".log"))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
+		return
+	}
+	defer logFile.Close()
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: "streaming unsupported"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	out := &execStream{enc: json.NewEncoder(w), flusher: flusher, log: logFile}
+
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Second)
+	defer cancel()
+
+	cmd := exec.Command("bash", "-lc", req.Command)
+	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), "JAMMY_EXEC_ID="+id)
+	for k, v := range req.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		out.final(ipc.ExecChunk{Stream: ipc.StreamError, Data: err.Error()})
+		return
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		out.final(ipc.ExecChunk{Stream: ipc.StreamError, Data: err.Error()})
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		out.final(ipc.ExecChunk{Stream: ipc.StreamError, Data: err.Error()})
+		return
+	}
+	pgid := cmd.Process.Pid
+	untrack := d.track(pgid)
+	defer untrack()
+
+	var readers sync.WaitGroup
+	pump := func(name string, rd interface{ Read([]byte) (int, error) }) {
+		defer readers.Done()
+		buf := make([]byte, readBufBytes)
+		for {
+			n, err := rd.Read(buf)
+			if n > 0 {
+				out.emit(name, buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+	readers.Add(2)
+	go pump(ipc.StreamStdout, stdout)
+	go pump(ipc.StreamStderr, stderr)
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			killExec(pgid, id)
+		case <-done:
+		}
+	}()
+
+	readers.Wait()
+	waitErr := cmd.Wait()
+	close(done)
+
+	if ctx.Err() != nil {
+		msg := "timed out after " + strconv.Itoa(timeout) + "s"
+		if errors.Is(ctx.Err(), context.Canceled) {
+			msg = "cancelled"
+		}
+		out.final(ipc.ExecChunk{Stream: ipc.StreamError, Data: msg})
+		return
+	}
+	code := 0
+	if waitErr != nil {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			code = ee.ExitCode()
+		} else {
+			out.final(ipc.ExecChunk{Stream: ipc.StreamError, Data: waitErr.Error()})
+			return
+		}
+	}
+	out.final(ipc.ExecChunk{Stream: ipc.StreamExit, ExitCode: &code})
+}
+
+func killExec(pgid int, id string) {
+	syscall.Kill(-pgid, syscall.SIGKILL)
+	marker := []byte("JAMMY_EXEC_ID=" + id)
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	self := os.Getpid()
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		env, err := os.ReadFile("/proc/" + e.Name() + "/environ")
+		if err != nil {
+			continue
+		}
+		for _, kv := range bytes.Split(env, []byte{0}) {
+			if bytes.Equal(kv, marker) {
+				syscall.Kill(pid, syscall.SIGKILL)
+				break
+			}
+		}
+	}
+}
