@@ -65,14 +65,24 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	costs, err := s.Store.SessionCosts(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	out := make([]sessionJSON, len(list))
 	for i, x := range list {
-		sess, err := s.sessionResponse(r.Context(), x)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
+		c := costs[x.ID]
+		out[i] = sessionJSON{
+			ID:        x.ID,
+			Title:     x.Title,
+			Provider:  x.Provider,
+			Model:     x.Model,
+			TokensIn:  c.TokensIn,
+			TokensOut: c.TokensOut,
+			CostUSD:   c.CostUSD,
+			UpdatedAt: x.UpdatedAt,
 		}
-		out[i] = sess
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -122,21 +132,32 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if req.Title != nil && (strings.TrimSpace(*req.Title) == "" || utf8.RuneCountInString(*req.Title) > 200) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "title must be non-empty and at most 200 characters"})
-		return
+	var title, provider, model *string
+	if req.Title != nil {
+		t := strings.TrimSpace(*req.Title)
+		if t == "" || utf8.RuneCountInString(t) > 200 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "title must be non-empty and at most 200 characters"})
+			return
+		}
+		title = &t
 	}
 	if req.Provider != nil {
-		if _, ok := s.Config.Load().Providers[*req.Provider]; !ok {
+		p := strings.TrimSpace(*req.Provider)
+		if _, ok := s.Config.Load().Providers[p]; !ok {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown provider"})
 			return
 		}
+		provider = &p
 	}
-	if req.Model != nil && strings.TrimSpace(*req.Model) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model must be non-empty"})
-		return
+	if req.Model != nil {
+		m := strings.TrimSpace(*req.Model)
+		if m == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model must be non-empty"})
+			return
+		}
+		model = &m
 	}
-	if err := s.Store.UpdateSession(r.Context(), id, req.Title, req.Provider, req.Model); err != nil {
+	if err := s.Store.UpdateSession(r.Context(), id, title, provider, model); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
 			return
@@ -187,6 +208,11 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func isFTSSyntaxError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "fts5") && strings.Contains(msg, "syntax error")
+}
+
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
@@ -200,12 +226,19 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid limit"})
 			return
 		}
+		if n > 200 {
+			n = 200
+		}
 		limit = n
 	}
 	phrase := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
 	hits, err := s.Store.SearchMessages(r.Context(), phrase, limit)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search query"})
+		if isFTSSyntaxError(err) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search query"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	out := make([]searchHitJSON, len(hits))
