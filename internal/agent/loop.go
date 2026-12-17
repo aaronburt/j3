@@ -17,10 +17,12 @@ import (
 )
 
 const (
-	keepMessages       = 6
-	compactThreshold   = 0.75
-	defaultContextToks = 128000
-	systemPrompt       = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
+	keepMessages        = 6
+	compactThreshold    = 0.75
+	defaultContextToks  = 128000
+	autoTitleRunes      = 60
+	defaultSessionTitle = "New session"
+	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
 		"Use the tools to inspect, build and run things, and verify your work before reporting. " +
 		"Be concise and report what you ran and what happened."
 )
@@ -71,6 +73,15 @@ func messageText(m schemas.ChatMessage) string {
 		return *m.Content.ContentStr
 	}
 	return ""
+}
+
+func autoTitle(prompt string) string {
+	joined := strings.Join(strings.Fields(prompt), " ")
+	r := []rune(joined)
+	if len(r) > autoTitleRunes {
+		joined = string(r[:autoTitleRunes])
+	}
+	return joined
 }
 
 func (a *Agent) persist(ctx context.Context, sessionID string, m schemas.ChatMessage, turn llm.Turn) error {
@@ -194,6 +205,20 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 	}
 	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, opts.prompt), llm.Turn{}); err != nil {
 		return err
+	}
+	if sess.Title == defaultSessionTitle {
+		msgs, err := a.Store.Messages(ctx, sessionID, 0)
+		if err != nil {
+			return err
+		}
+		if len(msgs) == 1 {
+			if title := autoTitle(prompt); title != "" {
+				if err := a.Store.RenameSession(ctx, sessionID, title); err != nil {
+					return err
+				}
+				emit(Event{Type: "session_updated", SessionID: sessionID, Text: title})
+			}
+		}
 	}
 	tools := a.ToolDefs()
 
