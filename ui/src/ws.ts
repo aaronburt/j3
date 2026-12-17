@@ -34,6 +34,8 @@ export type ClientMessage =
   | { type: "pty_resize"; id: string; cols: number; rows: number }
   | { type: "pty_detach"; id: string };
 
+export type SocketStatus = "open" | "closed";
+
 const eventTypes = new Set<string>([
   "token_delta",
   "tool_start",
@@ -65,23 +67,35 @@ function isServerEvent(value: unknown): value is ServerEvent {
   return true;
 }
 
+async function probeAuth(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+    return res.status !== 401;
+  } catch {
+    return true;
+  }
+}
+
 export class Socket {
   private ws: WebSocket | null = null;
   private handlers = new Set<(event: ServerEvent) => void>();
-  private queue: ClientMessage[] = [];
+  private statusHandlers = new Set<(status: SocketStatus) => void>();
   private retry: number | undefined;
+  private attempts = 0;
   private closed = false;
+  private current: SocketStatus = "closed";
 
   constructor() {
     this.connect();
   }
 
+  get status(): SocketStatus {
+    return this.current;
+  }
+
   send(msg: ClientMessage): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(msg));
-      return;
-    }
-    this.queue.push(msg);
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify(msg));
   }
 
   onEvent(handler: (event: ServerEvent) => void): () => void {
@@ -91,14 +105,21 @@ export class Socket {
     };
   }
 
+  onStatus(handler: (status: SocketStatus) => void): () => void {
+    this.statusHandlers.add(handler);
+    return () => {
+      this.statusHandlers.delete(handler);
+    };
+  }
+
   close(): void {
     this.closed = true;
     if (this.retry !== undefined) {
       window.clearTimeout(this.retry);
       this.retry = undefined;
     }
-    this.queue = [];
     this.handlers.clear();
+    this.statusHandlers.clear();
     const ws = this.ws;
     this.ws = null;
     if (ws) {
@@ -110,14 +131,27 @@ export class Socket {
     }
   }
 
+  private emitStatus(status: SocketStatus): void {
+    if (this.current === status) return;
+    this.current = status;
+    for (const handler of this.statusHandlers) handler(status);
+  }
+
   private connect(): void {
     if (this.closed) return;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${scheme}//${location.host}/ws`);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`${scheme}//${location.host}/ws`);
+    } catch {
+      void this.handleClose();
+      return;
+    }
     this.ws = ws;
     ws.onopen = () => {
-      for (const msg of this.queue) ws.send(JSON.stringify(msg));
-      this.queue = [];
+      if (this.ws !== ws) return;
+      this.attempts = 0;
+      this.emitStatus("open");
     };
     ws.onmessage = (event) => {
       if (typeof event.data !== "string") return;
@@ -131,19 +165,37 @@ export class Socket {
       for (const handler of this.handlers) handler(value);
     };
     ws.onerror = () => {
-      ws.close();
+      try {
+        ws.close();
+      } catch {
+      }
     };
     ws.onclose = () => {
       if (this.ws === ws) this.ws = null;
-      this.scheduleReconnect();
+      void this.handleClose();
     };
+  }
+
+  private async handleClose(): Promise<void> {
+    if (this.closed) return;
+    this.emitStatus("closed");
+    const authed = await probeAuth();
+    if (this.closed) return;
+    if (!authed) {
+      this.close();
+      window.dispatchEvent(new Event("jammy:unauthorized"));
+      return;
+    }
+    this.scheduleReconnect();
   }
 
   private scheduleReconnect(): void {
     if (this.closed || this.retry !== undefined) return;
+    const delay = Math.min(1000 * 2 ** this.attempts, 30000);
+    this.attempts += 1;
     this.retry = window.setTimeout(() => {
       this.retry = undefined;
       this.connect();
-    }, 1000);
+    }, delay);
   }
 }
