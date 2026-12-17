@@ -63,6 +63,7 @@ func approvalServer(t *testing.T, l agent.LLM) (*httptest.Server, *agent.Agent) 
 		Store:       st,
 		Config:      cfg,
 		Agent:       ag,
+		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}
