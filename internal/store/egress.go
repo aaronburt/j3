@@ -13,6 +13,28 @@ type AuditEntry struct {
 	CreatedAt time.Time
 }
 
+type AllowEntry struct {
+	Domain  string
+	AddedBy string
+}
+
+func (s *Store) AllowEntries(ctx context.Context) ([]AllowEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT domain, added_by FROM egress_allowlist ORDER BY domain`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AllowEntry
+	for rows.Next() {
+		var e AllowEntry
+		if err := rows.Scan(&e.Domain, &e.AddedBy); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) AllowedDomains(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT domain FROM egress_allowlist ORDER BY domain`)
 	if err != nil {
