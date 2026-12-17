@@ -220,7 +220,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			}
 		}
 	}
-	tools := a.ToolDefs()
+	tools := a.toolDefs(ctx)
 
 	for step := 0; step < maxSteps; step++ {
 		hist, err := a.load(ctx, sess)

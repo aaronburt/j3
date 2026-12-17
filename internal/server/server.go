@@ -96,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/skills/{name}", s.getSkill)
 	mux.HandleFunc("PUT /api/skills/{name}", s.putSkill)
 	mux.HandleFunc("DELETE /api/skills/{name}", s.deleteSkill)
+	mux.HandleFunc("PUT /api/mcp", s.putMCP)
 	mux.HandleFunc("GET /ws", s.ws)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
