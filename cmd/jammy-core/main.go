@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/aaronburt/j3/internal/execclient"
+	"github.com/aaronburt/j3/internal/proxy"
+)
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func parseCIDRs(list string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range strings.Split(list, ",") {
+		p, err := netip.ParsePrefix(strings.TrimSpace(s))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+			ip := ap.Addr().Unmap()
+			for _, p := range blocked {
+				if p.Contains(ip) {
+					http.Error(w, "forbidden", http.StatusForbidden)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", "172.30.0.0/24"))
+	if err != nil {
+		log.Fatalf("JAMMY_INTERNAL_CIDR: %v", err)
+	}
+	exec := execclient.New(env("JAMMY_EXEC_SOCKET", "/run/jammy/execd.sock"))
+
+	allow := proxy.NewAllowlist(proxy.StarterDomains...)
+	egress := &http.Server{
+		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
+		Handler: &proxy.Proxy{
+			Allowlist: allow,
+			Audit: func(e proxy.Event) {
+				log.Printf("egress host=%s method=%s allowed=%t", e.Host, e.Method, e.Allowed)
+			},
+		},
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{"status": "ok"}
+		status := http.StatusOK
+		h, err := exec.Health(r.Context())
+		if err != nil {
+			resp["status"] = "degraded"
+			resp["workspace_error"] = err.Error()
+			status = http.StatusServiceUnavailable
+		} else {
+			resp["workspace"] = h
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(resp)
+	})
+	api := &http.Server{
+		Addr:              env("JAMMY_LISTEN_ADDR", ":8080"),
+		Handler:           internalGuard(blocked, mux),
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+
+	serve := func(name string, s *http.Server) {
+		ln, err := net.Listen("tcp", s.Addr)
+		if err != nil {
+			log.Fatalf("%s: %v", name, err)
+		}
+		log.Printf("%s listening on %s", name, ln.Addr())
+		if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("%s: %v", name, err)
+		}
+	}
+	go serve("egress proxy", egress)
+	go serve("api", api)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	egress.Shutdown(shutdown)
+	api.Shutdown(shutdown)
+}
