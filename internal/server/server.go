@@ -14,6 +14,7 @@ import (
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -21,6 +22,8 @@ type Server struct {
 	Store       *store.Store
 	Agent       *agent.Agent
 	Config      *config.Holder
+	Allow       *proxy.Allowlist
+	Hub         *Hub
 	Origins     []string
 	AccessToken string
 	SessionKey  []byte
@@ -62,6 +65,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
+	mux.HandleFunc("GET /api/egress/allowlist", s.listEgressAllowlist)
+	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)
+	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
+	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }
@@ -160,6 +167,18 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		wsjson.Write(wctx, conn, v)
 	}
+	events, unsubscribe := s.Hub.Subscribe()
+	defer unsubscribe()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case e := <-events:
+				send(e)
+			}
+		}
+	}()
 	defer func() {
 		if cancelTurn != nil {
 			cancelTurn()
