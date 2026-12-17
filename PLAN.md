@@ -239,48 +239,48 @@ CREATE TABLE settings (
 Complete every checkbox and pass the phase's gate before committing; then reset context.
 
 **Phase 0 — Bifrost spike & baselines**
-- [ ] `go.mod`, `cmd/spike/` per Component 0 (pinned version, stream, MCP call, cost read).
-- [ ] Write `docs/bifrost-notes.md` (real symbol names, version, idle RSS, image availability); patch Components 5–6 if names differ.
-- [ ] Gate → `git commit -m "chore: phase 0 bifrost spike and notes"` → reset.
+- [x] `go.mod`, `cmd/spike/` per Component 0 (pinned version, stream, MCP call, cost read).
+- [x] Write `docs/bifrost-notes.md` (real symbol names, version, idle RSS, image availability); patch Components 5–6 if names differ.
+- [x] Gate → `git commit -m "chore: phase 0 bifrost spike and notes"` → reset.
 
 **Phase 1 — Sandbox bridge, egress proxy, Docker hardening**
-- [ ] `internal/ipc/types.go`, both Dockerfiles (placeholder UI dist), `docker-compose.yml`.
-- [ ] `cmd/jammy-execd` (`/health`, `/exec` with group kill + `JAMMY_EXEC_ID` sweep, `/fs/*`, socket `0660` + GID 65532).
+- [x] `internal/ipc/types.go`, both Dockerfiles (placeholder UI dist), `docker-compose.yml`.
+- [x] `cmd/jammy-execd` (`/health`, `/exec` with group kill + `JAMMY_EXEC_ID` sweep, `/fs/*`, socket `0660` + GID 65532).
 - [x] `internal/proxy/` with tests (IPv4, IPv6, IPv4-mapped, domain matching).
 - [x] `internal/execclient/` (with hostile-execd tests) and minimal `cmd/jammy-core` wiring proxy + health.
-- [ ] Gate → `git commit -m "feat: phase 1 sandbox bridge, SSRF-safe egress proxy, 2-container compose"` → reset.
+- [x] Gate → `git commit -m "feat: phase 1 sandbox bridge, SSRF-safe egress proxy, 2-container compose"` → reset.
 
 **Phase 2A — Config & store**
 - [x] `internal/config/` (AES-256-GCM, atomic runtime config).
 - [x] `internal/store/` (WAL, migrations, sessions/messages, FTS5 triggers, egress, settings, crons) with tests.
-- [ ] Gate → `git commit -m "feat: phase 2a config, crypto, sqlite store"` → reset.
+- [x] Gate → `git commit -m "feat: phase 2a config, crypto, sqlite store"` → reset.
 
 **Phase 2B — LLM layer & agent loop**
 - [x] `internal/llm/` per `docs/bifrost-notes.md`.
 - [x] `internal/agent/tools.go` (workspace tools, 16 KB truncation) and `loop.go` (streaming, cancel, compaction).
 - [x] Minimal HTTP/WS endpoint in `internal/server/` for end-to-end turns.
-- [ ] Gate → `git commit -m "feat: phase 2b embedded bifrost and tool loop"` → reset.
+- [x] Gate → `git commit -m "feat: phase 2b embedded bifrost and tool loop"` → reset.
 
 **Phase 3 — Soul, memory, skills, PTY, MCP, crons**
-- [ ] `memory.go`, `prompt.go`; `session_search`; `approval.go` (memory/skill writes = `ask`).
-- [ ] `WS /pty/{id}` in execd, relayed via `execclient` + `server/ws.go`.
-- [ ] MCP config loading and routing.
-- [ ] `internal/cron/scheduler.go`.
-- [ ] Gate → `git commit -m "feat: phase 3 memory, skills, PTY, MCP, approvals, crons"` → reset.
+- [x] `memory.go`, `prompt.go`; `session_search`; `approval.go` (memory/skill writes = `ask`).
+- [x] `WS /pty/{id}` in execd, relayed via `execclient` + `server/ws.go`.
+- [x] MCP config loading and routing.
+- [x] `internal/cron/scheduler.go`.
+- [x] Gate → `git commit -m "feat: phase 3 memory, skills, PTY, MCP, approvals, crons"` → reset.
 
 **Phase 3B — Web search and browser**
-- [ ] `jammy-search` and `jammy-browser` in compose, `docker/searxng/settings.yml`, browser proxy listener in `internal/proxy/`.
-- [ ] `internal/web/` (`web_search`, `web_fetch`) with hostile-input tests; wire into `tools.go` and the approval rules.
-- [ ] Gate → `git commit -m "feat: phase 3b searxng search and headless browser fetch"` → reset.
+- [x] `jammy-search` and `jammy-browser` in compose, `docker/searxng/settings.yml`, browser proxy listener in `internal/proxy/`.
+- [x] `internal/web/` (`web_search`, `web_fetch`) with hostile-input tests; wire into `tools.go` and the approval rules.
+- [x] Gate → `git commit -m "feat: phase 3b searxng search and headless browser fetch"` → reset.
 
 **Phase 4A — Server & auth hardening**
-- [ ] Auth cookie flow, internal-subnet 403 guard, WS Origin check, complete `/api/*` + `/ws`.
-- [ ] Gate → `git commit -m "feat: phase 4a server auth and ws hardening"` → reset.
+- [x] Auth cookie flow, internal-subnet 403 guard, WS Origin check, complete `/api/*` + `/ws`.
+- [x] Gate → `git commit -m "feat: phase 4a server auth and ws hardening"` → reset.
 
 **Phase 4B — Web UI & packaging**
-- [ ] Build `ui/` per Component 7; wire `Dockerfile.core` so `ui/dist` embeds.
-- [ ] Delete `cmd/spike/`.
-- [ ] Gate → `git commit -m "feat: phase 4b embedded web ui"` → final Walkthrough.
+- [x] Build `ui/` per Component 7; wire `Dockerfile.core` so `ui/dist` embeds.
+- [x] Delete `cmd/spike/`.
+- [x] Gate → `git commit -m "feat: phase 4b embedded web ui"` → final Walkthrough.
 
 ## 7. Verification Gates (never weaken a test to pass)
 
