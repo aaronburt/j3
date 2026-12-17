@@ -84,10 +84,12 @@ func newTestServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *Serve
 		DefaultModel:    "m",
 		MaxSteps:        3,
 	})
+	brain := &agent.Brain{Dir: t.TempDir()}
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,
-		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg, Approvals: agent.NewApprovals()},
+		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg, Brain: brain, Approvals: agent.NewApprovals()},
+		Brain:       brain,
 		Allow:       proxy.NewAllowlist(),
 		Hub:         NewHub(),
 		AccessToken: testAccessToken,

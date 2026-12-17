@@ -249,7 +249,7 @@ export function App() {
             </Card>
           </div>
         )}
-        {page === "brain" && <Brain snap={{ soul: "", memory: "", skills: [] }} />}
+        {page === "brain" && <Brain />}
         {page === "network" && <Network audit={audit} setAudit={setAudit} />}
         {page === "crons" && <Crons crons={[]} setEnabled={() => {}} />}
         {page === "settings" && (

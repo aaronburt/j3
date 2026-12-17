@@ -20,7 +20,12 @@ const (
 	invalidSkillName = "invalid skill name"
 )
 
-var skillNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+var (
+	ErrInvalidSkillName        = errors.New(invalidSkillName)
+	ErrInvalidSkillDescription = errors.New("invalid skill description")
+	ErrInvalidSkill            = errors.New("invalid skill")
+	skillNameRE                = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+)
 
 type Brain struct {
 	Dir string
@@ -140,29 +145,29 @@ func validDescription(desc string) bool {
 	return utf8.RuneCountInString(desc) <= maxDescription
 }
 
-func parseSkillMeta(fileName, content string) (Skill, bool) {
+func parseSkill(fileName, content string) (Skill, string, bool) {
 	base := strings.TrimSuffix(fileName, ".md")
 	if !validSkillName(base) {
-		return Skill{}, false
+		return Skill{}, "", false
 	}
 	if !strings.HasPrefix(content, "---\n") {
-		return Skill{}, false
+		return Skill{}, "", false
 	}
 	rest := content[len("---\n"):]
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
-		return Skill{}, false
+		return Skill{}, "", false
 	}
 	after := rest[end+len("\n---"):]
 	if after != "" && !strings.HasPrefix(after, "\n") {
-		return Skill{}, false
+		return Skill{}, "", false
 	}
 	var name, desc string
 	var haveName, haveDesc bool
 	for _, line := range strings.Split(rest[:end], "\n") {
 		k, v, ok := strings.Cut(line, ":")
 		if !ok {
-			return Skill{}, false
+			return Skill{}, "", false
 		}
 		v = strings.TrimSpace(v)
 		switch strings.TrimSpace(k) {
@@ -173,13 +178,13 @@ func parseSkillMeta(fileName, content string) (Skill, bool) {
 			desc = v
 			haveDesc = true
 		default:
-			return Skill{}, false
+			return Skill{}, "", false
 		}
 	}
 	if !haveName || !haveDesc || name != base || !validSkillName(name) || !validDescription(desc) {
-		return Skill{}, false
+		return Skill{}, "", false
 	}
-	return Skill{Name: name, Description: desc}, true
+	return Skill{Name: name, Description: desc}, strings.TrimPrefix(after, "\n"), true
 }
 
 func (b *Brain) Skills() ([]Skill, error) {
@@ -199,7 +204,7 @@ func (b *Brain) Skills() ([]Skill, error) {
 		if err != nil {
 			continue
 		}
-		if s, ok := parseSkillMeta(e.Name(), string(data)); ok {
+		if s, _, ok := parseSkill(e.Name(), string(data)); ok {
 			out = append(out, s)
 		}
 	}
@@ -209,7 +214,7 @@ func (b *Brain) Skills() ([]Skill, error) {
 
 func (b *Brain) LoadSkill(name string) (string, error) {
 	if !validSkillName(name) {
-		return "", errors.New(invalidSkillName)
+		return "", ErrInvalidSkillName
 	}
 	data, err := os.ReadFile(b.skillPath(name))
 	if err != nil {
@@ -218,12 +223,27 @@ func (b *Brain) LoadSkill(name string) (string, error) {
 	return string(data), nil
 }
 
+func (b *Brain) Skill(name string) (Skill, string, error) {
+	if !validSkillName(name) {
+		return Skill{}, "", ErrInvalidSkillName
+	}
+	data, err := os.ReadFile(b.skillPath(name))
+	if err != nil {
+		return Skill{}, "", err
+	}
+	s, body, ok := parseSkill(name+".md", string(data))
+	if !ok {
+		return Skill{}, "", ErrInvalidSkill
+	}
+	return s, body, nil
+}
+
 func (b *Brain) SaveSkill(name, description, body string) error {
 	if !validSkillName(name) {
-		return errors.New(invalidSkillName)
+		return ErrInvalidSkillName
 	}
 	if !validDescription(description) {
-		return errors.New("invalid skill description")
+		return ErrInvalidSkillDescription
 	}
 	content := "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body
 	return writeAtomic(b.skillPath(name), []byte(content))
@@ -231,7 +251,7 @@ func (b *Brain) SaveSkill(name, description, body string) error {
 
 func (b *Brain) DeleteSkill(name string) error {
 	if !validSkillName(name) {
-		return errors.New(invalidSkillName)
+		return ErrInvalidSkillName
 	}
 	return os.Remove(b.skillPath(name))
 }

@@ -143,7 +143,8 @@ func main() {
 	}
 	defer llmClient.Close()
 	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
-	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}, Approvals: agent.NewApprovals()}
+	brain := &agent.Brain{Dir: cfgEnv.DataDir}
+	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: brain, Approvals: agent.NewApprovals()}
 	if cfgEnv.SearxngURL != "" {
 		ag.Search = &web.Searcher{BaseURL: cfgEnv.SearxngURL, HTTP: &http.Client{Timeout: 12 * time.Second}}
 	}
@@ -155,6 +156,7 @@ func main() {
 		Config:          runtime,
 		Cipher:          cipher,
 		Agent:           ag,
+		Brain:           brain,
 		Allow:           allow,
 		Hub:             server.NewHub(),
 		Origins:         parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),

@@ -22,6 +22,7 @@ import (
 type Server struct {
 	Store           *store.Store
 	Agent           *agent.Agent
+	Brain           *agent.Brain
 	Config          *config.Holder
 	Cipher          *config.Cipher
 	WorkspaceHealth func(ctx context.Context) (ipc.HealthResponse, error)
@@ -62,6 +63,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)
 	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
 	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
+	mux.HandleFunc("GET /api/soul", s.getSoul)
+	mux.HandleFunc("PUT /api/soul", s.putSoul)
+	mux.HandleFunc("GET /api/memory", s.getMemory)
+	mux.HandleFunc("PUT /api/memory", s.putMemory)
+	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("GET /api/skills/{name}", s.getSkill)
+	mux.HandleFunc("PUT /api/skills/{name}", s.putSkill)
+	mux.HandleFunc("DELETE /api/skills/{name}", s.deleteSkill)
 	mux.HandleFunc("GET /ws", s.ws)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
