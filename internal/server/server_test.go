@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -48,6 +50,13 @@ func (noWorkspace) FileSearch(context.Context, ipc.FileSearchRequest) (ipc.FileS
 	return ipc.FileSearchResponse{}, nil
 }
 
+const testAccessToken = "test-access-token"
+
+var testSessionKey = func() []byte {
+	sum := sha256.Sum256([]byte("jammy-session-v1:test-master-key"))
+	return sum[:]
+}()
+
 func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
@@ -56,15 +65,43 @@ func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 	}
 	t.Cleanup(func() { st.Close() })
 	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 3})
-	srv := &Server{Store: st, Config: cfg, Agent: &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg}}
+	srv := &Server{
+		Store:       st,
+		Config:      cfg,
+		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg},
+		AccessToken: testAccessToken,
+		SessionKey:  testSessionKey,
+	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
 }
 
-func createSession(t *testing.T, ts *httptest.Server) string {
+func loginClient(t *testing.T, ts *httptest.Server) *http.Client {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/api/sessions", "application/json", strings.NewReader(`{"title":"t"}`))
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	resp, err := client.Post(ts.URL+"/api/auth/login", "application/json", strings.NewReader(`{"token":"`+testAccessToken+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("login: %d", resp.StatusCode)
+	}
+	return client
+}
+
+func authHeader() http.Header {
+	return http.Header{"Authorization": []string{"Bearer " + testAccessToken}}
+}
+
+func createSession(t *testing.T, client *http.Client, ts *httptest.Server) string {
+	t.Helper()
+	resp, err := client.Post(ts.URL+"/api/sessions", "application/json", strings.NewReader(`{"title":"t"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +116,11 @@ func createSession(t *testing.T, ts *httptest.Server) string {
 
 func TestTurnOverWebSocketAndHistory(t *testing.T) {
 	ts := newServer(t, &fakeLLM{})
-	id := createSession(t, ts)
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +143,7 @@ func TestTurnOverWebSocketAndHistory(t *testing.T) {
 		t.Fatalf("%v", types)
 	}
 
-	resp, err := http.Get(ts.URL + "/api/sessions/" + id + "/messages")
+	resp, err := client.Get(ts.URL + "/api/sessions/" + id + "/messages")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +154,7 @@ func TestTurnOverWebSocketAndHistory(t *testing.T) {
 		t.Fatalf("%+v", msgs)
 	}
 
-	list, err := http.Get(ts.URL + "/api/sessions")
+	list, err := client.Get(ts.URL + "/api/sessions")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +164,7 @@ func TestTurnOverWebSocketAndHistory(t *testing.T) {
 	if len(sessions) != 1 {
 		t.Fatalf("%+v", sessions)
 	}
-	missing, err := http.Get(ts.URL + "/api/sessions/nope/messages")
+	missing, err := client.Get(ts.URL + "/api/sessions/nope/messages")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +176,11 @@ func TestTurnOverWebSocketAndHistory(t *testing.T) {
 
 func TestTurnCancel(t *testing.T) {
 	ts := newServer(t, &fakeLLM{block: make(chan struct{})})
-	id := createSession(t, ts)
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +201,10 @@ func TestWebSocketRejectsForeignOrigin(t *testing.T) {
 	ts := newServer(t, &fakeLLM{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	header := authHeader()
+	header.Set("Origin", "https://evil.example")
 	_, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}},
+		HTTPHeader: header,
 	})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("got %v %v", resp, err)
