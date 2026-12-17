@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createSession, listSessions, logout as apiLogout, me, type Page, type Session, type SessionJSON } from "./api";
+import { ApiError, createSession, listSessions, logout as apiLogout, me, type Page, type Session, type SessionJSON } from "./api";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { Crons } from "./Crons";
@@ -53,6 +53,7 @@ export function App() {
   const [page, setPage] = useState<Page>("chat");
   const [sessionId, setSessionId] = useState("");
   const [terminal, setTerminal] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   useEffect(() => {
     let cancel = false;
@@ -75,6 +76,7 @@ export function App() {
       setState({ sessions: [] });
       setSessionId("");
       setPage("chat");
+      setActionError("");
     };
     window.addEventListener("jammy:unauthorized", onUnauthorized);
     return () => window.removeEventListener("jammy:unauthorized", onUnauthorized);
@@ -85,7 +87,10 @@ export function App() {
     let cancel = false;
     listSessions().then(
       (list) => {
-        if (!cancel) setState({ sessions: list.map(toSession) });
+        if (cancel) return;
+        const sessions = list.map(toSession);
+        setState({ sessions });
+        setSessionId((current) => current || sessions[0]?.id || "");
       },
       () => {
         if (!cancel) setState({ sessions: [] });
@@ -99,26 +104,45 @@ export function App() {
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
   if (!authed) {
-    return <Login onLogin={() => setAuthed(true)} />;
+    return (
+      <Login
+        onLogin={() => {
+          setActionError("");
+          setAuthed(true);
+        }}
+      />
+    );
   }
 
   const pickSession = (id: string) => {
+    setActionError("");
     setSessionId(id);
     setPage("chat");
   };
 
   const newChat = () => {
+    setActionError("");
     void createSession().then(
       (created) => {
         setState((s) => ({ ...s, sessions: [toSession(created), ...s.sessions] }));
         pickSession(created.id);
       },
-      () => {},
+      (err: unknown) => {
+        setActionError(err instanceof ApiError ? err.message : "Could not create session.");
+      },
     );
   };
 
-  const logout = () => {
-    void apiLogout().catch(() => {});
+  const logout = async () => {
+    setActionError("");
+    try {
+      await apiLogout();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setActionError(err instanceof ApiError ? err.message : "Log out failed.");
+        return;
+      }
+    }
     setAuthed(false);
     setState({ sessions: [] });
     setSessionId("");
@@ -151,6 +175,11 @@ export function App() {
           toggleTerminal={() => setTerminal(!terminal)}
           showTerminal={isChat}
         />
+        {actionError && (
+          <div role="alert" className="border-b border-line bg-surface px-4 py-2 text-[13px] text-err md:px-6">
+            {actionError}
+          </div>
+        )}
         {isChat && (
           <Chat
             snap={{ chats: {}, model: "", context: 0, tokens: "", cost: "" }}
