@@ -8,7 +8,7 @@ export type ChatItem =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
   | { type: "tool"; kind: ToolKind; name: string; arg: string; summary: string; body: string[]; ok?: boolean }
-  | { type: "approval"; tool: string; note: string; diff: string; state: "pending" | "approved" | "denied" };
+  | { type: "approval"; tool: string; note: string; diff: string; state: "pending" | "approved" | "denied"; toolCallId: string };
 
 export type AllowEntry = { domain: string; by: "system" | "you" };
 export type AuditEntry = { method: string; domain: string; ok: boolean; when: string };
