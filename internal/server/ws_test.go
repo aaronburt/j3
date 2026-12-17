@@ -20,6 +20,7 @@ import (
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
 )
+
 func newOriginsServer(t *testing.T, l agent.LLM, origins []string) *httptest.Server {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
