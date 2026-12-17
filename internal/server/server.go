@@ -161,12 +161,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		done       chan struct{}
 		writeMu    sync.Mutex
 	)
-	send := func(v any) {
+	send := func(v any) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		wsjson.Write(wctx, conn, v)
+		return wsjson.Write(wctx, conn, v)
 	}
 	pty := newPTYHub(ctx, s.PTY, send)
 	defer pty.closeAll()
