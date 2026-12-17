@@ -63,6 +63,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
 	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
 	mux.HandleFunc("GET /ws", s.ws)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	})
 	return s.requireAuth(mux)
 }
 
