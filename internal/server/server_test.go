@@ -65,10 +65,12 @@ func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 	}
 	t.Cleanup(func() { st.Close() })
 	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 3})
+	brain := &agent.Brain{Dir: t.TempDir()}
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,
-		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg},
+		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg, Brain: brain},
+		Brain:       brain,
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}

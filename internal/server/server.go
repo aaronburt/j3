@@ -20,6 +20,7 @@ import (
 type Server struct {
 	Store       *store.Store
 	Agent       *agent.Agent
+	Brain       *agent.Brain
 	Config      *config.Holder
 	Origins     []string
 	AccessToken string
@@ -60,6 +61,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
+	mux.HandleFunc("GET /api/soul", s.getSoul)
+	mux.HandleFunc("PUT /api/soul", s.putSoul)
+	mux.HandleFunc("GET /api/memory", s.getMemory)
+	mux.HandleFunc("PUT /api/memory", s.putMemory)
+	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("GET /api/skills/{name}", s.getSkill)
+	mux.HandleFunc("PUT /api/skills/{name}", s.putSkill)
+	mux.HandleFunc("DELETE /api/skills/{name}", s.deleteSkill)
 	mux.HandleFunc("GET /ws", s.ws)
 	return s.requireAuth(mux)
 }
