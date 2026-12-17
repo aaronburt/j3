@@ -323,16 +323,13 @@ function ToolCard({ item }: { item: Extract<ChatItem, { type: "tool" }> }) {
       </button>
       {open && item.kind === "search" && (
         <div className="flex flex-col gap-2.5 border-t border-line bg-panel px-3.5 py-3">
-          {item.body.map((line) => {
-            const [title, url, snip] = line.split("|");
-            return (
-              <div key={url}>
-                <div className="font-semibold text-accent">{title}</div>
-                <div className="font-mono text-xs text-muted">{url}</div>
-                <div className="text-[13px]">{snip}</div>
-              </div>
-            );
-          })}
+          {(item.results ?? []).map((result, i) => (
+            <div key={i}>
+              <div className="font-semibold text-accent">{result.title}</div>
+              <div className="font-mono text-xs text-muted">{result.url}</div>
+              <div className="text-[13px]">{result.snippet}</div>
+            </div>
+          ))}
         </div>
       )}
       {open && item.kind === "fetch" && (
