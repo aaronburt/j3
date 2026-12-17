@@ -1,13 +1,17 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aaronburt/j3/internal/config"
@@ -256,18 +260,83 @@ func (s *Server) commitSettings(w http.ResponseWriter, r *http.Request, next *co
 	writeJSON(w, http.StatusOK, settingsFrom(next))
 }
 
+const (
+	probeTimeout  = 2 * time.Second
+	notConfigured = "not configured"
+)
+
+var probeClient = &http.Client{
+	Timeout: probeTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+func probe(ctx context.Context, target string) string {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err.Error()
+	}
+	resp, err := probeClient.Do(req)
+	if err != nil {
+		return err.Error()
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Sprintf("status %d", resp.StatusCode)
+	}
+	return "ok"
+}
+
+func (s *Server) searchStatus(ctx context.Context) string {
+	if s.SearxngURL == "" {
+		return notConfigured
+	}
+	return probe(ctx, strings.TrimRight(s.SearxngURL, "/")+"/healthz")
+}
+
+func (s *Server) browserStatus(ctx context.Context) string {
+	if s.BrowserCDP == "" {
+		return notConfigured
+	}
+	u, err := url.Parse(s.BrowserCDP)
+	if err != nil || u.Host == "" {
+		return "invalid browser cdp url"
+	}
+	return probe(ctx, "http://"+u.Host+"/json/version")
+}
+
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"core": "ok"}
+	var (
+		search  string
+		browser string
+		wg      sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		search = s.searchStatus(r.Context())
+	}()
+	go func() {
+		defer wg.Done()
+		browser = s.browserStatus(r.Context())
+	}()
 	if s.WorkspaceHealth == nil {
 		resp["workspace_error"] = "workspace health not configured"
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	h, err := s.WorkspaceHealth(r.Context())
-	if err != nil {
-		resp["workspace_error"] = err.Error()
 	} else {
-		resp["workspace"] = h
+		h, err := s.WorkspaceHealth(r.Context())
+		if err != nil {
+			resp["workspace_error"] = err.Error()
+		} else {
+			resp["workspace"] = h
+		}
 	}
+	wg.Wait()
+	resp["search"] = search
+	resp["browser"] = browser
 	writeJSON(w, http.StatusOK, resp)
 }

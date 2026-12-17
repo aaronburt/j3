@@ -147,6 +147,8 @@ func main() {
 		AccessToken:     cfgEnv.AccessToken,
 		SessionKey:      sessionKey[:],
 		WorkspaceHealth: exec.Health,
+		SearxngURL:      cfgEnv.SearxngURL,
+		BrowserCDP:      cfgEnv.BrowserCDP,
 	}
 	auditHook := func(e proxy.Event) {
 		select {

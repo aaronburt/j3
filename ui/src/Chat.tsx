@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listMessages, type ChatItem } from "./api";
 import { Icon } from "./icons";
-import { outputOk, outputSummary, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, toChatItems, toolItem, type ToolItem } from "./messages";
 import { Card, IconButton, Pill, cx, inputClass } from "./ui";
 import type { Socket } from "./ws";
 
@@ -98,12 +98,7 @@ export function Chat({ sessionId, session, items, setItems, socket, terminalOpen
           const current = toolItems.current.get(id);
           if (!current) break;
           const text = event.text ?? "";
-          const updated: ToolItem = {
-            ...current,
-            body: text.split("\n"),
-            ok: outputOk(text),
-            summary: outputSummary(current.kind, text),
-          };
+          const updated = applyToolOutput(current, text);
           toolItems.current.set(id, updated);
           setItems(sessionId, (xs) => xs.map((x) => (x === current ? updated : x)));
           break;

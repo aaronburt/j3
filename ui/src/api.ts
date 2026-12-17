@@ -85,6 +85,8 @@ export type StatusJSON = {
   core: string;
   workspace?: WorkspaceHealth;
   workspace_error?: string;
+  search: string;
+  browser: string;
 };
 
 export class ApiError extends Error {
