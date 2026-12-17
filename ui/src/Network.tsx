@@ -10,6 +10,22 @@ export function blockedCount(audit: AuditEntry[]): number {
   return audit.filter((a) => !a.allowed && Date.parse(a.created_at) >= cutoff).length;
 }
 
+export function allowedBy(entries: AllowEntry[], host: string): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  return entries.some((entry) => {
+    const d = entry.domain.toLowerCase();
+    if (d.startsWith("*.")) {
+      const suffix = d.slice(2);
+      return h.length > suffix.length + 1 && h.endsWith(`.${suffix}`);
+    }
+    return h === d;
+  });
+}
+
+function errorText(err: unknown, fallback: string): string {
+  return err instanceof ApiError ? err.message : fallback;
+}
+
 type Props = {
   audit: AuditEntry[];
   setAudit: (audit: AuditEntry[]) => void;
@@ -18,22 +34,32 @@ type Props = {
 export function Network({ audit, setAudit }: Props) {
   const [allow, setAllow] = useState<AllowEntry[]>([]);
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [allowLoadError, setAllowLoadError] = useState("");
+  const [auditLoadError, setAuditLoadError] = useState("");
 
   useEffect(() => {
     let cancel = false;
     const load = () => {
       listAllow().then(
         (rows) => {
-          if (!cancel) setAllow(rows);
+          if (cancel) return;
+          setAllow(rows);
+          setAllowLoadError("");
         },
-        () => {},
+        (err: unknown) => {
+          if (!cancel) setAllowLoadError(errorText(err, "Could not load allowlist."));
+        },
       );
       listAudit(100).then(
         (rows) => {
-          if (!cancel) setAudit(rows);
+          if (cancel) return;
+          setAudit(rows);
+          setAuditLoadError("");
         },
-        () => {},
+        (err: unknown) => {
+          if (!cancel) setAuditLoadError(errorText(err, "Could not load audit feed."));
+        },
       );
     };
     load();
@@ -44,33 +70,36 @@ export function Network({ audit, setAudit }: Props) {
     };
   }, [setAudit]);
 
-  const add = (raw: string) => {
+  const loadError = allowLoadError || auditLoadError;
+
+  const add = (raw: string, clearDraft: boolean) => {
     const d = raw.trim().toLowerCase();
     if (!d) return;
     addAllow(d).then(
       (entry) => {
-        setError("");
+        setActionError("");
+        if (clearDraft) setDraft("");
         setAllow((rows) => (rows.some((r) => r.domain === entry.domain) ? rows : [...rows, entry].sort((a, b) => a.domain.localeCompare(b.domain))));
       },
       (err: unknown) => {
-        setError(err instanceof ApiError ? err.message : "Could not add domain.");
+        setActionError(errorText(err, "Could not add domain."));
       },
     );
   };
 
   const remove = (domain: string) => {
     removeAllow(domain).then(
-      () => setAllow((rows) => rows.filter((r) => r.domain !== domain)),
-      () => {},
+      () => {
+        setActionError("");
+        setAllow((rows) => rows.filter((r) => r.domain !== domain));
+      },
+      (err: unknown) => {
+        setActionError(errorText(err, "Could not remove domain."));
+      },
     );
   };
 
-  const submit = () => {
-    const d = draft.trim().toLowerCase();
-    if (!d) return;
-    add(d);
-    setDraft("");
-  };
+  const submit = () => add(draft, true);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-4 md:p-6">
@@ -80,6 +109,11 @@ export function Network({ audit, setAudit }: Props) {
         <Stat label="Blocked (24h)" value={String(blockedCount(audit))} tone="text-err" />
         <Stat label="Direct internet" value="none from workspace" tone="text-ok" />
       </div>
+      {loadError && (
+        <div role="alert" className="rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px] text-err">
+          {loadError}
+        </div>
+      )}
       <div className="flex flex-wrap items-start gap-5">
         <Card className="flex-1 basis-[380px]">
           <div className="px-4 py-3.5 font-bold">Egress allowlist</div>
@@ -90,16 +124,19 @@ export function Network({ audit, setAudit }: Props) {
             <input
               id="dom"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setActionError("");
+              }}
               onKeyDown={(e) => e.key === "Enter" && submit()}
               placeholder="example.com or *.example.com"
               className={cx(inputClass, "font-mono")}
             />
             <IconButton icon="plus" label="Add domain" tone="primary" onClick={submit} />
           </div>
-          {error && (
+          {actionError && (
             <div role="alert" className="px-4 pb-3 text-[13px] text-err">
-              {error}
+              {actionError}
             </div>
           )}
           {allow.map((a) => (
@@ -116,7 +153,7 @@ export function Network({ audit, setAudit }: Props) {
         <Card className="flex-1 basis-[380px]">
           <div className="px-4 py-3.5 font-bold">Audit feed</div>
           {audit.map((e) => {
-            const listed = allow.some((a) => a.domain === e.domain);
+            const listed = allowedBy(allow, e.domain);
             return (
               <Row key={e.id}>
                 <span className={cx("size-2 rounded-full", e.allowed ? "bg-ok" : "bg-err")} />
@@ -125,7 +162,7 @@ export function Network({ audit, setAudit }: Props) {
                 </span>
                 <span className="text-xs text-muted">{relativeTime(e.created_at)}</span>
                 {!e.allowed && !listed ? (
-                  <IconButton icon="shield" label={`Allow ${e.domain}`} tone="primary" onClick={() => add(e.domain)} />
+                  <IconButton icon="shield" label={`Allow ${e.domain}`} tone="primary" onClick={() => add(e.domain, false)} />
                 ) : (
                   <span className="w-14 text-right text-xs font-semibold text-ok">allowed</span>
                 )}
