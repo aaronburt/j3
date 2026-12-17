@@ -36,7 +36,11 @@ func Load(ctx context.Context, db SettingsStore, c *Cipher) (*RuntimeConfig, err
 	}
 	value, encrypted, err := db.GetSetting(ctx, "runtime")
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrNoRuntime, err)
+		var nf interface{ NotFound() bool }
+		if errors.As(err, &nf) && nf.NotFound() {
+			return nil, fmt.Errorf("%w: %w", ErrNoRuntime, err)
+		}
+		return nil, err
 	}
 	if !encrypted {
 		return nil, errors.New("runtime settings are not encrypted")
