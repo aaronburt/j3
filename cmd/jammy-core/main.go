@@ -93,7 +93,11 @@ func main() {
 		}
 	}()
 
-	runtime := config.NewHolder(config.SeedRuntime())
+	rc, err := config.SeedRuntime()
+	if err != nil {
+		log.Fatal(err)
+	}
+	runtime := config.NewHolder(rc)
 	llmClient, err := llm.New(ctx, runtime)
 	if err != nil {
 		log.Fatal(err)
