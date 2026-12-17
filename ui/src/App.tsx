@@ -110,6 +110,13 @@ export function App() {
     listCrons().then(setCrons, () => {});
   }, []);
 
+  const refreshSessions = useCallback(() => {
+    listSessions().then(
+      (list) => setState({ sessions: list.map(toSession) }),
+      () => {},
+    );
+  }, []);
+
   useEffect(() => {
     let cancel = false;
     me().then(
@@ -195,13 +202,14 @@ export function App() {
         );
       } else if (event.type === "cron_completed") {
         refreshCrons();
+        refreshSessions();
       }
     });
     return () => {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons]);
+  }, [socket, refreshCrons, refreshSessions]);
 
   useEffect(() => {
     if (!authed) return;

@@ -84,6 +84,10 @@ func TestRunNow(t *testing.T) {
 		return nil
 	}}
 	s := New(st, r, holder("p", "m"), nil)
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
 	if err := s.RunNow("j1"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +105,103 @@ func TestRunNow(t *testing.T) {
 	}
 	if err := s.RunNow("missing"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing RunNow error = %v", err)
+	}
+}
+
+func TestRunNowRequiresRunningScheduler(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	var runs atomic.Int32
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		runs.Add(1)
+		return nil
+	}}
+	notStarted := New(st, r, holder("p", "m"), nil)
+	if err := notStarted.RunNow("j1"); err == nil {
+		t.Fatal("RunNow before Start should fail")
+	}
+	s := New(st, r, holder("p", "m"), nil)
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	if err := s.RunNow("j1"); err == nil {
+		t.Fatal("RunNow after Stop should fail")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if runs.Load() != 0 {
+		t.Fatalf("job ran while scheduler stopped: %d", runs.Load())
+	}
+}
+
+func TestStopWaitsForRunNow(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	var finished atomic.Bool
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		close(entered)
+		<-ctx.Done()
+		time.Sleep(80 * time.Millisecond)
+		finished.Store(true)
+		return ctx.Err()
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunNow("j1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunNow job did not start")
+	}
+	s.Stop()
+	if !finished.Load() {
+		t.Fatal("Stop returned before the RunNow job finished")
+	}
+}
+
+func TestRunNowConcurrentWithStop(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	jobs := make([]store.CronJob, 4)
+	for i := range jobs {
+		jobs[i] = job(fmt.Sprintf("j%d", i))
+		if err := st.SaveCron(ctx, jobs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+			return nil
+		}}
+		s := New(st, r, holder("p", "m"), nil)
+		if err := s.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, j := range jobs {
+			wg.Add(1)
+			go func(id string) {
+				defer wg.Done()
+				s.RunNow(id)
+			}(j.ID)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Stop()
+		}()
+		wg.Wait()
 	}
 }
 
