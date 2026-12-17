@@ -182,7 +182,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, opts.prompt), llm.Turn{}); err != nil {
 		return err
 	}
-	tools := ToolDefs()
+	tools := a.toolDefs(ctx)
 
 	for step := 0; step < maxSteps; step++ {
 		hist, err := a.load(ctx, sess)
