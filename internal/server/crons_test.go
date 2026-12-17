@@ -174,6 +174,7 @@ func TestCreateCronValidation(t *testing.T) {
 		{"long prompt", `{"name":"n","schedule":"0 9 * * *","prompt":"` + longPrompt + `"}`},
 		{"max steps high", `{"name":"n","schedule":"0 9 * * *","prompt":"hi","max_steps":51}`},
 		{"max steps negative", `{"name":"n","schedule":"0 9 * * *","prompt":"hi","max_steps":-1}`},
+		{"max steps zero", `{"name":"n","schedule":"0 9 * * *","prompt":"hi","max_steps":0}`},
 		{"provider only", `{"name":"n","schedule":"0 9 * * *","prompt":"hi","provider":"p"}`},
 		{"model only", `{"name":"n","schedule":"0 9 * * *","prompt":"hi","model":"m"}`},
 		{"unknown provider", `{"name":"n","schedule":"0 9 * * *","prompt":"hi","provider":"nope","model":"m"}`},
@@ -233,13 +234,40 @@ func TestUpdateCron(t *testing.T) {
 	if err := json.Unmarshal(body, &updated); err != nil {
 		t.Fatal(err)
 	}
-	if updated.Enabled || updated.MaxSteps != 15 {
+	if updated.Enabled || updated.MaxSteps != 9 {
 		t.Fatalf("%+v", updated)
 	}
 
 	resp, body = doRequest(t, client, "PUT", ts.URL+"/api/crons/c1", `{"name":"bad","schedule":"nope","prompt":"hi"}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+
+	resp, body = doRequest(t, client, "PUT", ts.URL+"/api/crons/c1", `{"name":"zero","schedule":"0 9 * * *","prompt":"hi","max_steps":0}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+}
+
+func TestCronEndpointsUnavailableWithoutScheduler(t *testing.T) {
+	ts := newServer(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	cases := []struct{ method, path, body string }{
+		{"GET", "/api/crons", ""},
+		{"POST", "/api/crons", `{"name":"n","schedule":"0 9 * * *","prompt":"hi"}`},
+		{"PUT", "/api/crons/c1", `{"name":"n","schedule":"0 9 * * *","prompt":"hi"}`},
+		{"DELETE", "/api/crons/c1", ""},
+		{"POST", "/api/crons/c1/run", ""},
+	}
+	for _, tc := range cases {
+		resp, body := doRequest(t, client, tc.method, ts.URL+tc.path, tc.body)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.path, resp.StatusCode, body)
+		}
+		var out map[string]string
+		if err := json.Unmarshal(body, &out); err != nil || out["error"] != "cron scheduler unavailable" {
+			t.Fatalf("%s %s: %s", tc.method, tc.path, body)
+		}
 	}
 }
 

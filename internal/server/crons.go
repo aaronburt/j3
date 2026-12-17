@@ -36,7 +36,7 @@ type cronRequest struct {
 	Prompt   string `json:"prompt"`
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
-	MaxSteps int    `json:"max_steps"`
+	MaxSteps *int   `json:"max_steps"`
 	Enabled  *bool  `json:"enabled"`
 }
 
@@ -56,7 +56,18 @@ func toCronJSON(j store.CronJob) cronJSON {
 	}
 }
 
+func (s *Server) cronAvailable(w http.ResponseWriter) bool {
+	if s.Cron == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "cron scheduler unavailable"})
+		return false
+	}
+	return true
+}
+
 func (s *Server) listCrons(w http.ResponseWriter, r *http.Request) {
+	if !s.cronAvailable(w) {
+		return
+	}
 	jobs, err := s.Store.ListCrons(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -70,12 +81,15 @@ func (s *Server) listCrons(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createCron(w http.ResponseWriter, r *http.Request) {
+	if !s.cronAvailable(w) {
+		return
+	}
 	var req cronRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	job, msg := s.validateCron(req)
+	job, msg := s.validateCron(req, 15)
 	if msg != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
@@ -93,6 +107,9 @@ func (s *Server) createCron(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateCron(w http.ResponseWriter, r *http.Request) {
+	if !s.cronAvailable(w) {
+		return
+	}
 	id := r.PathValue("id")
 	existing, ok, err := s.findCron(r.Context(), id)
 	if err != nil {
@@ -108,7 +125,7 @@ func (s *Server) updateCron(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	job, msg := s.validateCron(req)
+	job, msg := s.validateCron(req, existing.MaxSteps)
 	if msg != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
@@ -130,6 +147,9 @@ func (s *Server) updateCron(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteCron(w http.ResponseWriter, r *http.Request) {
+	if !s.cronAvailable(w) {
+		return
+	}
 	id := r.PathValue("id")
 	_, ok, err := s.findCron(r.Context(), id)
 	if err != nil {
@@ -152,6 +172,9 @@ func (s *Server) deleteCron(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
+	if !s.cronAvailable(w) {
+		return
+	}
 	id := r.PathValue("id")
 	_, ok, err := s.findCron(r.Context(), id)
 	if err != nil {
@@ -169,7 +192,7 @@ func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
 }
 
-func (s *Server) validateCron(req cronRequest) (store.CronJob, string) {
+func (s *Server) validateCron(req cronRequest, defaultMaxSteps int) (store.CronJob, string) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > 80 {
 		return store.CronJob{}, "name must be between 1 and 80 characters"
@@ -184,9 +207,9 @@ func (s *Server) validateCron(req cronRequest) (store.CronJob, string) {
 	if len(req.Prompt) > 8<<10 {
 		return store.CronJob{}, "prompt must be at most 8 KB"
 	}
-	maxSteps := req.MaxSteps
-	if maxSteps == 0 {
-		maxSteps = 15
+	maxSteps := defaultMaxSteps
+	if req.MaxSteps != nil {
+		maxSteps = *req.MaxSteps
 	}
 	if maxSteps < 1 || maxSteps > 50 {
 		return store.CronJob{}, "max_steps must be between 1 and 50"
