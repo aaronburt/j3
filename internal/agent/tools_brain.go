@@ -111,6 +111,9 @@ func skillSave(_ context.Context, a *Agent, raw json.RawMessage, _ string) (stri
 }
 
 func sessionSearch(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
+	if a.Store == nil {
+		return "", errors.New("session search is not available")
+	}
 	var args struct {
 		Query string `json:"query"`
 		Limit int    `json:"limit"`
