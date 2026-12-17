@@ -90,6 +90,18 @@ func TestFormatPageEscapesClosingTag(t *testing.T) {
 	}
 }
 
+func TestFormatPageEscapesSourceURL(t *testing.T) {
+	p := Page{
+		URL:   `https://example.com/"><x>`,
+		Title: "T",
+		Text:  "x",
+	}
+	want := "<untrusted_web_content source=\"https://example.com/&quot;&gt;&lt;x&gt;\">\nT\n\nx\n</untrusted_web_content>"
+	if got := FormatPage(p); got != want {
+		t.Fatalf("FormatPage() =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestFormatPageTruncates(t *testing.T) {
 	text := strings.Repeat("a", 20000)
 	got := FormatPage(Page{URL: "https://example.com", Title: "T", Text: text})
