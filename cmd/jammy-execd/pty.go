@@ -112,23 +112,56 @@ type ptySession struct {
 type ptyRegistry struct {
 	mu       sync.Mutex
 	sessions map[string]*ptySession
+	pending  map[string]int
 	dir      string
 }
 
 func newPTYRegistry(dir string) *ptyRegistry {
-	return &ptyRegistry{sessions: map[string]*ptySession{}, dir: dir}
+	return &ptyRegistry{
+		sessions: map[string]*ptySession{},
+		pending:  map[string]int{},
+		dir:      dir,
+	}
 }
 
-func (r *ptyRegistry) checkCapacity(id string) error {
+func (r *ptyRegistry) usedSlotsLocked() int {
+	n := len(r.sessions)
+	for id := range r.pending {
+		if _, ok := r.sessions[id]; !ok {
+			n++
+		}
+	}
+	return n
+}
+
+func (r *ptyRegistry) reserve(id string) (func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.sessions[id]; ok {
-		return nil
+	if s, ok := r.sessions[id]; ok {
+		s.mu.Lock()
+		exited := s.exited
+		s.mu.Unlock()
+		if !exited {
+			return func() {}, nil
+		}
+		delete(r.sessions, id)
 	}
-	if len(r.sessions) >= maxPTYSessions {
-		return errTooManyPTYs
+	if r.pending[id] == 0 && r.usedSlotsLocked() >= maxPTYSessions {
+		return nil, errTooManyPTYs
 	}
-	return nil
+	r.pending[id]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.pending[id] <= 1 {
+				delete(r.pending, id)
+			} else {
+				r.pending[id]--
+			}
+		})
+	}, nil
 }
 
 func (r *ptyRegistry) getOrStart(id string) (*ptySession, error) {
@@ -143,7 +176,7 @@ func (r *ptyRegistry) getOrStart(id string) (*ptySession, error) {
 		}
 		delete(r.sessions, id)
 	}
-	if len(r.sessions) >= maxPTYSessions {
+	if r.pending[id] == 0 && r.usedSlotsLocked() >= maxPTYSessions {
 		return nil, errTooManyPTYs
 	}
 	s, err := startPTY(id, r.dir, r)
@@ -157,7 +190,7 @@ func (r *ptyRegistry) getOrStart(id string) (*ptySession, error) {
 func (r *ptyRegistry) count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.sessions)
+	return r.usedSlotsLocked()
 }
 
 func (r *ptyRegistry) killAll() {
@@ -376,10 +409,12 @@ func (d *daemon) pty(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ipc.ErrorResponse{Error: "invalid pty id"})
 		return
 	}
-	if err := d.ptys.checkCapacity(id); err != nil {
+	release, err := d.ptys.reserve(id)
+	if err != nil {
 		writeJSON(w, http.StatusTooManyRequests, ipc.ErrorResponse{Error: err.Error()})
 		return
 	}
+	defer release()
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -387,6 +422,7 @@ func (d *daemon) pty(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 	conn.SetReadLimit(ptyReadLimitBytes)
 	s, err := d.ptys.getOrStart(id)
+	release()
 	if err != nil {
 		if errors.Is(err, errTooManyPTYs) {
 			conn.Close(websocket.StatusTryAgainLater, err.Error())

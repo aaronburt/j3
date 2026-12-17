@@ -84,7 +84,7 @@ export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: 
     let lastRows = 0;
 
     const sendResize = (force: boolean) => {
-      if (!socket || term.cols < 1 || term.rows < 1) return;
+      if (!active || !socket || socket.status !== "open" || term.cols < 1 || term.rows < 1) return;
       if (!force && term.cols === lastCols && term.rows === lastRows) return;
       lastCols = term.cols;
       lastRows = term.rows;
