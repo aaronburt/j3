@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listMessages, type ChatItem } from "./api";
 import { Icon } from "./icons";
-import { applyToolOutput, outputOk, outputSummary, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, toChatItems, toolItem, type ToolItem } from "./messages";
 import { Terminal } from "./Terminal";
 import { Card, IconButton, Pill, cx, inputClass } from "./ui";
 import type { Socket } from "./ws";

@@ -67,7 +67,7 @@ func TestSPAHandlerNotBuilt(t *testing.T) {
 }
 
 func TestSPAMuxRouting(t *testing.T) {
-	api := (&Server{}).Handler()
+	api := (&Server{AccessToken: testAccessToken}).Handler()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -95,6 +95,7 @@ func TestSPAMuxRouting(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+testAccessToken)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			if rec.Code != tc.wantCode {

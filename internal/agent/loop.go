@@ -212,7 +212,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			return err
 		}
 		if len(msgs) == 1 {
-			if title := autoTitle(prompt); title != "" {
+			if title := autoTitle(opts.prompt); title != "" {
 				if err := a.Store.RenameSession(ctx, sessionID, title); err != nil {
 					return err
 				}

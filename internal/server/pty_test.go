@@ -108,6 +108,7 @@ func newPTYCoreServer(t *testing.T, pty func(context.Context, string) (*websocke
 		Agent:       &agent.Agent{Store: st, LLM: &fakeLLM{}, Workspace: noWorkspace{}, Config: cfg},
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
+		Hub:         NewHub(),
 		PTY:         pty,
 	}
 	ts := httptest.NewServer(srv.Handler())

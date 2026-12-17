@@ -160,7 +160,7 @@ type MCPToolset interface {
 }
 
 func (a *Agent) toolDefs(ctx context.Context) []schemas.ChatTool {
-	tools := ToolDefs()
+	tools := a.ToolDefs()
 	if mcp, ok := a.LLM.(MCPToolset); ok {
 		tools = append(tools, mcp.MCPTools(ctx)...)
 	}

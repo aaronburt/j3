@@ -20,6 +20,7 @@ import (
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
 )
+
 type approvalLLM struct {
 	mu    sync.Mutex
 	turns []llm.Turn
@@ -206,6 +207,7 @@ func newOriginsServer(t *testing.T, l agent.LLM, origins []string) *httptest.Ser
 		Config:      cfg,
 		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg},
 		Origins:     origins,
+		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}
