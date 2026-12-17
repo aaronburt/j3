@@ -79,7 +79,8 @@ func setup(t *testing.T, l LLM) (*Agent, *fakeWorkspace) {
 	ws := &fakeWorkspace{files: map[string]string{}}
 	return &Agent{
 		Store: st, LLM: l, Workspace: ws,
-		Config: config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Config:    config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Approvals: NewApprovals(),
 	}, ws
 }
 
