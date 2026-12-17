@@ -179,14 +179,17 @@ export function Header({ sessions, pickSession, title, terminalOpen, toggleTermi
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHitJSON[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
   const q = query.trim();
 
   useEffect(() => {
     if (!q) {
       setHits([]);
       setError("");
+      setLoading(false);
       return;
     }
+    setLoading(true);
     let cancel = false;
     const timer = window.setTimeout(() => {
       search(q).then(
@@ -194,12 +197,14 @@ export function Header({ sessions, pickSession, title, terminalOpen, toggleTermi
           if (!cancel) {
             setHits(results);
             setError("");
+            setLoading(false);
           }
         },
         (err: unknown) => {
           if (!cancel) {
             setHits([]);
             setError(err instanceof ApiError ? err.message : "Search failed.");
+            setLoading(false);
           }
         },
       );
@@ -232,21 +237,27 @@ export function Header({ sessions, pickSession, title, terminalOpen, toggleTermi
         />
         {q && (
           <Card className="absolute inset-x-0 top-[calc(100%+6px)] flex flex-col gap-0.5 p-1.5 shadow-lg">
-            {hits.map((h) => (
-              <button
-                key={`${h.session_id}-${h.message_id}`}
-                type="button"
-                onClick={() => {
-                  pickSession(h.session_id);
-                  setQuery("");
-                }}
-                className="block w-full rounded-lg border-0 bg-transparent px-2.5 py-2 text-left hover:bg-soft"
-              >
-                <div className="font-semibold">{sessions.find((s) => s.id === h.session_id)?.title ?? h.session_id}</div>
-                <div className="text-xs text-muted">{h.snippet}</div>
-              </button>
-            ))}
-            {hits.length === 0 && <div className="px-2.5 py-2 text-muted">{error || "No sessions match."}</div>}
+            {loading ? (
+              <div className="px-2.5 py-2 text-muted">Searching…</div>
+            ) : (
+              <>
+                {hits.map((h) => (
+                  <button
+                    key={`${h.session_id}-${h.message_id}`}
+                    type="button"
+                    onClick={() => {
+                      pickSession(h.session_id);
+                      setQuery("");
+                    }}
+                    className="block w-full rounded-lg border-0 bg-transparent px-2.5 py-2 text-left hover:bg-soft"
+                  >
+                    <div className="font-semibold">{sessions.find((s) => s.id === h.session_id)?.title ?? h.session_id}</div>
+                    <div className="text-xs text-muted">{h.snippet}</div>
+                  </button>
+                ))}
+                {hits.length === 0 && <div className="px-2.5 py-2 text-muted">{error || "No sessions match."}</div>}
+              </>
+            )}
           </Card>
         )}
       </div>
