@@ -23,7 +23,8 @@ export type ServerEvent =
   | (EventFields & { type: "egress_blocked" })
   | (EventFields & { type: "approval_required" })
   | (EventFields & { type: "cron_completed" })
-  | (EventFields & { type: "pty_output" });
+  | (EventFields & { type: "pty_output" })
+  | (EventFields & { type: "pty_exit" });
 
 export type ClientMessage =
   | { type: "prompt_send"; session_id: string; prompt: string }
@@ -49,6 +50,7 @@ const eventTypes = new Set<string>([
   "approval_required",
   "cron_completed",
   "pty_output",
+  "pty_exit",
 ]);
 
 const stringFields = ["session_id", "text", "tool_call_id", "id", "data", "name", "arguments"];

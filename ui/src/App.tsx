@@ -34,6 +34,29 @@ export type AppState = { sessions: SessionRow[] };
 
 const noItems: ChatItem[] = [];
 
+function cancelPending(items: ChatItem[]): ChatItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.type === "approval" && item.state === "pending") {
+      changed = true;
+      return { ...item, state: "cancelled" as const };
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
+function cancelPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatItem[]> {
+  let changed = false;
+  const next: Record<string, ChatItem[]> = {};
+  for (const [id, items] of Object.entries(all)) {
+    const updated = cancelPending(items);
+    if (updated !== items) changed = true;
+    next[id] = updated;
+  }
+  return changed ? next : all;
+}
+
 function toSession(s: SessionJSON): SessionRow {
   const when = relativeTime(s.updated_at) || "now";
   const meta = s.provider ? `${when} · ${s.provider}` : when;
@@ -133,8 +156,12 @@ export function App() {
       setConnected(false);
       return;
     }
-    setConnected(socket.status === "open");
-    return socket.onStatus((status) => setConnected(status === "open"));
+    const apply = (open: boolean) => {
+      setConnected(open);
+      setChats((all) => cancelPendingChats(all));
+    };
+    apply(socket.status === "open");
+    return socket.onStatus((status) => apply(status === "open"));
   }, [socket]);
 
   useEffect(() => {
