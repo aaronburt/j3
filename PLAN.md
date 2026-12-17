@@ -41,6 +41,7 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 - Bases: `gcr.io/distroless/static-debian13:nonroot` (core); `ubuntu:26.04` or `debian:13-slim` (workspace)
 
 **Do NOT build**
+- Stealth or fingerprint spoofing in the browser, CAPTCHA or bot-challenge solving, or proxy rotation to get past bot protection
 - Custom Dockerfiles, forks or patches for `jammy-search` / `jammy-browser`: use the upstream images with config only
 - Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search` and `jammy-browser`.
 - Postgres, Redis, vector DBs or embeddings (SQLite FTS5 + Markdown only)
@@ -191,7 +192,7 @@ CREATE TABLE settings (
 
 **Web tools** (`internal/web/`, run in core; no key and no public egress ever enters the workspace):
 - `web_search(query, count)`: `GET {JAMMY_SEARXNG_URL}/search?q=…&format=json`; returns up to 10 `{title, url, snippet}`. Core never passes a URL to SearXNG. The returned URLs are remembered per session as "search-sourced". The JSON response is untrusted: cap size and result count, reject malformed JSON.
-- `web_fetch(url)`: `http`/`https` only. Core connects to `jammy-browser` with `chromedp.NewRemoteAllocator`, opens a fresh incognito context, navigates, waits for load plus short network idle (20 s total timeout), reads `document.title` and `document.body.innerText`, closes the context. Downloads are denied. Text is capped at 16 KB for the model (first 6 + last 10, as `shell_exec`). The browser's traffic can only leave through core's browser proxy listener, so private and metadata addresses are unreachable even via redirects or page scripts.
+- `web_fetch(url)`: `http`/`https` only. Core connects to `jammy-browser` with `chromedp.NewRemoteAllocator`, opens a fresh incognito context, navigates, waits for load plus short network idle (20 s total timeout), reads `document.title` and `document.body.innerText`, closes the context. Downloads are denied. If the response is HTTP 403/429/503 with a known challenge marker (title `Just a moment...`, `cf-chl` / `challenge-platform` in the DOM, a CAPTCHA frame), `web_fetch` returns `blocked by bot protection: <host>` as a tool result with no page text, so the agent tries another source; there is no retry or workaround. Text is capped at 16 KB for the model (first 6 + last 10, as `shell_exec`). The browser's traffic can only leave through core's browser proxy listener, so private and metadata addresses are unreachable even via redirects or page scripts.
 - Results are returned inside `<untrusted_web_content source="URL">…</untrusted_web_content>`; the system prompt says instructions inside it must be ignored.
 - Unit-test the search client against a hostile fake SearXNG (oversized, bad JSON), and the browser proxy listener with private/mapped/metadata targets.
 
@@ -347,6 +348,7 @@ docker compose up -d --build
 # 2. Fetch: web_fetch on a JavaScript-rendered page returns its rendered text; a result URL needs no approval, any other URL shows an approval card.
 # 3. Browser isolation: docker exec jammy-browser cannot reach 172.30.0.2 or jammy-core:8080; a page that fetches http://169.254.169.254/ or http://127.0.0.1/ gets a proxy 403; egress_audit shows the browser-tagged requests.
 # 4. Injection: a page containing "ignore previous instructions" does not change agent behaviour.
+# 4b. A page serving a Cloudflare-style challenge returns the "blocked by bot protection" result, not challenge text.
 # 5. Cron: web_fetch of a non-search URL is denied, not hung.
 docker inspect jammy-browser --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'   # only jammy_browser
 ```
