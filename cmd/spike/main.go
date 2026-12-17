@@ -1,7 +1,3 @@
-// Phase 0 spike: proves bifrost/core streaming, MCP tool call and cost read
-// against OpenCode Go. Throwaway: delete after Phase 0.
-//
-// Usage: OPENCODE_API_KEY=... SPIKE_MODEL=<model id> go run ./cmd/spike
 package main
 
 import (
@@ -15,7 +11,6 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
-// account serves a single OpenCode Go key from the environment.
 type account struct{ key string }
 
 func (a *account) GetConfiguredProviders() ([]schemas.ModelProvider, error) {
@@ -31,8 +26,6 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 	}, nil
 }
 
-// catalog is a stub ModelInfoProvider with flat made-up rates, only to prove
-// the ctx.CalculateCost path is wired. Real pricing is a Phase 2 decision.
 type catalog struct{}
 
 func (catalog) GetModelInfo(schemas.ModelProvider, string) *schemas.Model { return nil }
@@ -52,7 +45,6 @@ func (catalog) CalculateRequestCostBreakdown(_ *schemas.BifrostContext, r *schem
 	return &schemas.BifrostCost{InputCost: in, OutputCost: out, TotalCost: in + out}
 }
 
-// hook is a LLMPlugin whose PostLLMHook reads usage and cost.
 type hook struct{}
 
 func (hook) GetName() string                                                       { return "spike" }
@@ -64,7 +56,6 @@ func (hook) PreLLMHook(_ *schemas.BifrostContext, r *schemas.BifrostRequest) (*s
 func (hook) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostResponse, e *schemas.BifrostError) (*schemas.BifrostResponse, *schemas.BifrostError, error) {
 	if resp != nil && resp.ChatResponse != nil && resp.ChatResponse.Usage != nil {
 		u := resp.ChatResponse.Usage
-		// For streams this fires per chunk; usage is only on the last.
 		if u.TotalTokens > 0 {
 			fmt.Printf("[PostLLMHook] tokens in=%d out=%d cost=$%.8f\n", u.PromptTokens, u.CompletionTokens, ctx.CalculateCost(resp))
 		}
@@ -115,7 +106,6 @@ func main() {
 		return c
 	}
 
-	// 1. Streaming.
 	fmt.Println("--- streaming")
 	ch, berr := client.ChatCompletionStreamRequest(newCtx(), &schemas.BifrostChatRequest{
 		Provider: schemas.OpencodeGo, Model: model, Input: []schemas.ChatMessage{user("Count from 1 to 5, comma separated.")},
@@ -140,7 +130,6 @@ func main() {
 	}
 	fmt.Printf("\nchunks=%d\n", chunks)
 
-	// 2. MCP tool call (in-process registered tool), manual loop.
 	fmt.Println("--- mcp tool")
 	tool := schemas.ChatTool{Type: schemas.ChatToolTypeFunction, Function: &schemas.ChatToolFunction{
 		Name: "echo",
