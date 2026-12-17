@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -60,22 +61,29 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 }
 
 type Client struct {
-	b   *bifrost.Bifrost
-	cfg *config.Holder
+	mu      sync.RWMutex
+	b       *bifrost.Bifrost
+	cfg     *config.Holder
+	servers []config.MCPServer
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
-	b, err := bifrost.Init(ctx, schemas.BifrostConfig{
-		Account: &account{cfg: cfg},
-		Logger:  bifrost.NewDefaultLogger(schemas.LogLevelWarn),
-	})
+	servers := cloneServers(cfg.Load().MCPServers)
+	b, err := initBifrost(ctx, cfg, servers)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{b: b, cfg: cfg}, nil
+	return &Client{b: b, cfg: cfg, servers: servers}, nil
 }
 
-func (c *Client) Close() { c.b.Shutdown() }
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.b != nil {
+		c.b.Shutdown()
+		c.b = nil
+	}
+}
 
 type ToolCall struct {
 	ID        string
@@ -136,8 +144,13 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 	if len(tools) > 0 {
 		req.Params = &schemas.ChatParameters{Tools: tools}
 	}
+	b, _, release, err := c.acquire(ctx)
+	if err != nil {
+		return Turn{}, err
+	}
+	defer release()
 	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
-	stream, berr := c.b.ChatCompletionStreamRequest(bctx, req)
+	stream, berr := b.ChatCompletionStreamRequest(bctx, req)
 	if berr != nil {
 		return Turn{}, bifrostError(berr)
 	}
