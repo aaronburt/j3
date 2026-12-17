@@ -16,7 +16,9 @@ export type Cron = { id: string; name: string; prompt: string; schedule: string;
 export type Policy = "auto" | "ask" | "deny";
 export type Provider = { name: string; key: string; state: string };
 export type Container = { name: string; role: string; mem: string };
-export type Skill = { name: string; desc: string };
+export type Skill = { name: string; description: string };
+export type SkillDetail = Skill & { body: string };
+export type MemoryDoc = { content: string; cap: number };
 
 export type SessionJSON = {
   id: string;
@@ -200,4 +202,36 @@ export async function removeAllow(domain: string): Promise<void> {
 
 export async function listAudit(limit = 100): Promise<AuditEntry[]> {
   return request<AuditEntry[]>("GET", `/api/egress/audit?limit=${limit}`);
+}
+
+export async function getSoul(): Promise<{ content: string }> {
+  return request<{ content: string }>("GET", "/api/soul");
+}
+
+export async function updateSoul(content: string): Promise<void> {
+  await request<void>("PUT", "/api/soul", { content });
+}
+
+export async function getMemory(): Promise<MemoryDoc> {
+  return request<MemoryDoc>("GET", "/api/memory");
+}
+
+export async function updateMemory(content: string): Promise<void> {
+  await request<void>("PUT", "/api/memory", { content });
+}
+
+export async function listSkills(): Promise<Skill[]> {
+  return request<Skill[]>("GET", "/api/skills");
+}
+
+export async function getSkill(name: string): Promise<SkillDetail> {
+  return request<SkillDetail>("GET", `/api/skills/${encodeURIComponent(name)}`);
+}
+
+export async function updateSkill(name: string, description: string, body: string): Promise<void> {
+  await request<void>("PUT", `/api/skills/${encodeURIComponent(name)}`, { description, body });
+}
+
+export async function deleteSkill(name: string): Promise<void> {
+  await request<void>("DELETE", `/api/skills/${encodeURIComponent(name)}`);
 }
