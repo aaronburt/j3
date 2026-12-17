@@ -21,6 +21,7 @@ import (
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/ipc"
 	"github.com/aaronburt/j3/internal/llm"
+	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -58,13 +59,19 @@ var testSessionKey = func() []byte {
 	return sum[:]
 }()
 
-func newServer(t *testing.T, l agent.LLM) *httptest.Server {
+func newTestServer(t *testing.T, l agent.LLM) (*httptest.Server, *Server) {
 	t.Helper()
-	ts, _ := newServerWithStore(t, l)
-	return ts
+	ts, srv, _ := newTestServerWithStore(t, l)
+	return ts, srv
 }
 
 func newServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *store.Store) {
+	t.Helper()
+	ts, _, st := newTestServerWithStore(t, l)
+	return ts, st
+}
+
+func newTestServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *Server, *store.Store) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {
@@ -80,13 +87,21 @@ func newServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *store.Sto
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,
-		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg},
+		Agent:       &agent.Agent{Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg, Approvals: agent.NewApprovals()},
+		Allow:       proxy.NewAllowlist(),
+		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts, st
+	return ts, srv, st
+}
+
+func newServer(t *testing.T, l agent.LLM) *httptest.Server {
+	t.Helper()
+	ts, _ := newTestServer(t, l)
+	return ts
 }
 
 func loginClient(t *testing.T, ts *httptest.Server) *http.Client {

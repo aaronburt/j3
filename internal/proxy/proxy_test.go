@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ func TestBlockedAddr(t *testing.T) {
 		"10.1.2.3":               true,
 		"172.16.0.1":             true,
 		"172.30.0.2":             true,
+		"172.31.0.2":             true,
 		"192.168.1.1":            true,
 		"169.254.169.254":        true,
 		"0.0.0.0":                true,
@@ -147,7 +149,7 @@ func TestForwardHTTP(t *testing.T) {
 
 	audit.mu.Lock()
 	defer audit.mu.Unlock()
-	if len(audit.events) != 2 || !audit.events[0].Allowed || audit.events[1].Allowed || audit.events[1].Host != "blocked.test" {
+	if len(audit.events) != 2 || !audit.events[0].Allowed || audit.events[1].Allowed || audit.events[1].Host != "blocked.test" || audit.events[0].Source != "workspace" || audit.events[1].Source != "workspace" {
 		t.Fatalf("audit: %+v", audit.events)
 	}
 }
@@ -244,5 +246,267 @@ func TestConnectBlocksResolvedPrivateAddress(t *testing.T) {
 		if status != 403 {
 			t.Errorf("%s: %d", target, status)
 		}
+	}
+}
+
+func TestBlockedTargetsBothListeners(t *testing.T) {
+	targets := []string{
+		"127.0.0.1:80",
+		"[::1]:80",
+		"10.0.0.5:80",
+		"172.30.0.2:8080",
+		"172.31.0.2:8080",
+		"169.254.169.254:80",
+		"[::ffff:127.0.0.1]:80",
+		"[::ffff:a9fe:a9fe]:80",
+		"0.0.0.0:80",
+		"localhost:80",
+	}
+	hosts := make([]string, len(targets))
+	for i, target := range targets {
+		hosts[i] = hostOnly(target)
+	}
+	listeners := map[string]func(t *testing.T) string{
+		"workspace": func(t *testing.T) string {
+			return startProxy(t, &Proxy{Allowlist: NewAllowlist(hosts...)})
+		},
+		"browser": func(t *testing.T) string {
+			return startProxy(t, &Proxy{AllowAll: true, Source: "browser"})
+		},
+	}
+	for name, start := range listeners {
+		t.Run(name, func(t *testing.T) {
+			proxyAddr := start(t)
+			pu, _ := url.Parse("http://" + proxyAddr)
+			client := &http.Client{
+				Transport: &http.Transport{Proxy: http.ProxyURL(pu)},
+				Timeout:   10 * time.Second,
+			}
+			for _, target := range targets {
+				status, c, _ := connectStatus(t, proxyAddr, target)
+				c.Close()
+				if status != http.StatusForbidden {
+					t.Errorf("CONNECT %s: %d", target, status)
+				}
+				resp, err := client.Get("http://" + target + "/")
+				if err != nil {
+					t.Errorf("GET %s: %v", target, err)
+					continue
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusForbidden {
+					t.Errorf("GET %s: %d", target, resp.StatusCode)
+				}
+			}
+		})
+	}
+}
+
+func TestBrowserListenerAllowsPublicHost(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("ok " + r.Host))
+	}))
+	defer origin.Close()
+	browserAudit := &auditLog{}
+	browserAddr := startProxy(t, &Proxy{
+		AllowAll:    true,
+		Source:      "browser",
+		Audit:       browserAudit.add,
+		DialContext: redirectTo(origin.Listener.Addr().String()),
+	})
+	pu, _ := url.Parse("http://" + browserAddr)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	resp, err := client.Get("http://public.example/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browser GET: %d", resp.StatusCode)
+	}
+	status, c, _ := connectStatus(t, browserAddr, "public.example:443")
+	c.Close()
+	if status != http.StatusOK {
+		t.Fatalf("browser CONNECT: %d", status)
+	}
+	browserAudit.mu.Lock()
+	browserEvents := append([]Event(nil), browserAudit.events...)
+	browserAudit.mu.Unlock()
+	if len(browserEvents) != 2 || !browserEvents[0].Allowed || !browserEvents[1].Allowed ||
+		browserEvents[0].Source != "browser" || browserEvents[1].Source != "browser" || browserEvents[1].Host != "public.example" {
+		t.Fatalf("browser audit: %+v", browserEvents)
+	}
+
+	workspaceAudit := &auditLog{}
+	workspaceAddr := startProxy(t, &Proxy{
+		Allowlist:   NewAllowlist("allowed.example"),
+		Audit:       workspaceAudit.add,
+		DialContext: redirectTo(origin.Listener.Addr().String()),
+	})
+	pu, _ = url.Parse("http://" + workspaceAddr)
+	client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	resp, err = client.Get("http://allowed.example/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("workspace allowed GET: %d", resp.StatusCode)
+	}
+	resp, err = client.Get("http://public.example/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("workspace blocked GET: %d", resp.StatusCode)
+	}
+	status, c, _ = connectStatus(t, workspaceAddr, "public.example:443")
+	c.Close()
+	if status != http.StatusForbidden {
+		t.Fatalf("workspace blocked CONNECT: %d", status)
+	}
+	status, c, _ = connectStatus(t, workspaceAddr, "allowed.example:443")
+	c.Close()
+	if status != http.StatusOK {
+		t.Fatalf("workspace allowed CONNECT: %d", status)
+	}
+	workspaceAudit.mu.Lock()
+	workspaceEvents := append([]Event(nil), workspaceAudit.events...)
+	workspaceAudit.mu.Unlock()
+	if len(workspaceEvents) != 4 || !workspaceEvents[0].Allowed || workspaceEvents[1].Allowed || workspaceEvents[2].Allowed || !workspaceEvents[3].Allowed {
+		t.Fatalf("workspace audit: %+v", workspaceEvents)
+	}
+	for _, e := range workspaceEvents {
+		if e.Source != "workspace" {
+			t.Fatalf("workspace audit source: %+v", e)
+		}
+	}
+}
+
+func fakeResolver(t *testing.T, ip net.IP) *net.Resolver {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if resp, ok := dnsReply(buf[:n], ip.To4()); ok {
+				pc.WriteTo(resp, addr)
+			}
+		}
+	}()
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "udp", pc.LocalAddr().String())
+		},
+	}
+}
+
+func dnsReply(query []byte, ip net.IP) ([]byte, bool) {
+	if len(query) < 12 {
+		return nil, false
+	}
+	off := 12
+	for off < len(query) {
+		l := int(query[off])
+		off++
+		if l == 0 {
+			break
+		}
+		if off+l > len(query) {
+			return nil, false
+		}
+		off += l
+	}
+	if off+4 > len(query) {
+		return nil, false
+	}
+	qtype := binary.BigEndian.Uint16(query[off : off+2])
+	qend := off + 4
+	answer := uint16(0)
+	if qtype == 1 && ip != nil {
+		answer = 1
+	}
+	resp := make([]byte, 0, qend+16)
+	resp = append(resp, query[0], query[1], 0x81, 0x80, 0, 1, 0, byte(answer), 0, 0, 0, 0)
+	resp = append(resp, query[12:qend]...)
+	if answer == 1 {
+		resp = append(resp, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
+		resp = append(resp, ip...)
+	}
+	return resp, true
+}
+
+func TestRedirectToPrivateBlocked(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer origin.Close()
+	resolver := fakeResolver(t, net.IPv4(127, 0, 0, 1))
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err == nil && strings.EqualFold(host, "public.example") {
+			var d net.Dialer
+			return d.DialContext(ctx, network, origin.Listener.Addr().String())
+		}
+		return safeDialContext(ctx, network, address, resolver)
+	}
+	for name, p := range map[string]*Proxy{
+		"workspace": {Allowlist: NewAllowlist("public.example"), DialContext: dial},
+		"browser":   {AllowAll: true, Source: "browser", DialContext: dial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proxyAddr := startProxy(t, p)
+			pu, _ := url.Parse("http://" + proxyAddr)
+			client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+			resp, err := client.Get("http://public.example/start")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("redirect: %d", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestBlocksDNSRebinding(t *testing.T) {
+	resolver := fakeResolver(t, net.IPv4(127, 0, 0, 1))
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		return safeDialContext(ctx, network, address, resolver)
+	}
+	for name, p := range map[string]*Proxy{
+		"workspace": {Allowlist: NewAllowlist("rebind.test"), DialContext: dial},
+		"browser":   {AllowAll: true, Source: "browser", DialContext: dial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proxyAddr := startProxy(t, p)
+			status, c, _ := connectStatus(t, proxyAddr, "rebind.test:80")
+			c.Close()
+			if status != http.StatusForbidden {
+				t.Fatalf("CONNECT: %d", status)
+			}
+			pu, _ := url.Parse("http://" + proxyAddr)
+			client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+			resp, err := client.Get("http://rebind.test/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("GET: %d", resp.StatusCode)
+			}
+		})
 	}
 }

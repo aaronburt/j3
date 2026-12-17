@@ -1,0 +1,115 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+
+	"github.com/aaronburt/j3/internal/llm"
+)
+
+type Approvals struct {
+	mu      sync.Mutex
+	pending map[string]chan bool
+	replied map[string]bool
+}
+
+func NewApprovals() *Approvals {
+	return &Approvals{
+		pending: map[string]chan bool{},
+		replied: map[string]bool{},
+	}
+}
+
+func (a *Approvals) Register(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pending == nil {
+		a.pending = map[string]chan bool{}
+	}
+	if a.replied == nil {
+		a.replied = map[string]bool{}
+	}
+	a.pending[id] = make(chan bool, 1)
+	delete(a.replied, id)
+}
+
+func (a *Approvals) Wait(ctx context.Context, id string) (bool, error) {
+	a.mu.Lock()
+	ch, ok := a.pending[id]
+	a.mu.Unlock()
+	if !ok {
+		return false, ctx.Err()
+	}
+	cleanup := func() {
+		a.mu.Lock()
+		if a.pending[id] == ch {
+			delete(a.pending, id)
+			delete(a.replied, id)
+		}
+		a.mu.Unlock()
+	}
+	defer cleanup()
+	select {
+	case approve := <-ch:
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return approve, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (a *Approvals) Reply(id string, approve bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ch, ok := a.pending[id]
+	if !ok || a.replied[id] {
+		return false
+	}
+	if a.replied == nil {
+		a.replied = map[string]bool{}
+	}
+	select {
+	case ch <- approve:
+		a.replied[id] = true
+		return true
+	default:
+		return false
+	}
+}
+
+func approvalPreview(tc llm.ToolCall) string {
+	switch tc.Name {
+	case "memory_append":
+		var args struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
+			return args.Text
+		}
+	case "memory_replace":
+		var args struct {
+			OldText string `json:"old_text"`
+			NewText string `json:"new_text"`
+		}
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
+			return "- " + args.OldText + "\n+ " + args.NewText
+		}
+	case "skill_save":
+		var args struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Body        string `json:"body"`
+		}
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
+			return args.Name + "\n" + args.Description + "\n\n" + args.Body
+		}
+	case "web_fetch":
+		if u, ok := fetchURLArg(tc.Arguments); ok {
+			return u
+		}
+	}
+	return tc.Arguments
+}
