@@ -156,13 +156,22 @@ func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSt
 	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt, maxSteps: maxSteps, headless: true}, emit)
 }
 
+func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
+	rc := a.Config.Load()
+	if explicit, ok := rc.ExplicitPolicy("web_fetch"); ok && explicit != "auto" {
+		return explicit
+	}
+	u, ok := fetchURLArg(tc.Arguments)
+	if ok && a.isSourced(sessionID, u) {
+		return "auto"
+	}
+	return "ask"
+}
+
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID string, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
 	policy := a.Config.Load().Policy(tc.Name)
-	if tc.Name == "web_fetch" && policy == "auto" {
-		u, ok := fetchURLArg(tc.Arguments)
-		if !ok || !a.isSourced(sessionID, u) {
-			policy = "ask"
-		}
+	if tc.Name == "web_fetch" {
+		policy = a.webFetchPolicy(sessionID, tc)
 	}
 	switch policy {
 	case "auto":

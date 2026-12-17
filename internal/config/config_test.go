@@ -82,6 +82,34 @@ func TestLoadEnv(t *testing.T) {
 	}
 }
 
+func TestExplicitPolicy(t *testing.T) {
+	var nilRC *RuntimeConfig
+	if _, ok := nilRC.ExplicitPolicy("web_fetch"); ok {
+		t.Fatal("nil config returned explicit policy")
+	}
+	rc := &RuntimeConfig{}
+	if v, ok := rc.ExplicitPolicy("web_fetch"); ok || v != "" {
+		t.Fatalf("missing override: %q %v", v, ok)
+	}
+	rc.Approvals = map[string]string{"web_fetch": "auto", "shell_exec": "deny", "file_read": "bogus"}
+	cases := []struct {
+		tool string
+		want string
+		ok   bool
+	}{
+		{"web_fetch", "auto", true},
+		{"shell_exec", "deny", true},
+		{"file_read", "ask", true},
+		{"session_search", "", false},
+	}
+	for _, tc := range cases {
+		v, ok := rc.ExplicitPolicy(tc.tool)
+		if v != tc.want || ok != tc.ok {
+			t.Errorf("%s: got %q %v want %q %v", tc.tool, v, ok, tc.want, tc.ok)
+		}
+	}
+}
+
 func TestSeedAndHolder(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
