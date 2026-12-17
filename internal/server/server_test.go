@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -59,12 +60,23 @@ var testSessionKey = func() []byte {
 
 func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 	t.Helper()
+	ts, _ := newServerWithStore(t, l)
+	return ts
+}
+
+func newServerWithStore(t *testing.T, l agent.LLM) (*httptest.Server, *store.Store) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 3})
+	cfg := config.NewHolder(&config.RuntimeConfig{
+		Providers:       map[string]config.Provider{"p": {Name: "p"}, "q": {Name: "q"}},
+		DefaultProvider: "p",
+		DefaultModel:    "m",
+		MaxSteps:        3,
+	})
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,
@@ -74,7 +86,7 @@ func newServer(t *testing.T, l agent.LLM) *httptest.Server {
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts
+	return ts, st
 }
 
 func loginClient(t *testing.T, ts *httptest.Server) *http.Client {
@@ -208,5 +220,167 @@ func TestWebSocketRejectsForeignOrigin(t *testing.T) {
 	})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("got %v %v", resp, err)
+	}
+}
+
+func doRequest(t *testing.T, client *http.Client, method, url, body string) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, data
+}
+
+func TestPatchSession(t *testing.T) {
+	ts := newServer(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+
+	cases := []struct {
+		name  string
+		body  string
+		title string
+		prov  string
+		model string
+	}{
+		{"title", `{"title":"renamed"}`, "renamed", "p", "m"},
+		{"provider", `{"provider":"q"}`, "renamed", "q", "m"},
+		{"model", `{"model":"m2"}`, "renamed", "q", "m2"},
+	}
+	for _, tc := range cases {
+		resp, data := doRequest(t, client, http.MethodPatch, ts.URL+"/api/sessions/"+id, tc.body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d %s", tc.name, resp.StatusCode, data)
+		}
+		var got sessionJSON
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Title != tc.title || got.Provider != tc.prov || got.Model != tc.model || got.ID != id {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+	}
+
+	bad := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"empty title", "/api/sessions/" + id, `{"title":""}`},
+		{"blank title", "/api/sessions/" + id, `{"title":"   "}`},
+		{"long title", "/api/sessions/" + id, `{"title":"` + strings.Repeat("a", 201) + `"}`},
+		{"unknown provider", "/api/sessions/" + id, `{"provider":"nope"}`},
+		{"empty model", "/api/sessions/" + id, `{"model":""}`},
+		{"invalid json", "/api/sessions/" + id, `{"title":`},
+	}
+	for _, tc := range bad {
+		resp, data := doRequest(t, client, http.MethodPatch, ts.URL+tc.path, tc.body)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status %d %s", tc.name, resp.StatusCode, data)
+		}
+	}
+	resp, data := doRequest(t, client, http.MethodPatch, ts.URL+"/api/sessions/missing", `{"title":"x"}`)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing: status %d %s", resp.StatusCode, data)
+	}
+}
+
+func TestDeleteSessionAndCosts(t *testing.T) {
+	ts, st := newServerWithStore(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	if _, err := st.AddMessage(context.Background(), store.Message{
+		SessionID: id, Role: "user", Text: "deletable elephant", TokensIn: 4, TokensOut: 2, CostUSD: 0.25,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, data := doRequest(t, client, http.MethodGet, ts.URL+"/api/sessions", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list: %d %s", resp.StatusCode, data)
+	}
+	var sessions []sessionJSON
+	if err := json.Unmarshal(data, &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].TokensIn != 4 || sessions[0].TokensOut != 2 || sessions[0].CostUSD != 0.25 {
+		t.Fatalf("%+v", sessions)
+	}
+
+	resp, data = doRequest(t, client, http.MethodDelete, ts.URL+"/api/sessions/"+id, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", resp.StatusCode, data)
+	}
+	resp, data = doRequest(t, client, http.MethodGet, ts.URL+"/api/sessions/"+id+"/messages", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("messages after delete: %d %s", resp.StatusCode, data)
+	}
+	resp, data = doRequest(t, client, http.MethodDelete, ts.URL+"/api/sessions/"+id, "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete missing: %d %s", resp.StatusCode, data)
+	}
+	resp, data = doRequest(t, client, http.MethodGet, ts.URL+"/api/search?q=elephant", "")
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(data)) != "[]" {
+		t.Fatalf("search after delete: %d %s", resp.StatusCode, data)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	ts, st := newServerWithStore(t, &fakeLLM{})
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	mid, err := st.AddMessage(context.Background(), store.Message{
+		SessionID: id, Role: "user", Text: "the quick brown fox jumps",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, data := doRequest(t, client, http.MethodGet, ts.URL+"/api/search?q=quick+brown", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("search: %d %s", resp.StatusCode, data)
+	}
+	var hits []searchHitJSON
+	if err := json.Unmarshal(data, &hits); err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].MessageID != mid || hits[0].SessionID != id || !strings.Contains(hits[0].Snippet, "quick") {
+		t.Fatalf("%+v", hits)
+	}
+
+	for _, tc := range []struct {
+		name string
+		url  string
+	}{
+		{"missing q", "/api/search"},
+		{"empty q", "/api/search?q="},
+		{"blank q", "/api/search?q=+"},
+		{"bad limit", "/api/search?q=quick&limit=abc"},
+		{"zero limit", "/api/search?q=quick&limit=0"},
+	} {
+		resp, data := doRequest(t, client, http.MethodGet, ts.URL+tc.url, "")
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", tc.name, resp.StatusCode, data)
+		}
+	}
+
+	for _, q := range []string{"quick+%22brown", "%2A", "%22", "quick+OR+jumps", "quick*"} {
+		resp, data := doRequest(t, client, http.MethodGet, ts.URL+"/api/search?q="+q, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("q=%s: %d %s", q, resp.StatusCode, data)
+		}
 	}
 }
