@@ -69,6 +69,7 @@ export function App() {
   const [terminal, setTerminal] = useState(false);
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
   const [socket, setSocket] = useState<Socket | null>(null);
+  const [connected, setConnected] = useState(false);
 
   const setChatItems = useCallback((id: string, fn: (items: ChatItem[]) => ChatItem[]) => {
     setChats((all) => ({ ...all, [id]: fn(all[id] ?? []) }));
@@ -126,6 +127,15 @@ export function App() {
       setSocket(null);
     };
   }, [authed]);
+
+  useEffect(() => {
+    if (!socket) {
+      setConnected(false);
+      return;
+    }
+    setConnected(socket.status === "open");
+    return socket.onStatus((status) => setConnected(status === "open"));
+  }, [socket]);
 
   useEffect(() => {
     if (!socket) return;
@@ -210,6 +220,7 @@ export function App() {
             items={items}
             setItems={setChatItems}
             socket={socket}
+            connected={connected}
             terminalOpen={terminal}
             closeTerminal={() => setTerminal(false)}
           />
