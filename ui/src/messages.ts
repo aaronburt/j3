@@ -77,10 +77,97 @@ function toolCalls(payload: unknown): { id: string; name: string; arguments: str
   return out;
 }
 
+const blockedPrefix = "blocked by bot protection";
+const openWrapper = "<untrusted_web_content";
+const closeWrapper = "</untrusted_web_content>";
+
+function unwrap(text: string): { inner: string; source: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed.toLowerCase().startsWith(openWrapper)) return null;
+  const openEnd = trimmed.indexOf(">");
+  if (openEnd < 0) return null;
+  const closeIndex = trimmed.toLowerCase().lastIndexOf(closeWrapper);
+  if (closeIndex <= openEnd) return null;
+  const open = trimmed.slice(0, openEnd + 1);
+  const match = /source="([^"]*)"/.exec(open);
+  const source = match ? decodeEntities(match[1]) : "";
+  const inner = trimmed.slice(openEnd + 1, closeIndex);
+  return { inner: inner.replace(/^\r?\n/, "").replace(/\r?\n$/, ""), source };
+}
+
+function decodeEntities(value: string): string {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+function sliceChars(value: string, max: number): string {
+  const chars = Array.from(value);
+  return chars.length <= max ? value : chars.slice(0, max).join("");
+}
+
+function parseSearchOutput(text: string): { body: string[]; summary: string } {
+  const trimmed = text.trim();
+  if (trimmed === "no results") return { body: [], summary: "0 results" };
+  const wrapped = unwrap(text);
+  if (!wrapped) return { body: [], summary: trimmed };
+  const results: string[] = [];
+  let title = "";
+  let url = "";
+  let snippet = "";
+  const flush = () => {
+    if (title !== "" || url !== "" || snippet !== "") {
+      results.push(`${title}|${url}|${snippet}`);
+    }
+  };
+  for (const raw of wrapped.inner.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const trimmedLine = line.trim();
+    if (trimmedLine === "") continue;
+    const match = /^\d+\. (.*)$/.exec(line);
+    if (match) {
+      flush();
+      title = match[1];
+      url = "";
+      snippet = "";
+      continue;
+    }
+    if (title === "") continue;
+    if (url === "") url = trimmedLine;
+    else if (snippet === "") snippet = trimmedLine;
+    else snippet = `${snippet} ${trimmedLine}`;
+  }
+  flush();
+  return { body: results, summary: `${results.length} results` };
+}
+
+function parseFetchOutput(text: string): { body: string[]; summary: string } {
+  const trimmed = text.trim();
+  if (trimmed.startsWith(blockedPrefix)) return { body: [], summary: trimmed };
+  const wrapped = unwrap(text);
+  if (!wrapped) return { body: trimmed === "" ? [] : [sliceChars(trimmed, 600)], summary: "" };
+  return { body: [sliceChars(wrapped.inner.trim(), 600), wrapped.source], summary: "" };
+}
+
+export function applyToolOutput(item: ToolItem, text: string): ToolItem {
+  if (item.kind === "search") {
+    const parsed = parseSearchOutput(text);
+    return { ...item, body: parsed.body, summary: parsed.summary, ok: undefined };
+  }
+  if (item.kind === "fetch") {
+    const parsed = parseFetchOutput(text);
+    return { ...item, body: parsed.body, summary: parsed.summary, ok: undefined };
+  }
+  return { ...item, body: text.split("\n"), ok: outputOk(text), summary: outputSummary(item.kind, text) };
+}
+
 function fillToolOutput(item: ToolItem, text: string): void {
-  item.body = text.split("\n");
-  item.ok = outputOk(text);
-  item.summary = outputSummary(item.kind, text);
+  const updated = applyToolOutput(item, text);
+  item.body = updated.body;
+  item.summary = updated.summary;
+  item.ok = updated.ok;
 }
 
 export function toChatItems(rows: MessageJSON[]): ChatItem[] {

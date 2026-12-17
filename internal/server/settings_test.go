@@ -524,3 +524,69 @@ func TestStatusEndpoint(t *testing.T) {
 		t.Fatalf("error response %+v", errResp)
 	}
 }
+
+type statusWebResponse struct {
+	Search  string `json:"search"`
+	Browser string `json:"browser"`
+}
+
+func TestStatusWebProbes(t *testing.T) {
+	searchOK := true
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		if !searchOK {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(search.Close)
+	cdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json/version" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"Browser":"test"}`))
+	}))
+	t.Cleanup(cdp.Close)
+
+	ts, srv := newSettingsServer(t, &config.RuntimeConfig{Providers: map[string]config.Provider{}})
+	client := loginClient(t, ts)
+
+	read := func() statusWebResponse {
+		t.Helper()
+		status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/status", "")
+		if status != http.StatusOK {
+			t.Fatalf("status %d %s", status, body)
+		}
+		var resp statusWebResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	if got := read(); got.Search != "not configured" || got.Browser != "not configured" {
+		t.Fatalf("missing config: %+v", got)
+	}
+
+	srv.SearxngURL = search.URL + "/"
+	srv.BrowserCDP = "ws://" + strings.TrimPrefix(cdp.URL, "http://")
+	if got := read(); got.Search != "ok" || got.Browser != "ok" {
+		t.Fatalf("healthy: %+v", got)
+	}
+
+	searchOK = false
+	if got := read(); got.Search != "status 503" || got.Browser != "ok" {
+		t.Fatalf("search down: %+v", got)
+	}
+
+	srv.BrowserCDP = "ws://"
+	if got := read(); got.Search != "status 503" || got.Browser != "invalid browser cdp url" {
+		t.Fatalf("bad cdp: %+v", got)
+	}
+}

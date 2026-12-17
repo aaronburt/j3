@@ -323,6 +323,32 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
                 {status.workspace ? status.workspace.status || "ok" : status.workspace_error || "unavailable"}
               </span>
             </Row>
+            <Row>
+              <span className={cx("size-2 rounded-full", status.search === "ok" ? "bg-ok" : "bg-err")} />
+              <span className="min-w-32 font-mono font-semibold">jammy-search</span>
+              <span className="hidden flex-1 text-[13px] text-muted sm:block">web search</span>
+              <span
+                className={cx(
+                  "ml-auto max-w-[60%] break-words text-right font-mono text-xs sm:ml-0",
+                  status.search !== "ok" && "text-err",
+                )}
+              >
+                {status.search || "unknown"}
+              </span>
+            </Row>
+            <Row>
+              <span className={cx("size-2 rounded-full", status.browser === "ok" ? "bg-ok" : "bg-err")} />
+              <span className="min-w-32 font-mono font-semibold">jammy-browser</span>
+              <span className="hidden flex-1 text-[13px] text-muted sm:block">headless browser</span>
+              <span
+                className={cx(
+                  "ml-auto max-w-[60%] break-words text-right font-mono text-xs sm:ml-0",
+                  status.browser !== "ok" && "text-err",
+                )}
+              >
+                {status.browser || "unknown"}
+              </span>
+            </Row>
           </>
         ) : (
           !statusError && <div className="px-4 pb-3.5 text-[13px] text-muted">Checking status…</div>

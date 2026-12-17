@@ -25,6 +25,8 @@ type Server struct {
 	Config          *config.Holder
 	Cipher          *config.Cipher
 	WorkspaceHealth func(ctx context.Context) (ipc.HealthResponse, error)
+	SearxngURL      string
+	BrowserCDP      string
 	Allow           *proxy.Allowlist
 	Hub             *Hub
 	Origins         []string
