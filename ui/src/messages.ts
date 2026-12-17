@@ -1,4 +1,4 @@
-import type { ChatItem, MessageJSON, ToolKind } from "./api";
+import type { ChatItem, MessageJSON, SearchResult, ToolKind } from "./api";
 
 export type ToolItem = Extract<ChatItem, { type: "tool" }>;
 
@@ -109,19 +109,23 @@ function sliceChars(value: string, max: number): string {
   return chars.length <= max ? value : chars.slice(0, max).join("");
 }
 
-function parseSearchOutput(text: string): { body: string[]; summary: string } {
+function parseSearchOutput(text: string): { results: SearchResult[]; summary: string } {
   const trimmed = text.trim();
-  if (trimmed === "no results") return { body: [], summary: "0 results" };
+  if (trimmed === "no results") return { results: [], summary: "0 results" };
   const wrapped = unwrap(text);
-  if (!wrapped) return { body: [], summary: trimmed };
-  const results: string[] = [];
+  if (!wrapped) return { results: [], summary: trimmed };
+  const results: SearchResult[] = [];
+  let active = false;
   let title = "";
   let url = "";
   let snippet = "";
   const flush = () => {
-    if (title !== "" || url !== "" || snippet !== "") {
-      results.push(`${title}|${url}|${snippet}`);
-    }
+    if (!active) return;
+    results.push({ title, url, snippet });
+    active = false;
+    title = "";
+    url = "";
+    snippet = "";
   };
   for (const raw of wrapped.inner.split("\n")) {
     const line = raw.replace(/\r$/, "");
@@ -130,18 +134,17 @@ function parseSearchOutput(text: string): { body: string[]; summary: string } {
     const match = /^\d+\. (.*)$/.exec(line);
     if (match) {
       flush();
+      active = true;
       title = match[1];
-      url = "";
-      snippet = "";
       continue;
     }
-    if (title === "") continue;
+    if (!active) continue;
     if (url === "") url = trimmedLine;
     else if (snippet === "") snippet = trimmedLine;
     else snippet = `${snippet} ${trimmedLine}`;
   }
   flush();
-  return { body: results, summary: `${results.length} results` };
+  return { results, summary: `${results.length} results` };
 }
 
 function parseFetchOutput(text: string): { body: string[]; summary: string } {
@@ -155,7 +158,7 @@ function parseFetchOutput(text: string): { body: string[]; summary: string } {
 export function applyToolOutput(item: ToolItem, text: string): ToolItem {
   if (item.kind === "search") {
     const parsed = parseSearchOutput(text);
-    return { ...item, body: parsed.body, summary: parsed.summary, ok: undefined };
+    return { ...item, body: [], results: parsed.results, summary: parsed.summary, ok: undefined };
   }
   if (item.kind === "fetch") {
     const parsed = parseFetchOutput(text);
@@ -167,6 +170,7 @@ export function applyToolOutput(item: ToolItem, text: string): ToolItem {
 function fillToolOutput(item: ToolItem, text: string): void {
   const updated = applyToolOutput(item, text);
   item.body = updated.body;
+  item.results = updated.results;
   item.summary = updated.summary;
   item.ok = updated.ok;
 }

@@ -4,10 +4,21 @@ export type Session = { id: string; title: string; meta: string; snippet: string
 
 export type ToolKind = "search" | "fetch" | "shell";
 
+export type SearchResult = { title: string; url: string; snippet: string };
+
 export type ChatItem =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
-  | { type: "tool"; kind: ToolKind; name: string; arg: string; summary: string; body: string[]; ok?: boolean }
+  | {
+      type: "tool";
+      kind: ToolKind;
+      name: string;
+      arg: string;
+      summary: string;
+      body: string[];
+      results?: SearchResult[];
+      ok?: boolean;
+    }
   | { type: "approval"; tool: string; note: string; diff: string; state: "pending" | "approved" | "denied" };
 
 export type AllowEntry = { domain: string; by: "system" | "you" };
