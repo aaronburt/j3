@@ -28,6 +28,18 @@ function approvalNote(tool: string): string {
   return "tool call needs approval";
 }
 
+function cancelPending(items: ChatItem[]): ChatItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.type === "approval" && item.state === "pending") {
+      changed = true;
+      return { ...item, state: "cancelled" as const };
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
 function sumTotals(rows: { tokens_in: number; tokens_out: number; cost_usd: number }[]): Totals {
   let tokensIn = 0;
   let tokensOut = 0;
@@ -99,7 +111,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
   useEffect(() => {
     if (!socket) return;
     return socket.onEvent((event) => {
-      if (event.session_id !== sessionId) return;
+      if (!event.session_id || event.session_id !== sessionId) return;
       switch (event.type) {
         case "token_delta": {
           const delta = event.text ?? "";
@@ -155,10 +167,12 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
         }
         case "turn_done":
           setRunning(false);
+          setItems(sessionId, cancelPending);
           break;
         case "error":
           setError(event.text || "Something went wrong.");
           setRunning(false);
+          setItems(sessionId, cancelPending);
           break;
       }
     });
@@ -183,9 +197,9 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
   const waiting = running && (items.length === 0 || items[items.length - 1].type === "user");
 
   const decide = (item: ChatItem, state: "approved" | "denied") => {
-    if (item.type !== "approval") return;
+    if (item.type !== "approval" || item.state !== "pending" || !socket || !connected) return;
     setItems(sessionId, (xs) => xs.map((x) => (x === item ? { ...x, state } : x)));
-    socket?.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved" });
+    socket.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved" });
   };
 
   return (
@@ -272,7 +286,9 @@ function Item({ item, onDecide }: { item: ChatItem; onDecide: (s: "approved" | "
   return (
     <Card className="flex flex-col gap-2.5 border-accent-2 p-3.5">
       <div className="flex flex-wrap items-center gap-2.5">
-        <Pill className="text-warn">approval needed</Pill>
+        <Pill className={item.state === "cancelled" ? "text-muted" : "text-warn"}>
+          {item.state === "cancelled" ? "approval cancelled" : "approval needed"}
+        </Pill>
         <span className="font-mono font-semibold">{item.tool}</span>
         <span className="text-xs text-muted md:ml-auto">{item.note}</span>
       </div>
@@ -285,6 +301,7 @@ function Item({ item, onDecide }: { item: ChatItem; onDecide: (s: "approved" | "
       )}
       {item.state === "approved" && <div className="font-semibold text-ok">Approved</div>}
       {item.state === "denied" && <div className="font-semibold text-err">Denied · the agent was told "Denied by user"</div>}
+      {item.state === "cancelled" && <div className="font-semibold text-muted">Cancelled · this approval is no longer active</div>}
     </Card>
   );
 }
