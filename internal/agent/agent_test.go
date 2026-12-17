@@ -225,7 +225,7 @@ func TestTruncate(t *testing.T) {
 }
 
 func TestToolDefsMarshal(t *testing.T) {
-	b, err := json.Marshal(ToolDefs())
+	b, err := json.Marshal((&Agent{}).ToolDefs())
 	if err != nil || !strings.Contains(string(b), `"shell_exec"`) {
 		t.Fatalf("%v %s", err, b)
 	}

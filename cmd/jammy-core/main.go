@@ -24,6 +24,7 @@ import (
 	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/server"
 	"github.com/aaronburt/j3/internal/store"
+	"github.com/aaronburt/j3/internal/web"
 )
 
 func env(key, fallback string) string {
@@ -117,10 +118,17 @@ func main() {
 	}
 	defer llmClient.Close()
 	sessionKey := sha256.Sum256(append([]byte("jammy-session-v1:"), cfgEnv.MasterKey...))
+	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}, Approvals: agent.NewApprovals()}
+	if cfgEnv.SearxngURL != "" {
+		ag.Search = &web.Searcher{BaseURL: cfgEnv.SearxngURL, HTTP: &http.Client{Timeout: 12 * time.Second}}
+	}
+	if cfgEnv.BrowserCDP != "" {
+		ag.Fetch = &web.Fetcher{CDPURL: cfgEnv.BrowserCDP}
+	}
 	srv := &server.Server{
 		Store:       db,
 		Config:      runtime,
-		Agent:       &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: &agent.Brain{Dir: cfgEnv.DataDir}, Approvals: agent.NewApprovals()},
+		Agent:       ag,
 		Allow:       allow,
 		Hub:         server.NewHub(),
 		AccessToken: cfgEnv.AccessToken,
@@ -145,7 +153,7 @@ func main() {
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 	var browserEgress *http.Server
-	if os.Getenv("JAMMY_BROWSER_CDP") != "" {
+	if cfgEnv.BrowserCDP != "" {
 		browserAddr, err := browserProxyAddr()
 		if err != nil {
 			log.Fatal(err)

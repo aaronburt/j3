@@ -125,14 +125,31 @@ var toolTable = map[string]tool{
 			schemas.KV("limit", integer("Maximum results, default 10, max 20"))),
 		run: sessionSearch,
 	},
+	"web_search": {
+		def: def("web_search", "Search the web and return result titles, URLs and snippets.", []string{"query"},
+			schemas.KV("query", str("Search query")),
+			schemas.KV("count", integer("Number of results, default 5, max 10"))),
+		run: webSearch,
+	},
+	"web_fetch": {
+		def: def("web_fetch", "Fetch a web page and return its readable text wrapped as untrusted web content.", []string{"url"},
+			schemas.KV("url", str("Absolute http or https URL"))),
+		run: webFetch,
+	},
 }
 
-var toolOrder = []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search", "memory_read", "memory_append", "memory_replace", "skill_load", "skill_save", "session_search"}
+var toolOrder = []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search", "memory_read", "memory_append", "memory_replace", "skill_load", "skill_save", "session_search", "web_search", "web_fetch"}
 
-func ToolDefs() []schemas.ChatTool {
-	out := make([]schemas.ChatTool, len(toolOrder))
-	for i, name := range toolOrder {
-		out[i] = toolTable[name].def
+func (a *Agent) ToolDefs() []schemas.ChatTool {
+	out := make([]schemas.ChatTool, 0, len(toolOrder))
+	for _, name := range toolOrder {
+		if name == "web_search" && a.Search == nil {
+			continue
+		}
+		if name == "web_fetch" && a.Fetch == nil {
+			continue
+		}
+		out = append(out, toolTable[name].def)
 	}
 	return out
 }

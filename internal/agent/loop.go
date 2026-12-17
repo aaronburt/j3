@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/maximhq/bifrost/core/schemas"
 
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
+	"github.com/aaronburt/j3/internal/web"
 )
 
 const (
@@ -46,7 +48,11 @@ type Agent struct {
 	Config        *config.Holder
 	Brain         *Brain
 	Approvals     *Approvals
+	Search        *web.Searcher
+	Fetch         fetcher
 	ContextTokens int
+	sourceMu      sync.Mutex
+	sourced       map[string]map[string]struct{}
 }
 
 func (a *Agent) contextBudget() int {
@@ -139,7 +145,14 @@ func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSt
 }
 
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID string, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
-	switch a.Config.Load().Policy(tc.Name) {
+	policy := a.Config.Load().Policy(tc.Name)
+	if tc.Name == "web_fetch" && policy == "auto" {
+		u, ok := fetchURLArg(tc.Arguments)
+		if !ok || !a.isSourced(sessionID, u) {
+			policy = "ask"
+		}
+	}
+	switch policy {
 	case "auto":
 		return "", true, nil
 	case "deny":
@@ -182,7 +195,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, opts.prompt), llm.Turn{}); err != nil {
 		return err
 	}
-	tools := ToolDefs()
+	tools := a.ToolDefs()
 
 	for step := 0; step < maxSteps; step++ {
 		hist, err := a.load(ctx, sess)
@@ -228,7 +241,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				result = a.RunTool(ctx, tc.Name, tc.Arguments, sess.WorkingDir)
+				result = a.RunTool(withSession(ctx, sessionID), tc.Name, tc.Arguments, sess.WorkingDir)
 			}
 			if err := ctx.Err(); err != nil {
 				return err

@@ -10,6 +10,8 @@ type Env struct {
 	MasterKey   []byte
 	AccessToken string
 	DataDir     string
+	SearxngURL  string
+	BrowserCDP  string
 }
 
 func LoadEnv() (Env, error) {
@@ -25,7 +27,13 @@ func LoadEnv() (Env, error) {
 	if dir == "" {
 		dir = "/data"
 	}
-	return Env{MasterKey: key, AccessToken: token, DataDir: dir}, nil
+	return Env{
+		MasterKey:   key,
+		AccessToken: token,
+		DataDir:     dir,
+		SearxngURL:  os.Getenv("JAMMY_SEARXNG_URL"),
+		BrowserCDP:  os.Getenv("JAMMY_BROWSER_CDP"),
+	}, nil
 }
 
 type Provider struct {

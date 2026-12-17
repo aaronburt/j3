@@ -64,8 +64,16 @@ func TestLoadEnv(t *testing.T) {
 		t.Error("missing token accepted")
 	}
 	t.Setenv("JAMMY_ACCESS_TOKEN", "tok")
+	t.Setenv("JAMMY_SEARXNG_URL", "")
+	t.Setenv("JAMMY_BROWSER_CDP", "")
 	e, err := LoadEnv()
-	if err != nil || e.DataDir != "/data" || e.AccessToken != "tok" {
+	if err != nil || e.DataDir != "/data" || e.AccessToken != "tok" || e.SearxngURL != "" || e.BrowserCDP != "" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	t.Setenv("JAMMY_SEARXNG_URL", "http://jammy-search:8080")
+	t.Setenv("JAMMY_BROWSER_CDP", "ws://jammy-browser:9222")
+	e, err = LoadEnv()
+	if err != nil || e.SearxngURL != "http://jammy-search:8080" || e.BrowserCDP != "ws://jammy-browser:9222" {
 		t.Fatalf("%+v %v", e, err)
 	}
 	t.Setenv("JAMMY_MASTER_KEY", "bad")
