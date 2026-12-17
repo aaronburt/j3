@@ -171,7 +171,7 @@ func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Eve
 		}
 		for _, tc := range turn.ToolCalls {
 			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-			result := RunTool(ctx, a.Workspace, tc.Name, tc.Arguments, sess.WorkingDir)
+			result := a.RunTool(ctx, tc.Name, tc.Arguments, sess.WorkingDir)
 			if err := ctx.Err(); err != nil {
 				return err
 			}
