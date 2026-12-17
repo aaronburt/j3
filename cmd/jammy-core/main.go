@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -44,19 +45,19 @@ func parseCIDRs(list string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-func browserProxyAddr() string {
+func browserProxyAddr() (string, error) {
 	addr := env("JAMMY_BROWSER_PROXY_ADDR", "172.31.0.2:3129")
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		log.Fatalf("JAMMY_BROWSER_PROXY_ADDR: %v", err)
+		return "", fmt.Errorf("JAMMY_BROWSER_PROXY_ADDR: %w", err)
 	}
 	if host == "" {
-		log.Fatal("JAMMY_BROWSER_PROXY_ADDR: host must not be empty")
+		return "", errors.New("JAMMY_BROWSER_PROXY_ADDR: host must not be empty")
 	}
-	if ip, err := netip.ParseAddr(host); err == nil && ip.IsUnspecified() {
-		log.Fatalf("JAMMY_BROWSER_PROXY_ADDR: host must not be unspecified: %s", host)
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsUnspecified() {
+		return "", fmt.Errorf("JAMMY_BROWSER_PROXY_ADDR: host must not be unspecified: %s", host)
 	}
-	return addr
+	return addr, nil
 }
 
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
@@ -145,8 +146,12 @@ func main() {
 	}
 	var browserEgress *http.Server
 	if os.Getenv("JAMMY_BROWSER_CDP") != "" {
+		browserAddr, err := browserProxyAddr()
+		if err != nil {
+			log.Fatal(err)
+		}
 		browserEgress = &http.Server{
-			Addr: browserProxyAddr(),
+			Addr: browserAddr,
 			Handler: &proxy.Proxy{
 				AllowAll: true,
 				Source:   "browser",

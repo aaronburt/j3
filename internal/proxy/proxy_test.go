@@ -447,6 +447,40 @@ func dnsReply(query []byte, ip net.IP) ([]byte, bool) {
 	return resp, true
 }
 
+func TestRedirectToPrivateBlocked(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer origin.Close()
+	resolver := fakeResolver(t, net.IPv4(127, 0, 0, 1))
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err == nil && strings.EqualFold(host, "public.example") {
+			var d net.Dialer
+			return d.DialContext(ctx, network, origin.Listener.Addr().String())
+		}
+		return safeDialContext(ctx, network, address, resolver)
+	}
+	for name, p := range map[string]*Proxy{
+		"workspace": {Allowlist: NewAllowlist("public.example"), DialContext: dial},
+		"browser":   {AllowAll: true, Source: "browser", DialContext: dial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proxyAddr := startProxy(t, p)
+			pu, _ := url.Parse("http://" + proxyAddr)
+			client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+			resp, err := client.Get("http://public.example/start")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("redirect: %d", resp.StatusCode)
+			}
+		})
+	}
+}
+
 func TestBlocksDNSRebinding(t *testing.T) {
 	resolver := fakeResolver(t, net.IPv4(127, 0, 0, 1))
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
