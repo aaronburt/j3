@@ -119,7 +119,6 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/", srv.Handler())
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		resp := map[string]any{"status": "ok"}
 		status := http.StatusOK
@@ -135,6 +134,9 @@ func main() {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(resp)
 	})
+	mux.Handle("/api/", srv.Handler())
+	mux.Handle("/ws", srv.Handler())
+	mux.Handle("/", server.SPA())
 	api := &http.Server{
 		Addr:              env("JAMMY_LISTEN_ADDR", ":8080"),
 		Handler:           internalGuard(blocked, mux),
