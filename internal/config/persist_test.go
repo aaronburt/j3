@@ -39,12 +39,10 @@ func testRuntime() *RuntimeConfig {
 	return &RuntimeConfig{
 		Providers: map[string]Provider{
 			"openai": {
-				Name:             "openai",
-				APIKey:           "sk-secret-1234563f9a",
-				BaseURL:          "https://api.openai.com/v1",
-				Models:           []string{"gpt-4o", "gpt-4o-mini"},
-				InputUSDPerMTok:  1.5,
-				OutputUSDPerMTok: 3,
+				Name:    "openai",
+				APIKey:  "sk-secret-1234563f9a",
+				BaseURL: "https://api.openai.com/v1",
+				Models:  []string{"gpt-4o", "gpt-4o-mini"},
 			},
 		},
 		DefaultProvider: "openai",
@@ -52,6 +50,7 @@ func testRuntime() *RuntimeConfig {
 		Fallbacks:       []string{"anthropic/claude"},
 		MaxSteps:        25,
 		Approvals:       map[string]string{"shell_exec": "ask"},
+		Prices:          map[string]Price{"openai/gpt-4o": {InUSDPerMTok: 1.5, OutUSDPerMTok: 3}},
 	}
 }
 
@@ -133,7 +132,7 @@ func TestApplyEnvKeys(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "env-anthropic-key")
 	ApplyEnvKeys(rc)
 	openai := rc.Providers["openai"]
-	if openai.APIKey != "env-openai-key" || openai.BaseURL != "https://api.openai.com/v1" || len(openai.Models) != 2 || openai.InputUSDPerMTok != 1.5 {
+	if openai.APIKey != "env-openai-key" || openai.BaseURL != "https://api.openai.com/v1" || len(openai.Models) != 2 || rc.Prices["openai/gpt-4o"].InUSDPerMTok != 1.5 {
 		t.Fatalf("openai %+v", openai)
 	}
 	anthropic, ok := rc.Providers["anthropic"]

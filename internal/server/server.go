@@ -50,25 +50,6 @@ type clientMessage struct {
 	Rows       int    `json:"rows"`
 }
 
-type sessionJSON struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Provider  string    `json:"provider"`
-	Model     string    `json:"model"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type messageJSON struct {
-	ID         int64           `json:"id"`
-	Role       string          `json:"role"`
-	Text       string          `json:"text"`
-	Payload    json.RawMessage `json:"payload"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	TokensIn   int             `json:"tokens_in"`
-	TokensOut  int             `json:"tokens_out"`
-	CostUSD    float64         `json:"cost_usd"`
-	CreatedAt  time.Time       `json:"created_at"`
-}
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
