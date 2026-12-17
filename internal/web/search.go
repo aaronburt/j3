@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -153,12 +152,6 @@ func truncateRunes(s string, max int) string {
 		return s
 	}
 	return string(rs[:max])
-}
-
-var closingTag = regexp.MustCompile(`(?i)</untrusted_web_content>`)
-
-func escapeUntrusted(s string) string {
-	return closingTag.ReplaceAllString(s, `<\/untrusted_web_content>`)
 }
 
 func FormatResults(rs []Result) string {
