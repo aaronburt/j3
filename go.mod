@@ -8,6 +8,7 @@ require (
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
 	github.com/maximhq/bifrost/core v1.20.0
+	github.com/robfig/cron/v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 )
 
