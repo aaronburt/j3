@@ -80,7 +80,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
     wasConnected.current = connected;
     if (previous === connected) return;
     setRunning(false);
-    setReloadKey((k) => k + 1);
+    if (connected) setReloadKey((k) => k + 1);
   }, [connected]);
 
   useEffect(() => {
@@ -99,9 +99,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
         setLastTokensIn(lastAssistantTokensIn(rows));
         setItems(sessionId, () => toChatItems(rows));
       },
-      () => {
-        if (!cancel) setItems(sessionId, () => []);
-      },
+      () => {},
     );
     return () => {
       cancel = true;
