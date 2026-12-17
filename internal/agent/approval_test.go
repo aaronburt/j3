@@ -111,6 +111,23 @@ func TestPolicy(t *testing.T) {
 	}
 }
 
+func TestPolicyInvalidDefaultFailsClosed(t *testing.T) {
+	rc := &config.RuntimeConfig{}
+	if got := rc.Policy("shell_exec"); got != "auto" {
+		t.Fatalf("default shell_exec: got %q want auto", got)
+	}
+	var nilRC *config.RuntimeConfig
+	if got := nilRC.Policy("shell_exec"); got != "auto" {
+		t.Fatalf("nil shell_exec: got %q want auto", got)
+	}
+	original := config.DefaultApprovals["shell_exec"]
+	config.DefaultApprovals["shell_exec"] = "bogus"
+	defer func() { config.DefaultApprovals["shell_exec"] = original }()
+	if got := rc.Policy("shell_exec"); got != "ask" {
+		t.Fatalf("invalid default: got %q want ask", got)
+	}
+}
+
 func TestApprovalPreview(t *testing.T) {
 	cases := []struct {
 		name string
@@ -121,6 +138,7 @@ func TestApprovalPreview(t *testing.T) {
 		{"memory_replace", `{"old_text":"old","new_text":"new"}`, "- old\n+ new"},
 		{"skill_save", `{"name":"deploy","description":"Ship it","body":"line one\nline two"}`, "deploy\nShip it\n\nline one\nline two"},
 		{"shell_exec", `{"command":"ls"}`, `{"command":"ls"}`},
+		{"web_fetch", `{"url":"https://example.com/a?b=c"}`, `{"url":"https://example.com/a?b=c"}`},
 		{"memory_append", `{bad`, `{bad`},
 	}
 	for _, tc := range cases {
@@ -128,6 +146,30 @@ func TestApprovalPreview(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestApprovalPreviewFull(t *testing.T) {
+	long := strings.Repeat("full preview line\n", 1200)
+	oldText := "old-" + long
+	newText := "new-" + long
+	memoryAppend := fmt.Sprintf(`{"text":%q}`, long)
+	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "memory_append", Arguments: memoryAppend}); got != long {
+		t.Fatalf("memory_append preview len %d, want %d", len(got), len(long))
+	}
+	memoryReplace := fmt.Sprintf(`{"old_text":%q,"new_text":%q}`, oldText, newText)
+	wantReplace := "- " + oldText + "\n+ " + newText
+	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "memory_replace", Arguments: memoryReplace}); got != wantReplace {
+		t.Fatalf("memory_replace preview len %d, want %d", len(got), len(wantReplace))
+	}
+	skillSave := fmt.Sprintf(`{"name":"deploy","description":"Ship it","body":%q}`, long)
+	wantSkill := "deploy\nShip it\n\n" + long
+	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "skill_save", Arguments: skillSave}); got != wantSkill {
+		t.Fatalf("skill_save preview len %d, want %d", len(got), len(wantSkill))
+	}
+	fetchArgs := fmt.Sprintf(`{"url":"https://example.com/%s","headers":{"x":"%s"}}`, strings.Repeat("a", 9000), strings.Repeat("b", 9000))
+	if got := approvalPreview(llm.ToolCall{ID: "c", Name: "web_fetch", Arguments: fetchArgs}); got != fetchArgs {
+		t.Fatalf("web_fetch raw arguments len %d, want %d", len(got), len(fetchArgs))
 	}
 }
 
@@ -280,6 +322,56 @@ func TestApprovalHeadless(t *testing.T) {
 	}
 }
 
+func TestApprovalFastReplyDuringEvent(t *testing.T) {
+	args := `{"text":"fast approval"}`
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "memory_append", args),
+		{Text: "done"},
+	}}
+	a, _ := approvalAgent(t, script, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	replied := false
+	if err := a.Run(ctx, "s", "remember", func(e Event) {
+		if e.Type == "approval_required" {
+			replied = a.Approvals.Reply(e.ToolCallID, true)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !replied {
+		t.Fatal("reply during approval_required was not accepted")
+	}
+	mem, err := a.Brain.Memory()
+	if err != nil || mem != "fast approval" {
+		t.Fatalf("memory: %q %v", mem, err)
+	}
+}
+
+func TestFallbackToolCallIDsUniquePerCall(t *testing.T) {
+	script := &scriptedLLM{}
+	a, _ := approvalAgent(t, script, nil)
+	var ids []string
+	for i := 0; i < 2; i++ {
+		script.mu.Lock()
+		script.turns = []llm.Turn{
+			toolTurn("", "shell_exec", `{"command":"true"}`),
+			{Text: "done"},
+		}
+		script.mu.Unlock()
+		if err := a.Run(context.Background(), "s", "run", func(e Event) {
+			if e.Type == "tool_start" {
+				ids = append(ids, e.ToolCallID)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ids) != 2 || ids[0] == "" || ids[1] == "" || ids[0] == ids[1] {
+		t.Fatalf("fallback ids not unique: %v", ids)
+	}
+}
+
 func TestApprovalCancelWhileWaiting(t *testing.T) {
 	script := &scriptedLLM{turns: []llm.Turn{
 		toolTurn("c1", "memory_append", `{"text":"never"}`),
@@ -328,6 +420,51 @@ func TestApprovalsFastReply(t *testing.T) {
 	}
 	if a.Reply("x", true) {
 		t.Fatal("reply accepted after wait finished")
+	}
+}
+
+func TestApprovalsWaitCancelCleansUp(t *testing.T) {
+	a := NewApprovals()
+	a.Register("x")
+	ctx, cancel := context.WithCancel(context.Background())
+	errs := make(chan error, 1)
+	go func() {
+		_, err := a.Wait(ctx, "x")
+		errs <- err
+	}()
+	cancel()
+	select {
+	case err := <-errs:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wait did not return after cancel")
+	}
+	if a.Reply("x", true) {
+		t.Fatal("cancelled entry still pending")
+	}
+	if len(a.pending) != 0 || len(a.replied) != 0 {
+		t.Fatalf("maps not cleaned: pending=%d replied=%d", len(a.pending), len(a.replied))
+	}
+	for i := 0; i < 100; i++ {
+		if a.Reply(fmt.Sprintf("missing-%d", i), true) {
+			t.Fatal("unknown id accepted")
+		}
+	}
+	if len(a.pending) != 0 || len(a.replied) != 0 {
+		t.Fatalf("unknown replies grew maps: pending=%d replied=%d", len(a.pending), len(a.replied))
+	}
+	a.Register("y")
+	if !a.Reply("y", true) {
+		t.Fatal("reply not accepted")
+	}
+	ok, err := a.Wait(context.Background(), "y")
+	if err != nil || !ok {
+		t.Fatalf("wait: %v %v", ok, err)
+	}
+	if len(a.pending) != 0 || len(a.replied) != 0 {
+		t.Fatalf("completed entry not cleaned: pending=%d replied=%d", len(a.pending), len(a.replied))
 	}
 }
 

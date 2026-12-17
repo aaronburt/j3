@@ -109,7 +109,13 @@ func TestWSApprovalReply(t *testing.T) {
 	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "other", Approve: true}); err != nil {
 		t.Fatal(err)
 	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: strings.Repeat("x", 20000), Approve: true}); err != nil {
+		t.Fatal(err)
+	}
 	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "c1", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "approval_reply", ToolCallID: "c1", Approve: false}); err != nil {
 		t.Fatal(err)
 	}
 	var outputs []string
@@ -131,6 +137,23 @@ func TestWSApprovalReply(t *testing.T) {
 	mem, err := ag.Brain.Memory()
 	if err != nil || !strings.Contains(mem, "remember the cat") {
 		t.Fatalf("memory: %q %v", mem, err)
+	}
+}
+
+func TestWSRejectsMalformedJSON(t *testing.T) {
+	ts, _ := approvalServer(t, &approvalLLM{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"approval_reply","approve":true`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("malformed JSON was accepted")
 	}
 }
 

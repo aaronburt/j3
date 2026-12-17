@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -139,6 +140,8 @@ func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSt
 
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID string, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
 	switch a.Config.Load().Policy(tc.Name) {
+	case "auto":
+		return "", true, nil
 	case "deny":
 		return "Denied by policy", false, nil
 	case "ask":
@@ -157,8 +160,10 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID stri
 		if !approved {
 			return "Denied by user", false, nil
 		}
+		return "", true, nil
+	default:
+		return "Denied by policy", false, nil
 	}
-	return "", true, nil
 }
 
 func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) error {
@@ -201,7 +206,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		}
 		for i := range turn.ToolCalls {
 			if turn.ToolCalls[i].ID == "" {
-				turn.ToolCalls[i].ID = fmt.Sprintf("call_%s_%d_%d", sessionID, step, i)
+				turn.ToolCalls[i].ID = fmt.Sprintf("call_%s_%d_%d_%s", sessionID, step, i, rand.Text())
 			}
 		}
 		if err := a.persist(ctx, sessionID, turn.Message(), turn); err != nil {

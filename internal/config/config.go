@@ -74,7 +74,10 @@ func (rc *RuntimeConfig) Policy(tool string) string {
 		}
 	}
 	if v, ok := DefaultApprovals[tool]; ok {
-		return v
+		switch v {
+		case "auto", "ask", "deny":
+			return v
+		}
 	}
 	return "ask"
 }
