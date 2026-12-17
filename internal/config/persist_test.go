@@ -35,6 +35,16 @@ func (m *memSettings) GetSetting(_ context.Context, key string) ([]byte, bool, e
 	return append([]byte(nil), s.value...), s.encrypted, nil
 }
 
+type failingSettings struct {
+	err error
+}
+
+func (f failingSettings) SetSetting(context.Context, string, []byte, bool) error { return f.err }
+
+func (f failingSettings) GetSetting(context.Context, string) ([]byte, bool, error) {
+	return nil, false, f.err
+}
+
 func testRuntime() *RuntimeConfig {
 	return &RuntimeConfig{
 		Providers: map[string]Provider{
@@ -120,6 +130,23 @@ func TestLoadMissingAndCorrupt(t *testing.T) {
 	}
 	if err := Save(ctx, db, nil, testRuntime()); err == nil {
 		t.Fatal("nil cipher accepted")
+	}
+}
+
+func TestLoadPropagatesNonNotFoundErrors(t *testing.T) {
+	ctx := context.Background()
+	c, err := NewCipher(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("disk io failed")
+	got, err := Load(ctx, failingSettings{err: boom}, c)
+	if got != nil || err != boom || errors.Is(err, ErrNoRuntime) || !errors.Is(err, boom) {
+		t.Fatalf("got %v err %v", got, err)
+	}
+	wrapped := &memSettings{values: map[string]memSetting{"runtime": {value: []byte("x"), encrypted: true}}}
+	if _, err := Load(ctx, wrapped, c); err == nil || errors.Is(err, ErrNoRuntime) {
+		t.Fatalf("corrupt decrypt err %v", err)
 	}
 }
 
