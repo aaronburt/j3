@@ -44,6 +44,49 @@ export type SearchHitJSON = {
   snippet: string;
 };
 
+export type ProviderJSON = {
+  name: string;
+  configured: boolean;
+  key_hint: string;
+  base_url: string;
+  models: string[];
+};
+
+export type SettingsJSON = {
+  default_provider: string;
+  default_model: string;
+  fallbacks: string[];
+  max_steps: number;
+  approvals: Record<string, Policy>;
+  providers: ProviderJSON[];
+};
+
+export type SettingsUpdate = {
+  default_provider?: string;
+  default_model?: string;
+  fallbacks?: string[];
+  max_steps?: number;
+  approvals?: Record<string, Policy>;
+};
+
+export type ProviderUpdate = {
+  api_key?: string;
+  base_url?: string;
+  models?: string[];
+};
+
+export type WorkspaceHealth = {
+  status: string;
+  uptime_sec: number;
+  disk_free_bytes: number;
+};
+
+export type StatusJSON = {
+  core: string;
+  workspace?: WorkspaceHealth;
+  workspace_error?: string;
+};
+
 export class ApiError extends Error {
   status: number;
 
@@ -119,4 +162,24 @@ export async function listMessages(id: string): Promise<MessageJSON[]> {
 
 export async function search(q: string): Promise<SearchHitJSON[]> {
   return request<SearchHitJSON[]>("GET", `/api/search?q=${encodeURIComponent(q)}`);
+}
+
+export async function getSettings(): Promise<SettingsJSON> {
+  return request<SettingsJSON>("GET", "/api/settings");
+}
+
+export async function putSettings(partial: SettingsUpdate): Promise<SettingsJSON> {
+  return request<SettingsJSON>("PUT", "/api/settings", partial);
+}
+
+export async function putProvider(name: string, body: ProviderUpdate): Promise<SettingsJSON> {
+  return request<SettingsJSON>("PUT", `/api/providers/${encodeURIComponent(name)}`, body);
+}
+
+export async function deleteProvider(name: string): Promise<SettingsJSON> {
+  return request<SettingsJSON>("DELETE", `/api/providers/${encodeURIComponent(name)}`);
+}
+
+export async function getStatus(): Promise<StatusJSON> {
+  return request<StatusJSON>("GET", "/api/status");
 }
