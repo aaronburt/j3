@@ -26,6 +26,7 @@ func (d *daemon) routes() http.Handler {
 	mux.HandleFunc("GET /health", d.health)
 	mux.HandleFunc("POST /exec", d.exec)
 	mux.HandleFunc("POST /fs/read", d.fsRead)
+	mux.HandleFunc("POST /fs/read-bytes", d.fsReadBytes)
 	mux.HandleFunc("POST /fs/write", d.fsWrite)
 	mux.HandleFunc("POST /fs/patch", d.fsPatch)
 	mux.HandleFunc("POST /fs/search", d.fsSearch)

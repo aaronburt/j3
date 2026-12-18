@@ -24,6 +24,7 @@ const (
 	maxMatchTextBytes    = 500
 	binarySniffBytes     = 8000
 	maxReadFileBytes     = 8 << 20
+	maxReadBytesLimit    = 10 << 20
 )
 
 func fail(w http.ResponseWriter, status int, err error) {
@@ -190,6 +191,36 @@ func (d *daemon) fsRead(w http.ResponseWriter, r *http.Request) {
 		content = strings.Join(lines[start-1:end], "\n")
 	}
 	writeJSON(w, http.StatusOK, ipc.FileReadResponse{Content: content, TotalLines: len(lines)})
+}
+
+func (d *daemon) fsReadBytes(w http.ResponseWriter, r *http.Request) {
+	var req ipc.FileReadBytesRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	path, err := cleanPath(req.Path)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	limit := int64(req.MaxBytes)
+	if limit <= 0 || limit > maxReadBytesLimit {
+		limit = maxReadBytesLimit
+	}
+	data, _, err := readRegularBounded(path, limit)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, os.ErrNotExist) {
+			status = http.StatusNotFound
+		} else if errors.Is(err, syscall.ELOOP) || strings.Contains(err.Error(), "not a regular file") || strings.Contains(err.Error(), "exceeds") {
+			status = http.StatusBadRequest
+		}
+		fail(w, status, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.WriteHeader(http.StatusOK)
+	w.Write(data)
 }
 
 func (d *daemon) fsWrite(w http.ResponseWriter, r *http.Request) {

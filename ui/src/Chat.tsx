@@ -4,9 +4,14 @@ import {
   getContextInfo,
   getIntro,
   getSettings,
+  isAudioAttachment,
+  isImageAttachment,
   listMessages,
+  synthesizeSpeech,
   updateSession,
   uploadFile,
+  uploadPreviewURL,
+  type AttachmentJSON,
   type ChatItem,
   type MessageJSON,
   type SessionJSON,
@@ -15,7 +20,7 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
 import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
 import { cx } from "./ui";
@@ -46,6 +51,7 @@ function approvalNote(tool: string): string {
   if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
   if (tool === "skill_save") return "saves a skill · its index is injected into every prompt";
   if (tool === "web_fetch") return "fetches a URL the search did not return";
+  if (tool === "web_screenshot") return "screenshots a URL the search did not return";
   return "tool call needs approval";
 }
 
@@ -147,6 +153,19 @@ export function Chat({
       cancel = true;
     };
   }, [contextProvider, contextModel]);
+
+  useEffect(() => {
+    let cancel = false;
+    getSettings().then(
+      (s) => {
+        if (!cancel) setSettings(s);
+      },
+      () => {},
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [sessionId]);
 
   useEffect(() => {
     sessionRef.current = sessionId;
@@ -338,17 +357,25 @@ export function Chat({
   const send = () => {
     const text = draft.trim();
     if ((!text && attachments.length === 0) || !sessionId || running || uploading > 0 || !socket || !connected) return;
-    const attachmentNote =
-      attachments.length > 0 ? `Files uploaded to the workspace:\n${attachments.map((f) => `- ${f.path}`).join("\n")}\n\n` : "";
-    const prompt = attachmentNote + (text || "Please review the uploaded files.");
+    const sentAttachments: AttachmentJSON[] = attachments.map((f) => ({
+      name: f.name,
+      path: f.path,
+      content_type: f.content_type,
+    }));
+    const prompt = text || "Please review the uploaded files.";
     setDraft("");
     setAttachments([]);
     setUploadError("");
     setError("");
     setRunning(true);
     liveEventEpoch.current += 1;
-    setItems(sessionId, (xs) => [...xs, { type: "user", text: prompt }]);
-    socket.send({ type: "prompt_send", session_id: sessionId, prompt });
+    setItems(sessionId, (xs) => [...xs, { type: "user", text: prompt, attachments: sentAttachments.length > 0 ? sentAttachments : undefined }]);
+    socket.send({
+      type: "prompt_send",
+      session_id: sessionId,
+      prompt,
+      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
+    });
   };
 
   const uploadFiles = async (files: File[]) => {
@@ -457,15 +484,14 @@ export function Chat({
     { icon: "💻", title: "Check my system", prompt: "What's using the most disk space in this workspace?" },
     { icon: "😴", title: "Quiet tidy-up", prompt: "Help me pick one small thing to finish tonight, and leave the rest for tomorrow." },
   ];
+  const audioOutEnabled = Boolean(settings?.media?.audio_out);
+  const missingVision = attachments.some(isImageAttachment) && !settings?.media?.vision;
+  const missingAudioIn = attachments.some(isAudioAttachment) && !settings?.media?.audio_in;
   const rendered: ReactNode[] = [];
   for (let i = 0; i < items.length; ) {
     const item = items[i];
     if (item.type === "user") {
-      rendered.push(
-        <div className="msg user" key={`user-${i}`}>
-          <div className="bubble">{item.text}</div>
-        </div>,
-      );
+      rendered.push(<UserBubble key={`user-${i}`} text={item.text} attachments={item.attachments} />);
       i++;
       continue;
     }
@@ -483,6 +509,7 @@ export function Chat({
         last={j === items.length}
         model={session?.model}
         toolVisibility={toolVisibility}
+        audioOutEnabled={audioOutEnabled}
         onDecide={decide}
       />,
     );
@@ -672,28 +699,48 @@ export function Chat({
               }}
             />
             {(attachments.length > 0 || uploading > 0) && (
-              <div className="refs">
-                {attachments.map((file) => (
-                  <span className="ref" key={file.path}>
-                    <i>
-                      <Icon name="attach" size={12} />
-                    </i>
-                    <b>{file.name}</b>
-                    <button
-                      type="button"
-                      className="x"
-                      aria-label={`Remove ${file.name}`}
-                      onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== file.path))}
-                    >
-                      <Icon name="x" size={12} />
-                    </button>
-                  </span>
-                ))}
+              <div className="refs flex-wrap">
+                {attachments.map((file) => {
+                  const previewUrl = uploadPreviewURL(file.path);
+                  const img = isImageAttachment(file) && previewUrl;
+                  const aud = isAudioAttachment(file) && previewUrl;
+                  return (
+                    <span className="ref items-center gap-2" key={file.path}>
+                      {img ? (
+                        <img src={previewUrl} alt={file.name} className="h-9 w-9 rounded object-cover" />
+                      ) : aud ? (
+                        <audio controls preload="metadata" src={previewUrl} className="h-7 max-w-[180px]" />
+                      ) : (
+                        <i>
+                          <Icon name="attach" size={12} />
+                        </i>
+                      )}
+                      <b>{file.name}</b>
+                      <button
+                        type="button"
+                        className="x"
+                        aria-label={`Remove ${file.name}`}
+                        onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== file.path))}
+                      >
+                        <Icon name="x" size={12} />
+                      </button>
+                    </span>
+                  );
+                })}
                 {uploading > 0 && (
                   <span className="ref loading">
                     <b>Uploading…</b>
                   </span>
                 )}
+              </div>
+            )}
+            {(missingVision || missingAudioIn) && (
+              <div className="file-status text-xs text-muted">
+                {missingVision && missingAudioIn
+                  ? "No vision or audio input model configured — files will be attached by path only (configure in Settings → Media models)."
+                  : missingVision
+                    ? "No vision model configured — image will be attached by path only (configure in Settings → Media models)."
+                    : "No audio input model configured — audio will be attached by path only (configure in Settings → Media models)."}
               </div>
             )}
             {uploadError && (
@@ -912,12 +959,154 @@ function ToolGroup({
   );
 }
 
+function UserBubble({ text, attachments }: { text: string; attachments?: AttachmentJSON[] }) {
+  const { display, notes } = splitUserMessage(text);
+  const shownText = display || (notes.length > 0 || (attachments?.length ?? 0) > 0 ? "" : text);
+  return (
+    <div className="msg user">
+      <div className="bubble flex flex-col gap-2">
+        {attachments && attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {attachments.map((att) => {
+              const url = uploadPreviewURL(att.path);
+              if (isImageAttachment(att) && url) {
+                return (
+                  <a
+                    key={att.path}
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={att.name}
+                    className="block overflow-hidden rounded-lg border border-black/10"
+                  >
+                    <img src={url} alt={att.name} className="max-h-48 max-w-[260px] object-cover" />
+                  </a>
+                );
+              }
+              if (isAudioAttachment(att) && url) {
+                return (
+                  <div key={att.path} className="flex flex-col gap-1">
+                    <span className="text-[11px] opacity-75">{att.name}</span>
+                    <audio controls preload="metadata" src={url} className="h-8 max-w-[260px]" />
+                  </div>
+                );
+              }
+              return (
+                <span key={att.path} className="inline-flex items-center gap-1 rounded bg-black/10 px-2 py-0.5 text-xs">
+                  <Icon name="attach" size={12} />
+                  {att.name}
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {shownText && <div>{shownText}</div>}
+        {notes.length > 0 && (
+          <details className="text-xs opacity-80">
+            <summary className="cursor-pointer select-none">
+              {notes.length === 1 ? `Media context (${notes[0].kind})` : `Media context (${notes.length})`}
+            </summary>
+            <div className="mt-1 flex flex-col gap-1.5 whitespace-pre-wrap rounded bg-black/10 p-2 font-mono text-[11px]">
+              {notes.map((n, idx) => (
+                <div key={idx}>
+                  <div className="font-bold opacity-75">{n.source || n.kind}</div>
+                  <div>{n.text}</div>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SpeakButton({ text }: { text: string }) {
+  const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
+  const [error, setError] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef<string | null>(null);
+  const cachedTextRef = useRef("");
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      if (urlRef.current) {
+        URL.revokeObjectURL(urlRef.current);
+        urlRef.current = null;
+      }
+    };
+  }, []);
+
+  const stop = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setState("idle");
+  };
+
+  const toggle = async () => {
+    if (state === "playing") {
+      stop();
+      return;
+    }
+    if (state === "loading" || !text.trim()) return;
+    setError("");
+    try {
+      let url = cachedTextRef.current === text ? urlRef.current : null;
+      if (!url) {
+        setState("loading");
+        const blob = await synthesizeSpeech(text);
+        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+        url = URL.createObjectURL(blob);
+        urlRef.current = url;
+        cachedTextRef.current = text;
+      }
+      const audio = audioRef.current ?? new Audio();
+      audioRef.current = audio;
+      audio.src = url;
+      audio.onended = () => setState("idle");
+      audio.onerror = () => {
+        setState("idle");
+        setError("Playback failed");
+      };
+      await audio.play();
+      setState("playing");
+    } catch (err) {
+      setState("idle");
+      setError(err instanceof ApiError ? err.message : "Could not synthesize speech");
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="meta-toggle inline-flex items-center gap-1"
+        aria-label={state === "playing" ? "Stop audio" : "Listen to reply"}
+        title={error || (state === "playing" ? "Stop" : "Listen")}
+        disabled={state === "loading"}
+        onClick={() => void toggle()}
+      >
+        <Icon name={state === "playing" ? "stop" : "play"} size={12} />
+        {state === "loading" ? "Loading…" : state === "playing" ? "Stop" : "Listen"}
+      </button>
+      {error && <span className="text-[11px] text-err">{error}</span>}
+    </>
+  );
+}
+
 function BotTurn({
   items,
   active,
   last,
   model,
   toolVisibility,
+  audioOutEnabled,
   onDecide,
 }: {
   items: ChatItem[];
@@ -925,6 +1114,7 @@ function BotTurn({
   last: boolean;
   model?: string;
   toolVisibility: ToolVisibility;
+  audioOutEnabled: boolean;
   onDecide: (item: ChatItem, s: "approved" | "denied") => void;
 }) {
   const [showMeta, setShowMeta] = useState(false);
@@ -997,6 +1187,7 @@ function BotTurn({
     body.push(
       <div className={cx("foot", showMeta && "show-meta")} key="foot">
         <CopyButton text={copyValue} />
+        {audioOutEnabled && !active && copyValue && <SpeakButton text={copyValue} />}
         {model && <span className="by">{model}</span>}
         {hasStats && (
           <>

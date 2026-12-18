@@ -222,15 +222,46 @@ func estimateTokens(msgs []schemas.ChatMessage) int {
 	return n / 4
 }
 
+func (a *Agent) persistUserMessage(ctx context.Context, sessionID, text string, attachments []Attachment) error {
+	m := textMessage(schemas.ChatMessageRoleUser, text)
+	var payload []byte
+	var err error
+	if len(attachments) > 0 {
+		raw := map[string]any{
+			"role":        string(m.Role),
+			"content":     text,
+			"attachments": attachments,
+		}
+		payload, err = json.Marshal(raw)
+	} else {
+		payload, err = json.Marshal(m)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = a.Store.AddMessage(ctx, store.Message{
+		SessionID:   sessionID,
+		Role:        string(m.Role),
+		Text:        text,
+		PayloadJSON: string(payload),
+	})
+	return err
+}
+
 type runOptions struct {
-	sessionID string
-	prompt    string
-	maxSteps  int
-	headless  bool
+	sessionID   string
+	prompt      string
+	attachments []Attachment
+	maxSteps    int
+	headless    bool
 }
 
 func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Event)) error {
 	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt}, emit)
+}
+
+func (a *Agent) RunWithAttachments(ctx context.Context, sessionID, prompt string, attachments []Attachment, emit func(Event)) error {
+	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt, attachments: attachments}, emit)
 }
 
 func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
@@ -239,7 +270,7 @@ func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSt
 
 func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 	rc := a.Config.Load()
-	if explicit, ok := rc.ExplicitPolicy("web_fetch"); ok && explicit != "auto" {
+	if explicit, ok := rc.ExplicitPolicy(tc.Name); ok && explicit != "auto" {
 		return explicit
 	}
 	u, ok := fetchURLArg(tc.Arguments)
@@ -267,7 +298,7 @@ func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCa
 
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
 	policy := a.Config.Load().Policy(tc.Name)
-	if tc.Name == "web_fetch" {
+	if tc.Name == "web_fetch" || tc.Name == "web_screenshot" {
 		policy = a.webFetchPolicy(sess.ID, tc)
 	}
 	switch policy {
@@ -337,7 +368,15 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 	if maxSteps <= 0 {
 		maxSteps = 25
 	}
-	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, opts.prompt), llm.Turn{}); err != nil {
+	userText := opts.prompt
+	if len(opts.attachments) > 0 {
+		prefix := a.preprocessAttachments(ctx, sessionID, opts.attachments, emit)
+		if strings.TrimSpace(userText) == "" {
+			userText = "Please review the uploaded files."
+		}
+		userText = prefix + "\n" + userText
+	}
+	if err := a.persistUserMessage(ctx, sessionID, userText, opts.attachments); err != nil {
 		return err
 	}
 	if sess.Title == defaultSessionTitle {
@@ -346,7 +385,11 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			return err
 		}
 		if len(msgs) == 1 {
-			if title := autoTitle(opts.prompt); title != "" {
+			titleSource := strings.TrimSpace(opts.prompt)
+			if titleSource == "" && len(opts.attachments) > 0 {
+				titleSource = opts.attachments[0].Name
+			}
+			if title := autoTitle(titleSource); title != "" {
 				if err := a.Store.RenameSession(ctx, sessionID, title); err != nil {
 					return err
 				}
@@ -401,7 +444,11 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 				if err := ctx.Err(); err != nil {
 					return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 				}
-				result = a.RunTool(withSession(ctx, sessionID), tc.Name, tc.Arguments, sess.WorkingDir)
+				toolCtx := withSession(ctx, sessionID)
+				toolCtx = withCostEmitter(toolCtx, func(tokensIn, tokensOut int, costUSD float64) {
+					emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: tokensIn, TokensOut: tokensOut, CostUSD: costUSD})
+				})
+				result = a.RunTool(toolCtx, tc.Name, tc.Arguments, sess.WorkingDir)
 			}
 			if err := ctx.Err(); err != nil {
 				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)

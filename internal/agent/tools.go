@@ -20,6 +20,7 @@ const (
 type Workspace interface {
 	ExecStream(ctx context.Context, req ipc.ExecRequest, onChunk func(ipc.ExecChunk)) (ipc.ExecChunk, error)
 	FileRead(ctx context.Context, req ipc.FileReadRequest) (ipc.FileReadResponse, error)
+	FileReadBytes(ctx context.Context, req ipc.FileReadBytesRequest) ([]byte, error)
 	FileWrite(ctx context.Context, req ipc.FileWriteRequest) error
 	FilePatch(ctx context.Context, req ipc.FilePatchRequest) error
 	FileSearch(ctx context.Context, req ipc.FileSearchRequest) (ipc.FileSearchResponse, error)
@@ -136,9 +137,39 @@ var toolTable = map[string]tool{
 			schemas.KV("url", str("Absolute http or https URL"))),
 		run: webFetch,
 	},
+	"web_screenshot": {
+		def: def("web_screenshot", "Capture a viewport screenshot of a web page and analyze it with the configured vision model.", []string{"url"},
+			schemas.KV("url", str("Absolute http or https URL")),
+			schemas.KV("prompt", str("Optional question or focus for inspecting the screenshot"))),
+		run: webScreenshot,
+	},
+	"vision_analyze": {
+		def: def("vision_analyze", "Analyze an image file in the workspace using the configured vision model.", []string{"path"},
+			schemas.KV("path", str("Image file path in the workspace (png, jpeg, webp, gif)")),
+			schemas.KV("prompt", str("Optional question or focus for inspecting the image"))),
+		run: visionAnalyze,
+	},
+	"audio_transcribe": {
+		def: def("audio_transcribe", "Transcribe or listen to an audio file in the workspace using the configured audio input model.", []string{"path"},
+			schemas.KV("path", str("Audio file path in the workspace (mp3, wav, ogg, m4a, mp4, webm, flac)")),
+			schemas.KV("prompt", str("Optional transcription hint or question"))),
+		run: audioTranscribe,
+	},
+	"audio_speak": {
+		def: def("audio_speak", "Synthesize speech from text using the configured audio output model and save it as an MP3 file in the workspace.", []string{"text"},
+			schemas.KV("text", str("Text to speak")),
+			schemas.KV("path", str("Optional output file path in the workspace (defaults to /workspace/uploads/speech-<id>.mp3)")),
+			schemas.KV("voice", str("Optional voice override"))),
+		run: audioSpeak,
+	},
 }
 
-var toolOrder = []string{"shell_exec", "file_read", "file_write", "file_patch", "file_search", "memory_read", "memory_append", "memory_replace", "skill_load", "skill_save", "session_search", "web_search", "web_fetch"}
+var toolOrder = []string{
+	"shell_exec", "file_read", "file_write", "file_patch", "file_search",
+	"memory_read", "memory_append", "memory_replace", "skill_load", "skill_save",
+	"session_search", "web_search", "web_fetch", "web_screenshot",
+	"vision_analyze", "audio_transcribe", "audio_speak",
+}
 
 func (a *Agent) ToolDefs() []schemas.ChatTool {
 	out := make([]schemas.ChatTool, 0, len(toolOrder))
@@ -147,6 +178,18 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 			continue
 		}
 		if name == "web_fetch" && a.Fetch == nil {
+			continue
+		}
+		if name == "web_screenshot" && (a.Fetch == nil || !a.hasVision()) {
+			continue
+		}
+		if name == "vision_analyze" && !a.hasVision() {
+			continue
+		}
+		if name == "audio_transcribe" && !a.hasAudioIn() {
+			continue
+		}
+		if name == "audio_speak" && !a.hasAudioOut() {
 			continue
 		}
 		out = append(out, toolTable[name].def)

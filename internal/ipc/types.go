@@ -37,6 +37,11 @@ type FileReadResponse struct {
 	IsBinary   bool   `json:"is_binary"`
 }
 
+type FileReadBytesRequest struct {
+	Path     string `json:"path"`
+	MaxBytes int    `json:"max_bytes,omitempty"`
+}
+
 type FileWriteRequest struct {
 	Path         string `json:"path"`
 	Content      string `json:"content"`
