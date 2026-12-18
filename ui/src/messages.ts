@@ -1,4 +1,4 @@
-import type { ChatItem, MessageJSON, SearchResult, ToolKind } from "./api";
+import type { AttachmentJSON, ChatItem, MessageJSON, SearchResult, ToolKind } from "./api";
 
 export type ToolItem = Extract<ChatItem, { type: "tool" }>;
 
@@ -34,7 +34,9 @@ export function toolArg(name: string, raw: string): string {
   if (name === "file_search") return stringField(args, "pattern");
   if (name.startsWith("file_")) return stringField(args, "path");
   if (name === "web_search") return stringField(args, "query");
-  if (name === "web_fetch") return stringField(args, "url");
+  if (name === "web_fetch" || name === "web_screenshot") return stringField(args, "url");
+  if (name === "vision_analyze" || name === "audio_transcribe") return stringField(args, "path");
+  if (name === "audio_speak") return stringField(args, "text").slice(0, 80);
   return raw;
 }
 
@@ -76,6 +78,43 @@ function toolCalls(payload: unknown): { id: string; name: string; arguments: str
     });
   }
   return out;
+}
+
+function payloadAttachments(payload: unknown): AttachmentJSON[] | undefined {
+  const obj = asRecord(payload);
+  if (!obj || !Array.isArray(obj.attachments)) return undefined;
+  const out: AttachmentJSON[] = [];
+  for (const entry of obj.attachments) {
+    const rec = asRecord(entry);
+    if (!rec || typeof rec.path !== "string" || rec.path === "") continue;
+    out.push({
+      name: typeof rec.name === "string" && rec.name !== "" ? rec.name : rec.path.split("/").pop() || rec.path,
+      path: rec.path,
+      content_type: typeof rec.content_type === "string" ? rec.content_type : undefined,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export type MediaNote = { source: string; kind: string; text: string };
+
+const mediaBlockPattern = /<untrusted_media_content([^>]*)>\n?([\s\S]*?)\n?<\/untrusted_media_content>/gi;
+
+export function splitUserMessage(text: string): { display: string; notes: MediaNote[] } {
+  const notes: MediaNote[] = [];
+  let cleaned = text.replace(mediaBlockPattern, (_full, attrs: string, inner: string) => {
+    const srcMatch = /source="([^"]*)"/.exec(attrs);
+    const kindMatch = /kind="([^"]*)"/.exec(attrs);
+    notes.push({
+      source: srcMatch ? decodeEntities(srcMatch[1]) : "",
+      kind: kindMatch ? decodeEntities(kindMatch[1]) : "media",
+      text: inner.trim(),
+    });
+    return "";
+  });
+  cleaned = cleaned.replace(/^Files uploaded to the workspace:\n(?:- .+\n)+\n?/i, "");
+  cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
+  return { display: cleaned, notes };
 }
 
 const blockedPrefix = "blocked by bot protection";
@@ -181,7 +220,8 @@ export function toChatItems(rows: MessageJSON[]): ChatItem[] {
 
   for (const row of rows) {
     if (row.role === "user") {
-      items.push({ type: "user", text: row.text });
+      const attachments = payloadAttachments(row.payload);
+      items.push({ type: "user", text: row.text, attachments });
       continue;
     }
     if (row.role === "assistant") {

@@ -42,6 +42,7 @@ func (s *scriptedLLM) StreamTurn(ctx context.Context, _, _ string, msgs []schema
 
 type fakeWorkspace struct {
 	files map[string]string
+	raw   map[string][]byte
 	ran   []string
 }
 
@@ -58,7 +59,28 @@ func (f *fakeWorkspace) FileRead(_ context.Context, r ipc.FileReadRequest) (ipc.
 	}
 	return ipc.FileReadResponse{Content: c, TotalLines: 1}, nil
 }
+func (f *fakeWorkspace) FileReadBytes(_ context.Context, r ipc.FileReadBytesRequest) ([]byte, error) {
+	if f.raw != nil {
+		if b, ok := f.raw[r.Path]; ok {
+			return b, nil
+		}
+	}
+	if c, ok := f.files[r.Path]; ok {
+		return []byte(c), nil
+	}
+	return nil, errors.New("no such file")
+}
 func (f *fakeWorkspace) FileWrite(_ context.Context, r ipc.FileWriteRequest) error {
+	if len(r.ContentBytes) > 0 {
+		if f.raw == nil {
+			f.raw = map[string][]byte{}
+		}
+		f.raw[r.Path] = append([]byte(nil), r.ContentBytes...)
+		return nil
+	}
+	if f.files == nil {
+		f.files = map[string]string{}
+	}
 	f.files[r.Path] = r.Content
 	return nil
 }

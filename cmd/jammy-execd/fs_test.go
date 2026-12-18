@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,5 +90,47 @@ func TestTruncateUTF8(t *testing.T) {
 	got := truncateUTF8(s, 6)
 	if !utf8.ValidString(got) || got != "aaaaa" {
 		t.Fatalf("got %q valid=%v", got, utf8.ValidString(got))
+	}
+}
+
+func TestFSReadBytes(t *testing.T) {
+	dir := t.TempDir()
+	png := []byte{0x89, 'P', 'N', 'G', 0, 1, 2, 0xff}
+	path := filepath.Join(dir, "img.png")
+	if err := os.WriteFile(path, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sym := filepath.Join(dir, "sym.png")
+	if err := os.Symlink(path, sym); err != nil {
+		t.Fatal(err)
+	}
+	d := newDaemon()
+	h := d.routes()
+
+	call := func(p string, max int) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"path": p, "max_bytes": max})
+		req := httptest.NewRequest(http.MethodPost, "/fs/read-bytes", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := call(path, 1024)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("status=%d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	got, _ := io.ReadAll(rec.Result().Body)
+	if !bytes.Equal(got, png) {
+		t.Fatalf("got %x want %x", got, png)
+	}
+
+	if rec := call(path, 4); rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized status=%d want 400", rec.Code)
+	}
+	if rec := call(sym, 1024); rec.Code != http.StatusBadRequest {
+		t.Fatalf("symlink status=%d want 400", rec.Code)
+	}
+	if rec := call(filepath.Join(dir, "missing.png"), 1024); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing status=%d want 404", rec.Code)
 	}
 }

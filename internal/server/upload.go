@@ -1,15 +1,19 @@
 package server
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/ipc"
 )
 
@@ -19,6 +23,100 @@ const (
 	maxUploadNameBytes = 255
 	uploadDir          = "/workspace/uploads"
 )
+
+func validateAttachments(in []agent.Attachment) ([]agent.Attachment, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > agent.MaxAttachments {
+		return nil, errors.New("too many attachments")
+	}
+	prefix := uploadDir + "/"
+	out := make([]agent.Attachment, 0, len(in))
+	for _, att := range in {
+		if !strings.HasPrefix(att.Path, prefix) {
+			return nil, errors.New("invalid attachment path")
+		}
+		stored := strings.TrimPrefix(att.Path, prefix)
+		if !validStoredUploadName(stored) {
+			return nil, errors.New("invalid attachment path")
+		}
+		name := uploadFileName(att.Name)
+		if name == "" {
+			name = stored
+		}
+		out = append(out, agent.Attachment{
+			Name:        name,
+			Path:        prefix + stored,
+			ContentType: strings.TrimSpace(att.ContentType),
+		})
+	}
+	return out, nil
+}
+
+var safeInlineMediaTypes = map[string]struct{}{
+	"image/png":  {},
+	"image/jpeg": {},
+	"image/webp": {},
+	"image/gif":  {},
+	"audio/mpeg": {},
+	"audio/wav":  {},
+	"audio/ogg":  {},
+	"audio/mp4":  {},
+	"audio/webm": {},
+	"audio/flac": {},
+}
+
+func sniffMediaContentType(name string, data []byte) string {
+	detected := http.DetectContentType(data)
+	mediaType, _, err := mime.ParseMediaType(detected)
+	if err == nil {
+		mediaType = strings.ToLower(mediaType)
+	} else {
+		mediaType = ""
+	}
+	if _, ok := safeInlineMediaTypes[mediaType]; ok {
+		return mediaType
+	}
+	if mediaType != "application/octet-stream" {
+		return ""
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp3":
+		return "audio/mpeg"
+	case ".wav":
+		return "audio/wav"
+	case ".ogg":
+		return "audio/ogg"
+	case ".m4a", ".mp4":
+		return "audio/mp4"
+	case ".webm":
+		return "audio/webm"
+	case ".flac":
+		return "audio/flac"
+	case ".webp":
+		return "image/webp"
+	}
+	return ""
+}
+
+func storedUploadName(name string) string {
+	var b [4]byte
+	rand.Read(b[:])
+	prefix := hex.EncodeToString(b[:]) + "-"
+	maxBase := maxUploadNameBytes - len(prefix)
+	if len(name) > maxBase {
+		name = name[:maxBase]
+		for len(name) > 0 && !utf8.ValidString(name) {
+			name = name[:len(name)-1]
+		}
+		name = strings.Trim(name, ".")
+		if name == "" {
+			name = "file"
+		}
+	}
+	return prefix + name
+}
 
 type uploadJSON struct {
 	Name        string `json:"name"`
@@ -54,6 +152,13 @@ func uploadFileName(raw string) string {
 		return ""
 	}
 	return name
+}
+
+func validStoredUploadName(name string) bool {
+	if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return false
+	}
+	return uploadFileName(name) == name
 }
 
 func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +203,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file too large"})
 		return
 	}
-	dest := uploadDir + "/" + name
+	dest := uploadDir + "/" + storedUploadName(name)
 	if err := s.Agent.Workspace.FileWrite(r.Context(), ipc.FileWriteRequest{
 		Path:         dest,
 		ContentBytes: data,
@@ -107,10 +212,50 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	ct := header.Header.Get("Content-Type")
+	if safe := sniffMediaContentType(name, data); safe != "" {
+		ct = safe
+	}
 	writeJSON(w, http.StatusCreated, uploadJSON{
 		Name:        name,
 		Path:        dest,
 		Size:        len(data),
-		ContentType: header.Header.Get("Content-Type"),
+		ContentType: ct,
 	})
+}
+
+func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
+	if s.Agent == nil || s.Agent.Workspace == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace is not available"})
+		return
+	}
+	name := r.PathValue("name")
+	if !validStoredUploadName(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid file name"})
+		return
+	}
+	data, err := s.Agent.Workspace.FileReadBytes(r.Context(), ipc.FileReadBytesRequest{
+		Path:     uploadDir + "/" + name,
+		MaxBytes: maxUploadBytes,
+	})
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(strings.ToLower(err.Error()), "no such file") || strings.Contains(strings.ToLower(err.Error()), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if safe := sniffMediaContentType(name, data); safe != "" {
+		w.Header().Set("Content-Type", safe)
+		w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
+	} else {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	w.Write(data)
 }
