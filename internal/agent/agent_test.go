@@ -183,6 +183,21 @@ func TestRunUsesReasoningEffort(t *testing.T) {
 	}
 }
 
+func TestRunAutoReasoningUsesProviderDefault(t *testing.T) {
+	script := &reasoningScriptedLLM{scriptedLLM: &scriptedLLM{turns: []llm.Turn{{Text: "ok"}}}}
+	a, _ := setup(t, script)
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "auto"})
+	if err := a.Run(context.Background(), "s", "hi", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(script.reasoning) != 0 {
+		t.Fatalf("auto mode sent explicit reasoning: %v", script.reasoning)
+	}
+	if len(script.calls) != 1 || !strings.Contains(messageText(script.calls[0][0]), "Reasoning effort: auto (provider default)") {
+		t.Fatalf("system prompt: %+v", script.calls)
+	}
+}
+
 func TestMaxSteps(t *testing.T) {
 	var turns []llm.Turn
 	for i := 0; i < 10; i++ {

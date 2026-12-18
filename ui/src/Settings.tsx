@@ -96,7 +96,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setFallbacksDraft(s.fallbacks.join(", "));
         setDefaultProviderDraft(s.default_provider);
         setDefaultModelDraft(s.default_model);
-        setReasoningDraft(s.reasoning_effort);
+        setReasoningDraft(s.reasoning_effort || "auto");
       },
       (err: unknown) => {
         if (!cancel) setLoadError(reason(err, "failed to load settings"));
@@ -414,11 +414,12 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
             onBlur={saveReasoningEffort}
             className={cx(inputClass, "font-mono")}
           >
-            <option value="">Provider default</option>
+            <option value="auto">Auto</option>
             <option value="low">Low</option>
             <option value="medium">Medium</option>
             <option value="high">High</option>
           </select>
+          <div className="text-xs text-muted">Auto lets the provider choose; or pick a level manually.</div>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order
           </label>

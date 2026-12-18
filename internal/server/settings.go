@@ -76,9 +76,24 @@ func validProviderName(name string) bool {
 	return true
 }
 
+func validReasoningEffort(raw string) (string, bool) {
+	switch v := strings.TrimSpace(raw); v {
+	case "", "auto":
+		return "auto", true
+	case "low", "medium", "high":
+		return v, true
+	default:
+		return "", false
+	}
+}
+
 func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 	fallbacks := append([]string{}, rc.Fallbacks...)
 	approvals := make(map[string]string, len(rc.Approvals))
+	reasoningEffort := "auto"
+	if v, ok := validReasoningEffort(rc.ReasoningEffort); ok {
+		reasoningEffort = v
+	}
 	for k, v := range rc.Approvals {
 		approvals[k] = v
 	}
@@ -104,7 +119,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		Fallbacks:           fallbacks,
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
-		ReasoningEffort:     rc.ReasoningEffort,
+		ReasoningEffort:     reasoningEffort,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -171,12 +186,11 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 		rc.CustomIntroductions = *req.CustomIntroductions
 	}
 	if req.ReasoningEffort != nil {
-		switch v := strings.TrimSpace(*req.ReasoningEffort); v {
-		case "", "low", "medium", "high":
-			rc.ReasoningEffort = v
-		default:
-			return fmt.Errorf("invalid reasoning effort %q", v)
+		v, ok := validReasoningEffort(*req.ReasoningEffort)
+		if !ok {
+			return fmt.Errorf("invalid reasoning effort %q", strings.TrimSpace(*req.ReasoningEffort))
 		}
+		rc.ReasoningEffort = v
 	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))
