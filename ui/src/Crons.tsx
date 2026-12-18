@@ -76,14 +76,14 @@ export function Crons({ crons, refresh, onOpen }: Props) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4 md:p-6">
-      <div className="flex items-center gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3 sm:p-4 md:p-6">
+      <div className="flex items-start gap-3">
         <div className="text-muted">Headless runs. Tools set to ask are denied automatically so a job never hangs.</div>
         <IconButton
           icon="plus"
           label={open ? "Close new job form" : "New job"}
           tone="primary"
-          className="ml-auto"
+          className="ml-auto shrink-0"
           onClick={() => {
             if (open) closeForm();
             else setOpen(true);
@@ -160,33 +160,37 @@ export function Crons({ crons, refresh, onOpen }: Props) {
         {crons.map((c, i) => {
           const last = c.last_run_at ? relativeTime(c.last_run_at) || "now" : "never";
           return (
-            <Row key={c.id} className={cx("flex-wrap", i === 0 && "border-t-0")}>
+            <Row key={c.id} className={cx("flex-wrap gap-y-2", i === 0 && "border-t-0")}>
               <Toggle on={c.enabled} label={`Enable ${c.name}`} onChange={(v) => toggle(c, v)} />
-              <div className="min-w-[200px] flex-1">
-                <div className="font-semibold">{c.name}</div>
+              <div className="min-w-0 flex-1 basis-[calc(100%-52px)] sm:basis-auto">
+                <div className="truncate font-semibold">{c.name}</div>
                 <div className="truncate text-xs text-muted">{c.prompt}</div>
               </div>
-              <span className="rounded-full bg-line px-2.5 py-0.5 font-mono text-xs font-semibold">{c.schedule}</span>
-              <span className="text-xs text-muted">last run {last}</span>
-              <span
-                className={cx(
-                  "rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold",
-                  c.last_status === "ok" ? "text-ok" : c.last_status === "" ? "text-muted" : "text-warn",
-                )}
-              >
-                {c.last_status || "never run"}
-              </span>
-              <IconButton icon="auto" label={`Run ${c.name} now`} onClick={() => run(c)} />
-              <IconButton
-                icon="open"
-                label={`Open ${c.name} session`}
-                disabled={!c.last_session_id}
-                className={cx(!c.last_session_id && "opacity-40")}
-                onClick={() => {
-                  if (c.last_session_id) onOpen(c.last_session_id);
-                }}
-              />
-              <IconButton icon="trash" label={`Delete ${c.name}`} tone="danger" onClick={() => remove(c)} />
+              <div className="flex basis-full flex-wrap items-center gap-2 pl-[52px] sm:basis-auto sm:pl-0">
+                <span className="rounded-full bg-line px-2.5 py-0.5 font-mono text-xs font-semibold">{c.schedule}</span>
+                <span className="text-xs text-muted">last run {last}</span>
+                <span
+                  className={cx(
+                    "rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold",
+                    c.last_status === "ok" ? "text-ok" : c.last_status === "" ? "text-muted" : "text-warn",
+                  )}
+                >
+                  {c.last_status || "never run"}
+                </span>
+                <div className="ml-auto flex items-center gap-0.5 sm:ml-0">
+                  <IconButton icon="auto" label={`Run ${c.name} now`} onClick={() => run(c)} />
+                  <IconButton
+                    icon="open"
+                    label={`Open ${c.name} session`}
+                    disabled={!c.last_session_id}
+                    className={cx(!c.last_session_id && "opacity-40")}
+                    onClick={() => {
+                      if (c.last_session_id) onOpen(c.last_session_id);
+                    }}
+                  />
+                  <IconButton icon="trash" label={`Delete ${c.name}`} tone="danger" onClick={() => remove(c)} />
+                </div>
+              </div>
             </Row>
           );
         })}

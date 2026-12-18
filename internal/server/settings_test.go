@@ -305,10 +305,10 @@ func TestPutSettingsValidation(t *testing.T) {
 		},
 		{
 			name:   "valid approvals",
-			body:   `{"approvals":{"shell_exec":"ask","file_write":"deny","web_fetch":"auto"}}`,
+			body:   `{"approvals":{"shell_exec":"smart","file_write":"deny","web_fetch":"auto"}}`,
 			status: http.StatusOK,
 			check: func(t *testing.T, got *config.RuntimeConfig) {
-				want := map[string]string{"shell_exec": "ask", "file_write": "deny", "web_fetch": "auto"}
+				want := map[string]string{"shell_exec": "smart", "file_write": "deny", "web_fetch": "auto"}
 				if !reflect.DeepEqual(got.Approvals, want) {
 					t.Fatalf("approvals %v", got.Approvals)
 				}

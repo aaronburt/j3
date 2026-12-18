@@ -57,14 +57,15 @@ type MCPServer struct {
 }
 
 type RuntimeConfig struct {
-	Providers       map[string]Provider `json:"providers"`
-	DefaultProvider string              `json:"default_provider"`
-	DefaultModel    string              `json:"default_model"`
-	Fallbacks       []string            `json:"fallbacks,omitempty"`
-	MaxSteps        int                 `json:"max_steps"`
-	Approvals       map[string]string   `json:"approvals,omitempty"`
-	Prices          map[string]Price    `json:"prices,omitempty"`
-	MCPServers      []MCPServer         `json:"mcp_servers,omitempty"`
+	Providers           map[string]Provider `json:"providers"`
+	DefaultProvider     string              `json:"default_provider"`
+	DefaultModel        string              `json:"default_model"`
+	Fallbacks           []string            `json:"fallbacks,omitempty"`
+	MaxSteps            int                 `json:"max_steps"`
+	CustomIntroductions bool                `json:"custom_introductions,omitempty"`
+	Approvals           map[string]string   `json:"approvals,omitempty"`
+	Prices              map[string]Price    `json:"prices,omitempty"`
+	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{
@@ -89,7 +90,7 @@ func (rc *RuntimeConfig) Policy(tool string) string {
 	}
 	if v, ok := DefaultApprovals[tool]; ok {
 		switch v {
-		case "auto", "ask", "deny":
+		case "auto", "smart", "ask", "deny":
 			return v
 		}
 	}
@@ -105,7 +106,7 @@ func (rc *RuntimeConfig) ExplicitPolicy(tool string) (string, bool) {
 		return "", false
 	}
 	switch v {
-	case "auto", "ask", "deny":
+	case "auto", "smart", "ask", "deny":
 		return v, true
 	default:
 		return "ask", true

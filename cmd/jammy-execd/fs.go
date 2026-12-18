@@ -86,11 +86,18 @@ func (d *daemon) fsWrite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := os.WriteFile(path, []byte(req.Content), 0o644); err != nil {
+	if err := os.WriteFile(path, writeData(req), 0o644); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+func writeData(req ipc.FileWriteRequest) []byte {
+	if req.ContentBytes != nil {
+		return req.ContentBytes
+	}
+	return []byte(req.Content)
 }
 
 func (d *daemon) fsPatch(w http.ResponseWriter, r *http.Request) {
