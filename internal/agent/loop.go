@@ -50,7 +50,9 @@ func (a *Agent) reasoningEffort() string {
 		return ""
 	}
 	if rc := a.Config.Load(); rc != nil {
-		return strings.TrimSpace(rc.ReasoningEffort)
+		if v := strings.TrimSpace(rc.ReasoningEffort); v != "" && v != "auto" {
+			return v
+		}
 	}
 	return ""
 }
@@ -59,7 +61,7 @@ func (a *Agent) reasoningEffortLabel() string {
 	if effort := a.reasoningEffort(); effort != "" {
 		return effort
 	}
-	return "provider default"
+	return "auto (provider default)"
 }
 
 func modelLabel(provider, model string) string {

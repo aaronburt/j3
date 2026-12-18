@@ -388,8 +388,8 @@ func TestSystemPromptIncludesModelAndReasoning(t *testing.T) {
 	}
 	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5})
 	got = a.system(context.Background(), sess)
-	if !strings.Contains(got, "Reasoning effort: provider default") {
-		t.Fatalf("default reasoning label missing: %s", got)
+	if !strings.Contains(got, "Reasoning effort: auto (provider default)") {
+		t.Fatalf("auto reasoning label missing: %s", got)
 	}
 }
 
