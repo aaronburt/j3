@@ -81,8 +81,11 @@ func safeShellCommand(command string) bool {
 		}
 		return true
 	case "ls":
+		if strings.ContainsAny(command, `"'`) {
+			return false
+		}
 		for _, arg := range fields[1:] {
-			if strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, "~") || arg == ".." || strings.HasPrefix(arg, "../") || strings.Contains(arg, "/../") {
+			if strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, "~") || arg == ".." || strings.HasPrefix(arg, "../") || strings.HasSuffix(arg, "/..") || strings.Contains(arg, "/../") {
 				return false
 			}
 		}
@@ -195,10 +198,13 @@ func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history [
 	if a.LLM == nil || sess.Provider == "" || sess.Model == "" {
 		return "ask", "classifier unavailable", nil
 	}
+	if len([]rune(tc.Arguments)) > classifierMaxArgs {
+		return "ask", "tool arguments exceed classifier inspection limit", nil
+	}
 	payload, err := json.Marshal(map[string]string{
 		"user_request": recentUserRequest(history),
 		"tool":         tc.Name,
-		"arguments":    clipText(tc.Arguments, classifierMaxArgs),
+		"arguments":    tc.Arguments,
 		"workspace":    sess.WorkingDir,
 	})
 	if err != nil {

@@ -50,19 +50,23 @@ func parseCIDRs(list string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-func browserProxyAddr() (string, error) {
-	addr := env("JAMMY_BROWSER_PROXY_ADDR", "172.31.0.2:3129")
+func validateProxyAddr(envKey, fallback string) (string, error) {
+	addr := env(envKey, fallback)
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return "", fmt.Errorf("JAMMY_BROWSER_PROXY_ADDR: %w", err)
+		return "", fmt.Errorf("%s: %w", envKey, err)
 	}
 	if host == "" {
-		return "", errors.New("JAMMY_BROWSER_PROXY_ADDR: host must not be empty")
+		return "", fmt.Errorf("%s: host must not be empty", envKey)
 	}
 	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsUnspecified() {
-		return "", fmt.Errorf("JAMMY_BROWSER_PROXY_ADDR: host must not be unspecified: %s", host)
+		return "", fmt.Errorf("%s: host must not be unspecified: %s", envKey, host)
 	}
 	return addr, nil
+}
+
+func browserProxyAddr() (string, error) {
+	return validateProxyAddr("JAMMY_BROWSER_PROXY_ADDR", "172.31.0.2:3129")
 }
 
 func parseOrigins(list string) []string {
@@ -90,13 +94,16 @@ func sessionKey(masterKey []byte, accessToken string) []byte {
 
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-			ip := ap.Addr().Unmap()
-			for _, p := range blocked {
-				if p.Contains(ip) {
-					http.Error(w, "forbidden", http.StatusForbidden)
-					return
-				}
+		ap, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		ip := ap.Addr().Unmap()
+		for _, p := range blocked {
+			if p.Contains(ip) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -132,9 +139,13 @@ func main() {
 	allow := proxy.NewAllowlist(domains...)
 
 	audit := make(chan proxy.Event, 256)
+	auditDone := make(chan struct{})
 	go func() {
+		defer close(auditDone)
 		for e := range audit {
-			db.LogEgress(context.Background(), e.Source, e.Host, e.Method, e.Allowed)
+			if err := db.LogEgress(context.Background(), e.Source, e.Host, e.Method, e.Allowed); err != nil {
+				log.Printf("egress audit: %v", err)
+			}
 		}
 	}()
 
@@ -202,14 +213,19 @@ func main() {
 		log.Fatal(err)
 	}
 	defer scheduler.Stop()
+	proxyAddr, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128")
+	if err != nil {
+		log.Fatal(err)
+	}
 	egress := &http.Server{
-		Addr: env("JAMMY_PROXY_ADDR", "172.30.0.2:3128"),
+		Addr: proxyAddr,
 		Handler: &proxy.Proxy{
 			Allowlist: allow,
 			Source:    "workspace",
 			Audit:     auditHook,
 		},
 		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	var browserEgress *http.Server
 	if cfgEnv.BrowserCDP != "" {
@@ -225,6 +241,7 @@ func main() {
 				Audit:    auditHook,
 			},
 			ReadHeaderTimeout: 30 * time.Second,
+			IdleTimeout:       60 * time.Second,
 		}
 	}
 
@@ -252,6 +269,7 @@ func main() {
 		Addr:              env("JAMMY_LISTEN_ADDR", ":8080"),
 		Handler:           internalGuard(blocked, mux),
 		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	serve := func(name string, s *http.Server) {
@@ -277,5 +295,10 @@ func main() {
 	api.Shutdown(shutdown)
 	if browserEgress != nil {
 		browserEgress.Shutdown(shutdown)
+	}
+	close(audit)
+	select {
+	case <-auditDone:
+	case <-shutdown.Done():
 	}
 }

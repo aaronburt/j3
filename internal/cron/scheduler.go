@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,6 +40,7 @@ type Scheduler struct {
 	timeout  time.Duration
 	stopWait time.Duration
 
+	reloadMu sync.Mutex
 	mu       sync.Mutex
 	base     context.Context
 	cancel   context.CancelFunc
@@ -83,6 +85,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 }
 
 func (s *Scheduler) Reload(ctx context.Context) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
 	s.mu.Lock()
 	stopped := s.stopped
 	s.mu.Unlock()
@@ -284,14 +288,31 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var denied atomic.Int64
+	var (
+		denied   atomic.Int64
+		errMu    sync.Mutex
+		runError string
+	)
 	err := s.runner.RunHeadless(runCtx, sessionID, job.Prompt, job.MaxSteps, func(e agent.Event) {
 		if isDenied(e) {
 			denied.Add(1)
 		}
+		if e.Type == "error" && e.Text != "" {
+			errMu.Lock()
+			if runError == "" {
+				runError = e.Text
+			}
+			errMu.Unlock()
+		}
 	})
 	if err != nil {
 		return errorStatus(err), sessionID
+	}
+	errMu.Lock()
+	eventErr := runError
+	errMu.Unlock()
+	if eventErr != "" {
+		return errorStatus(errors.New(eventErr)), sessionID
 	}
 	if n := denied.Load(); n > 0 {
 		return fmt.Sprintf("%d tool denied", n), sessionID
@@ -302,6 +323,9 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 func isDenied(e agent.Event) bool {
 	if e.Type != "tool_output" {
 		return false
+	}
+	if strings.HasPrefix(e.Text, "Denied by classifier: ") {
+		return true
 	}
 	switch e.Text {
 	case "Denied by policy", "Denied by user", "Denied: approval is not available in headless runs", "Denied: approval is not available":

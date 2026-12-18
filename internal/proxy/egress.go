@@ -82,7 +82,7 @@ func (p *Proxy) audit(host, method string, allowed bool) {
 }
 
 func (p *Proxy) permit(w http.ResponseWriter, host, method string) bool {
-	if p.AllowAll || p.Allowlist.Allowed(host) {
+	if p.AllowAll || (p.Allowlist != nil && p.Allowlist.Allowed(host)) {
 		return true
 	}
 	p.audit(host, method, false)
@@ -128,19 +128,44 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
 		return
 	}
-	client, _, err := hj.Hijack()
+	client, brw, err := hj.Hijack()
 	if err != nil {
 		upstream.Close()
 		return
 	}
-	client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		client.Close()
+		upstream.Close()
+		return
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); pipe(upstream, client) }()
+	go func() {
+		defer wg.Done()
+		if brw != nil && brw.Reader.Buffered() > 0 {
+			buffered := make([]byte, brw.Reader.Buffered())
+			if n, rerr := brw.Reader.Read(buffered); rerr == nil && n > 0 {
+				upstream.SetWriteDeadline(time.Now().Add(idleTimeout))
+				if _, werr := upstream.Write(buffered[:n]); werr != nil {
+					closeWriteOrConn(upstream)
+					return
+				}
+			}
+		}
+		pipe(upstream, client)
+	}()
 	go func() { defer wg.Done(); pipe(client, upstream) }()
 	wg.Wait()
 	client.Close()
 	upstream.Close()
+}
+
+func closeWriteOrConn(dst net.Conn) {
+	if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+	} else {
+		dst.Close()
+	}
 }
 
 func pipe(dst, src net.Conn) {
@@ -158,11 +183,7 @@ func pipe(dst, src net.Conn) {
 			break
 		}
 	}
-	if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-		cw.CloseWrite()
-	} else {
-		dst.Close()
-	}
+	closeWriteOrConn(dst)
 }
 
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request) {

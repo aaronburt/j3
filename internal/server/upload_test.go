@@ -179,4 +179,9 @@ func TestUploadFileName(t *testing.T) {
 			t.Errorf("%q: got %q want %q", raw, got, want)
 		}
 	}
+	cjk := strings.Repeat("日", 120)
+	got := uploadFileName(cjk)
+	if len(got) == 0 || len(got) > maxUploadNameBytes {
+		t.Fatalf("cjk filename byte len = %d, want 1..%d", len(got), maxUploadNameBytes)
+	}
 }

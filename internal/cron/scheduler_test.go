@@ -280,13 +280,31 @@ func TestRunJobDeniedTools(t *testing.T) {
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by policy"})
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied: approval is not available in headless runs"})
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by user"})
+		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by classifier: unsafe"})
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Denied by sandbox startup"})
 		emit(agent.Event{Type: "tool_output", SessionID: sessionID, Text: "Allowed output"})
 		return nil
 	}}
 	s := New(st, r, holder("p", "m"), nil)
 	s.runJob(ctx, job("j1"))
-	if got := getCron(t, st, "j1").LastStatus; got != "3 tool denied" {
+	if got := getCron(t, st, "j1").LastStatus; got != "4 tool denied" {
+		t.Fatalf("status %q", got)
+	}
+}
+
+func TestRunJobErrorEventRecorded(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	if err := st.SaveCron(ctx, job("j1")); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{fn: func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+		emit(agent.Event{Type: "error", SessionID: sessionID, Text: "stopped after 7 steps"})
+		return nil
+	}}
+	s := New(st, r, holder("p", "m"), nil)
+	s.runJob(ctx, job("j1"))
+	if got := getCron(t, st, "j1").LastStatus; got != "error: stopped after 7 steps" {
 		t.Fatalf("status %q", got)
 	}
 }
