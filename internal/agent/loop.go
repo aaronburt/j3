@@ -350,7 +350,22 @@ func (a *Agent) compact(ctx context.Context, sess store.Session, hist loaded) (s
 	}
 	var b strings.Builder
 	for _, m := range hist.msgs[:cut] {
-		fmt.Fprintf(&b, "[%s] %s\n", m.Role, Truncate(messageText(m)))
+		text := messageText(m)
+		if m.ChatAssistantMessage != nil && len(m.ChatAssistantMessage.ToolCalls) > 0 {
+			var parts []string
+			if text != "" {
+				parts = append(parts, text)
+			}
+			for _, tc := range m.ChatAssistantMessage.ToolCalls {
+				name := ""
+				if tc.Function.Name != nil {
+					name = *tc.Function.Name
+				}
+				parts = append(parts, fmt.Sprintf("[tool_call %s] %s", name, tc.Function.Arguments))
+			}
+			text = strings.Join(parts, "\n")
+		}
+		fmt.Fprintf(&b, "[%s] %s\n", m.Role, Truncate(text))
 	}
 	ask := []schemas.ChatMessage{
 		textMessage(schemas.ChatMessageRoleSystem, "Summarize the conversation so far for your own later use. Keep decisions, file paths, commands run, results and open tasks. Be dense."),

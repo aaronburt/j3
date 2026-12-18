@@ -49,6 +49,17 @@ func TestBlockedAddr(t *testing.T) {
 		"1.1.1.1":                false,
 		"2606:4700:4700::1111":   false,
 		"::ffff:8.8.8.8":         false,
+		"192.0.0.1":              true,
+		"192.0.2.1":              true,
+		"198.18.0.1":             true,
+		"198.51.100.1":           true,
+		"203.0.113.1":            true,
+		"240.0.0.1":              true,
+		"255.255.255.255":        true,
+		"100::1":                 true,
+		"2001:db8::1":            true,
+		"2002:c000:0201::1":      true,
+		"64:ff9b::8.8.8.8":       true,
 	}
 	for in, want := range cases {
 		if got := blockedAddr(netip.MustParseAddr(in)); got != want {
@@ -582,5 +593,56 @@ func TestBlocksDNSRebinding(t *testing.T) {
 				t.Fatalf("GET: %d", resp.StatusCode)
 			}
 		})
+	}
+}
+
+func TestNilAllowlistDeniesWithoutPanic(t *testing.T) {
+	proxyAddr := startProxy(t, &Proxy{})
+	status, c, _ := connectStatus(t, proxyAddr, "example.com:443")
+	c.Close()
+	if status != http.StatusForbidden {
+		t.Fatalf("got %d want 403", status)
+	}
+}
+
+func TestConnectPreservesPipelinedBytes(t *testing.T) {
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echo.Close()
+	go func() {
+		c, err := echo.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		buf := make([]byte, 5)
+		if _, err := c.Read(buf); err == nil {
+			c.Write([]byte(strings.ToUpper(string(buf))))
+		}
+	}()
+	proxyAddr := startProxy(t, &Proxy{
+		Allowlist:   NewAllowlist("pypi.org"),
+		DialContext: redirectTo(echo.Addr().String()),
+	})
+	c, err := net.Dial("tcp", proxyAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.Write([]byte("CONNECT pypi.org:443 HTTP/1.1\r\nHost: pypi.org:443\r\n\r\nhello"))
+	br := bufio.NewReader(c)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	buf := make([]byte, 5)
+	if _, err := br.Read(buf); err != nil || string(buf) != "HELLO" {
+		t.Fatalf("pipelined tunnel got %q err=%v", buf, err)
 	}
 }

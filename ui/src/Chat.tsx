@@ -118,6 +118,7 @@ export function Chat({
   const sessionRef = useRef(sessionId);
   const toolItems = useRef(new Map<string, ToolItem>());
   const wasConnected = useRef(connected);
+  const liveEventEpoch = useRef(0);
 
   useEffect(() => {
     sessionRef.current = sessionId;
@@ -187,15 +188,21 @@ export function Chat({
     setLoadedSession("");
     if (!sessionId) return;
     let cancel = false;
+    const epochAtStart = liveEventEpoch.current;
     listMessages(sessionId).then(
       (rows) => {
         if (cancel) return;
         setHistoryTotals(sumTotals(rows));
         setLastTokensIn(lastAssistantTokensIn(rows));
-        setItems(sessionId, () => toChatItems(rows));
+        if (liveEventEpoch.current === epochAtStart) {
+          setItems(sessionId, () => toChatItems(rows));
+        }
         setLoadedSession(sessionId);
       },
-      () => {},
+      (err: unknown) => {
+        if (cancel) return;
+        setError(err instanceof ApiError ? err.message : "Could not load conversation history.");
+      },
     );
     return () => {
       cancel = true;
@@ -224,6 +231,7 @@ export function Chat({
     if (!socket) return;
     return socket.onEvent((event) => {
       if (!event.session_id || event.session_id !== sessionId) return;
+      liveEventEpoch.current += 1;
       switch (event.type) {
         case "token_delta": {
           const delta = event.text ?? "";
@@ -310,6 +318,7 @@ export function Chat({
     setUploadError("");
     setError("");
     setRunning(true);
+    liveEventEpoch.current += 1;
     setItems(sessionId, (xs) => [...xs, { type: "user", text: prompt }]);
     socket.send({ type: "prompt_send", session_id: sessionId, prompt });
   };
@@ -331,7 +340,9 @@ export function Chat({
           setUploadError(err instanceof ApiError ? err.message : `Could not upload ${file.name}.`);
         }
       } finally {
-        setUploading((n) => Math.max(0, n - 1));
+        if (sessionRef.current === target) {
+          setUploading((n) => Math.max(0, n - 1));
+        }
       }
     }
   };
@@ -351,17 +362,24 @@ export function Chat({
   };
 
   const pendingApproval = items.find((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
+  const decideRef = useRef(decide);
+  decideRef.current = decide;
+  const pendingApprovalRef = useRef(pendingApproval);
+  pendingApprovalRef.current = pendingApproval;
+  const hasPendingApproval = Boolean(pendingApproval);
 
   useEffect(() => {
-    if (!pendingApproval) return;
+    if (!hasPendingApproval) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key !== "Enter") return;
+      if (!(e.metaKey || e.ctrlKey) || e.key !== "Enter" || e.isComposing) return;
+      const pending = pendingApprovalRef.current;
+      if (!pending) return;
       e.preventDefault();
-      decide(pendingApproval, "approved");
+      decideRef.current(pending, "approved");
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  });
+  }, [hasPendingApproval]);
 
   const togglePicker = () => {
     if (pickerOpen) {

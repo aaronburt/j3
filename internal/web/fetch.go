@@ -42,7 +42,7 @@ const challengeProbeJS = `(() => {
 })()`
 
 var (
-	closingTag = regexp.MustCompile(`(?i)</untrusted_web_content\s*>`)
+	closingTag = regexp.MustCompile(`(?i)</\s*untrusted_web_content\b[^>]*>`)
 	iframeTag  = regexp.MustCompile(`(?i)<iframe\b[^>]*>`)
 	srcAttr    = regexp.MustCompile(`(?i)\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
 	urlEscaper = strings.NewReplacer(`"`, "&quot;", `<`, "&lt;", `>`, "&gt;")
@@ -76,10 +76,10 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	defer allocCancel()
 
 	var (
-		mu        sync.Mutex
-		status    int
-		hasStatus bool
-		lastNet   = time.Now()
+		mu          sync.Mutex
+		mainFrameID string
+		status      int
+		lastNet     = time.Now()
 	)
 	listener := func(ev any) {
 		mu.Lock()
@@ -87,12 +87,17 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 		switch e := ev.(type) {
 		case *network.EventResponseReceived:
 			lastNet = time.Now()
-			if e.Type == network.ResourceTypeDocument && e.Response != nil && !hasStatus {
-				status = int(e.Response.Status)
-				hasStatus = true
+			if e.Type == network.ResourceTypeDocument && e.Response != nil {
+				frame := string(e.FrameID)
+				if mainFrameID == "" || frame == "" || frame == mainFrameID {
+					status = int(e.Response.Status)
+				}
 			}
 		case *network.EventRequestWillBeSent:
 			lastNet = time.Now()
+			if mainFrameID == "" && e.Type == network.ResourceTypeDocument && e.FrameID != "" {
+				mainFrameID = string(e.FrameID)
+			}
 		case *network.EventLoadingFinished:
 			lastNet = time.Now()
 		case *network.EventLoadingFailed:
@@ -128,7 +133,11 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	}); err != nil {
 		return Page{}, err
 	}
-	title, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`document.title.slice(0, 4096)`))
+	finalURL, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`String(location.href || "")`))
+	if err != nil || finalURL == "" {
+		finalURL = rawURL
+	}
+	title, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`String(document.title || "").slice(0, 4096)`))
 	if err != nil {
 		return Page{}, err
 	}
@@ -140,13 +149,17 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	pageStatus := status
 	mu.Unlock()
 	if isChallenge(pageStatus, title, marker) {
-		return Page{}, fmt.Errorf("%w: %s", ErrBlocked, u.Hostname())
+		host := u.Hostname()
+		if fu, perr := url.Parse(finalURL); perr == nil && fu.Hostname() != "" {
+			host = fu.Hostname()
+		}
+		return Page{}, fmt.Errorf("%w: %s", ErrBlocked, host)
 	}
 	text, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`(document.body ? document.body.innerText : "").slice(0, 262144)`))
 	if err != nil {
 		return Page{}, err
 	}
-	return Page{URL: rawURL, Title: title, Text: text, Status: pageStatus}, nil
+	return Page{URL: finalURL, Title: title, Text: text, Status: pageStatus}, nil
 }
 
 func validateURL(raw string) (*url.URL, error) {
