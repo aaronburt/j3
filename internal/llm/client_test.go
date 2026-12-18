@@ -225,6 +225,27 @@ func TestStreamSendsTools(t *testing.T) {
 	}
 }
 
+func TestStreamSendsReasoningEffort(t *testing.T) {
+	var mu sync.Mutex
+	var body string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 1<<16)
+		n, _ := r.Body.Read(b)
+		mu.Lock()
+		body = string(b[:n])
+		mu.Unlock()
+		sse(w, `{"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+	}, baseConfig())
+	if _, err := c.StreamTurnWithReasoning(context.Background(), "openai", "m", "high", []schemas.ChatMessage{userMsg("x")}, nil, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(body, "reasoning") || !strings.Contains(body, "high") {
+		t.Fatalf("reasoning effort not sent: %s", body)
+	}
+}
+
 func TestSyncProvidersUpdatesAndRemoves(t *testing.T) {
 	var mu sync.Mutex
 	hitsA, hitsB := 0, 0

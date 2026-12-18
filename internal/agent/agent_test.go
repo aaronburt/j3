@@ -151,6 +151,53 @@ func TestToolErrorsAreReturnedToModel(t *testing.T) {
 	}
 }
 
+type reasoningScriptedLLM struct {
+	*scriptedLLM
+	mu        sync.Mutex
+	reasoning []string
+}
+
+func (r *reasoningScriptedLLM) StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	r.mu.Lock()
+	r.reasoning = append(r.reasoning, reasoning)
+	r.mu.Unlock()
+	return r.scriptedLLM.StreamTurn(ctx, provider, model, msgs, tools, onDelta)
+}
+
+func TestRunUsesReasoningEffort(t *testing.T) {
+	script := &reasoningScriptedLLM{scriptedLLM: &scriptedLLM{turns: []llm.Turn{{Text: "ok"}}}}
+	a, _ := setup(t, script)
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "high"})
+	if err := a.Run(context.Background(), "s", "hi", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(script.reasoning) != 1 || script.reasoning[0] != "high" {
+		t.Fatalf("reasoning calls %v", script.reasoning)
+	}
+	if len(script.calls) != 1 {
+		t.Fatalf("calls %d", len(script.calls))
+	}
+	system := messageText(script.calls[0][0])
+	if !strings.Contains(system, "Current model: p/m") || !strings.Contains(system, "Reasoning effort: high") {
+		t.Fatalf("system prompt: %s", system)
+	}
+}
+
+func TestRunAutoReasoningUsesProviderDefault(t *testing.T) {
+	script := &reasoningScriptedLLM{scriptedLLM: &scriptedLLM{turns: []llm.Turn{{Text: "ok"}}}}
+	a, _ := setup(t, script)
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "auto"})
+	if err := a.Run(context.Background(), "s", "hi", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(script.reasoning) != 0 {
+		t.Fatalf("auto mode sent explicit reasoning: %v", script.reasoning)
+	}
+	if len(script.calls) != 1 || !strings.Contains(messageText(script.calls[0][0]), "Reasoning effort: auto (provider default)") {
+		t.Fatalf("system prompt: %+v", script.calls)
+	}
+}
+
 func TestMaxSteps(t *testing.T) {
 	var turns []llm.Turn
 	for i := 0; i < 10; i++ {
@@ -210,6 +257,65 @@ func TestCompaction(t *testing.T) {
 	}
 	if last[1].Role != schemas.ChatMessageRoleUser {
 		t.Errorf("history must start at a user message, got %s", last[1].Role)
+	}
+}
+
+type limitScriptedLLM struct {
+	*scriptedLLM
+	limit int
+	err   error
+}
+
+func (l *limitScriptedLLM) ModelContextLimit(context.Context, string, string) (int, error) {
+	return l.limit, l.err
+}
+
+func TestContextInfoUsesProviderLimitAndCompactionSetting(t *testing.T) {
+	a, _ := setup(t, &limitScriptedLLM{scriptedLLM: &scriptedLLM{}, limit: 1000000})
+	limit, compact := a.ContextInfo(context.Background(), "p", "m")
+	if limit != 1000000 || compact != 750000 {
+		t.Fatalf("default info = %d %d", limit, compact)
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 400000})
+	limit, compact = a.ContextInfo(context.Background(), "p", "m")
+	if limit != 1000000 || compact != 400000 {
+		t.Fatalf("configured info = %d %d", limit, compact)
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 2000000})
+	limit, compact = a.ContextInfo(context.Background(), "p", "m")
+	if limit != 1000000 || compact != 1000000 {
+		t.Fatalf("capped info = %d %d", limit, compact)
+	}
+	failing, _ := setup(t, &limitScriptedLLM{scriptedLLM: &scriptedLLM{}, err: errors.New("no listing")})
+	limit, compact = failing.ContextInfo(context.Background(), "p", "m")
+	if limit != fallbackContextToks || compact != int(float64(fallbackContextToks)*compactThreshold) {
+		t.Fatalf("fallback info = %d %d", limit, compact)
+	}
+}
+
+func TestCompactionUsesConfiguredLimit(t *testing.T) {
+	big := strings.Repeat("x", 4000)
+	var turns []llm.Turn
+	for i := 0; i < 5; i++ {
+		turns = append(turns, llm.Turn{Text: big})
+	}
+	script := &limitScriptedLLM{scriptedLLM: &scriptedLLM{turns: turns}, limit: 1000000}
+	a, _ := setup(t, script)
+	for i := 0; i < 5; i++ {
+		if err := a.Run(context.Background(), "s", big, func(Event) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 3000})
+	script.mu.Lock()
+	script.turns = []llm.Turn{{Text: "SUMMARY"}, {Text: "final"}}
+	script.mu.Unlock()
+	if err := a.Run(context.Background(), "s", big, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := a.Store.GetSession(context.Background(), "s")
+	if sess.CompactionSummary != "SUMMARY" || sess.CompactedBeforeID == 0 {
+		t.Fatalf("%+v", sess)
 	}
 }
 

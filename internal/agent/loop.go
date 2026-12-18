@@ -20,16 +20,67 @@ import (
 const (
 	keepMessages        = 6
 	compactThreshold    = 0.75
-	defaultContextToks  = 128000
+	fallbackContextToks = 128000
 	autoTitleRunes      = 60
 	defaultSessionTitle = "New session"
 	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
-		"Use the tools to inspect, build and run things, and verify your work before reporting. " +
-		"Be concise and report what you ran and what happened."
+		"Use the tools to inspect, build and run things, and verify your work before answering. " +
+		"Be concise and answer directly. Do not mention tools, tool calls, memory notes, or internal context unless the user explicitly asks about them."
 )
 
 type LLM interface {
 	StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error)
+}
+
+type reasoningLLM interface {
+	StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error)
+}
+
+type contextLimitLLM interface {
+	ModelContextLimit(ctx context.Context, provider, model string) (int, error)
+}
+
+func streamTurn(ctx context.Context, l LLM, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	if reasoning != "" {
+		if rl, ok := l.(reasoningLLM); ok {
+			return rl.StreamTurnWithReasoning(ctx, provider, model, reasoning, msgs, tools, onDelta)
+		}
+	}
+	return l.StreamTurn(ctx, provider, model, msgs, tools, onDelta)
+}
+
+func (a *Agent) reasoningEffort() string {
+	if a.Config == nil {
+		return ""
+	}
+	if rc := a.Config.Load(); rc != nil {
+		if v := strings.TrimSpace(rc.ReasoningEffort); v != "" && v != "auto" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (a *Agent) reasoningEffortLabel() string {
+	if effort := a.reasoningEffort(); effort != "" {
+		return effort
+	}
+	return "auto (provider default)"
+}
+
+func modelLabel(provider, model string) string {
+	provider = strings.TrimSpace(provider)
+	model = strings.TrimSpace(model)
+	switch {
+	case provider != "" && model != "":
+		return provider + "/" + model
+	case model != "":
+		return model
+	case provider != "":
+		return provider
+	default:
+		return "unknown"
+	}
 }
 
 type Event struct {
@@ -59,11 +110,40 @@ type Agent struct {
 	sourced       map[string]map[string]struct{}
 }
 
-func (a *Agent) contextBudget() int {
+func (a *Agent) contextLimitFor(ctx context.Context, provider, model string) int {
 	if a.ContextTokens > 0 {
 		return a.ContextTokens
 	}
-	return defaultContextToks
+	if cl, ok := a.LLM.(contextLimitLLM); ok {
+		if limit, err := cl.ModelContextLimit(ctx, provider, model); err == nil && limit > 0 {
+			return limit
+		}
+	}
+	return fallbackContextToks
+}
+
+func (a *Agent) compactLimitFor(limit int) int {
+	if limit <= 0 {
+		limit = fallbackContextToks
+	}
+	configured := 0
+	if a.Config != nil {
+		if rc := a.Config.Load(); rc != nil {
+			configured = rc.CompactLimit
+		}
+	}
+	if configured > 0 {
+		if configured < limit {
+			return configured
+		}
+		return limit
+	}
+	return int(float64(limit) * compactThreshold)
+}
+
+func (a *Agent) ContextInfo(ctx context.Context, provider, model string) (int, int) {
+	limit := a.contextLimitFor(ctx, provider, model)
+	return limit, a.compactLimitFor(limit)
 }
 
 func textMessage(role schemas.ChatMessageRole, text string) schemas.ChatMessage {
@@ -275,13 +355,14 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		}
 	}
 	tools := a.toolDefs(ctx)
+	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	for step := 0; step < maxSteps; step++ {
 		hist, err := a.load(ctx, sess)
 		if err != nil {
 			return err
 		}
-		if estimateTokens(hist.msgs) > int(float64(a.contextBudget())*compactThreshold) {
+		if estimateTokens(hist.msgs) > compactLimit {
 			if sess, err = a.compact(ctx, sess, hist); err != nil {
 				return fmt.Errorf("compaction: %w", err)
 			}
@@ -290,7 +371,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			}
 		}
 
-		turn, err := a.LLM.StreamTurn(ctx, sess.Provider, sess.Model, a.request(ctx, sess, hist.msgs), tools, func(d string) {
+		turn, err := streamTurn(ctx, a.LLM, sess.Provider, sess.Model, a.reasoningEffort(), a.request(ctx, sess, hist.msgs), tools, func(d string) {
 			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
 		})
 		if err != nil {

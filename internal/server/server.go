@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/intro", s.getIntro)
+	mux.HandleFunc("GET /api/context", s.getContextInfo)
 	mux.HandleFunc("GET /api/provider-presets", s.listProviderPresets)
 	mux.HandleFunc("POST /api/uploads", s.uploadFile)
 	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
