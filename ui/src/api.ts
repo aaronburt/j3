@@ -398,7 +398,7 @@ export function isAudioAttachment(att: AttachmentJSON): boolean {
   return /\.(mp3|wav|ogg|m4a|mp4|webm|flac)$/i.test(att.path);
 }
 
-export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
+export async function synthesizeSpeechResponse(text: string, voice?: string): Promise<Response> {
   const res = await fetch("/api/speech", {
     method: "POST",
     credentials: "same-origin",
@@ -411,6 +411,11 @@ export async function synthesizeSpeech(text: string, voice?: string): Promise<Bl
   if (!res.ok) {
     throw new ApiError(res.status, await errorMessage(res));
   }
+  return res;
+}
+
+export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
+  const res = await synthesizeSpeechResponse(text, voice);
   return await res.blob();
 }
 

@@ -325,3 +325,118 @@ func (c *Client) SynthesizeSpeech(ctx context.Context, provider, model, voice, t
 	}
 	return out, nil
 }
+
+func (c *Client) SynthesizeSpeechStream(ctx context.Context, provider, model, voice, text string, onChunk func([]byte) error) (SpeechResult, error) {
+	if err := c.ensureProvider(provider); err != nil {
+		return SpeechResult{}, err
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return SpeechResult{}, errors.New("text is required")
+	}
+	if len(text) > MaxSpeechTextBytes {
+		return SpeechResult{}, fmt.Errorf("text exceeds %d byte limit", MaxSpeechTextBytes)
+	}
+	params := &schemas.SpeechParameters{ResponseFormat: "mp3"}
+	if v := strings.TrimSpace(voice); v != "" {
+		params.VoiceConfig = &schemas.SpeechVoiceInput{Voice: &v}
+	}
+	req := &schemas.BifrostSpeechRequest{
+		Provider: schemas.ModelProvider(provider),
+		Model:    model,
+		Input:    &schemas.SpeechInput{Input: text},
+		Params:   params,
+	}
+	b, _, release, err := c.acquire()
+	if err != nil {
+		return SpeechResult{}, err
+	}
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	bctx := schemas.NewBifrostContext(streamCtx, schemas.NoDeadline)
+	stream, berr := b.SpeechStreamRequest(bctx, req)
+	if berr != nil {
+		cancelStream()
+		release()
+		// Fall back to buffered synthesis when streaming is unsupported.
+		res, ferr := c.SynthesizeSpeech(ctx, provider, model, voice, text)
+		if ferr != nil {
+			return SpeechResult{}, ferr
+		}
+		if onChunk != nil {
+			if cerr := onChunk(res.Audio); cerr != nil {
+				return SpeechResult{}, cerr
+			}
+		}
+		return res, nil
+	}
+	defer func() {
+		cancelStream()
+		release()
+	}()
+
+	var out SpeechResult
+	out.ContentType = "audio/mpeg"
+	emitted := false
+	for chunk := range stream {
+		if chunk.BifrostError != nil {
+			err := bifrostError(chunk.BifrostError)
+			cancelStream()
+			for range stream {
+			}
+			if !emitted {
+				res, ferr := c.SynthesizeSpeech(ctx, provider, model, voice, text)
+				if ferr != nil {
+					return SpeechResult{}, ferr
+				}
+				if onChunk != nil {
+					if cerr := onChunk(res.Audio); cerr != nil {
+						return SpeechResult{}, cerr
+					}
+				}
+				return res, nil
+			}
+			return out, err
+		}
+		sr := chunk.BifrostSpeechStreamResponse
+		if sr == nil {
+			continue
+		}
+		if len(sr.Audio) > 0 {
+			emitted = true
+			if onChunk != nil {
+				if cerr := onChunk(sr.Audio); cerr != nil {
+					cancelStream()
+					for range stream {
+					}
+					return out, cerr
+				}
+			}
+		}
+		if sr.Usage != nil {
+			out.TokensIn = sr.Usage.InputTokens
+			out.TokensOut = sr.Usage.OutputTokens
+			if sr.Usage.Cost != nil && sr.Usage.Cost.TotalCost > 0 {
+				out.CostUSD = sr.Usage.Cost.TotalCost
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	if !emitted {
+		res, ferr := c.SynthesizeSpeech(ctx, provider, model, voice, text)
+		if ferr != nil {
+			return SpeechResult{}, ferr
+		}
+		if onChunk != nil {
+			if cerr := onChunk(res.Audio); cerr != nil {
+				return SpeechResult{}, cerr
+			}
+		}
+		return res, nil
+	}
+	if out.CostUSD == 0 && (out.TokensIn > 0 || out.TokensOut > 0) {
+		out.CostUSD = cost(c.cfg.Load(), provider, model, out.TokensIn, out.TokensOut)
+	}
+	return out, nil
+}
