@@ -24,8 +24,8 @@ const (
 	autoTitleRunes      = 60
 	defaultSessionTitle = "New session"
 	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
-		"Use the tools to inspect, build and run things, and verify your work before reporting. " +
-		"Be concise and report what you ran and what happened."
+		"Use the tools to inspect, build and run things, and verify your work before answering. " +
+		"Be concise and answer directly. Do not mention tools, tool calls, memory notes, or internal context unless the user explicitly asks about them."
 )
 
 type LLM interface {

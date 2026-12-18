@@ -362,6 +362,14 @@ func TestBrainConcurrentUpdates(t *testing.T) {
 	}
 }
 
+func TestDefaultSystemPromptKeepsInternalContextQuiet(t *testing.T) {
+	for _, want := range []string{"Do not mention tools", "memory notes", "unless the user explicitly asks"} {
+		if !strings.Contains(systemPrompt, want) {
+			t.Fatalf("default prompt missing %q: %s", want, systemPrompt)
+		}
+	}
+}
+
 func TestSystemPromptNilBrainAndOverCap(t *testing.T) {
 	a, ws := setup(t, &scriptedLLM{})
 	got := a.system(context.Background(), store.Session{WorkingDir: "/workspace"})
