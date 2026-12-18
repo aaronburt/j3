@@ -414,3 +414,20 @@ export async function synthesizeSpeech(text: string, voice?: string): Promise<Bl
   return await res.blob();
 }
 
+export type ProviderModelJSON = {
+  id: string;
+  name?: string;
+  context_length?: number;
+  owned_by?: string;
+  deprecated?: boolean;
+};
+
+export async function listProviderModels(provider: string, refresh = false): Promise<ProviderModelJSON[]> {
+  const query = refresh ? "?refresh=1" : "";
+  const data = await request<{ provider: string; models: ProviderModelJSON[] }>(
+    "GET",
+    `/api/providers/${encodeURIComponent(provider)}/models${query}`,
+  );
+  return data.models ?? [];
+}
+
