@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -367,6 +368,28 @@ func TestDefaultSystemPromptKeepsInternalContextQuiet(t *testing.T) {
 		if !strings.Contains(systemPrompt, want) {
 			t.Fatalf("default prompt missing %q: %s", want, systemPrompt)
 		}
+	}
+}
+
+func TestSystemPromptIncludesModelAndReasoning(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{})
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "high"})
+	sess := store.Session{Provider: "opencode-go", Model: "deepseek-v4.1-flash", WorkingDir: "/workspace"}
+	got := a.system(context.Background(), sess)
+	for _, want := range []string{
+		"Current model: opencode-go/deepseek-v4.1-flash",
+		"Reasoning effort: high",
+		"Current time (UTC): ",
+		"Working directory: /workspace",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("prompt missing %q: %s", want, got)
+		}
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5})
+	got = a.system(context.Background(), sess)
+	if !strings.Contains(got, "Reasoning effort: provider default") {
+		t.Fatalf("default reasoning label missing: %s", got)
 	}
 }
 

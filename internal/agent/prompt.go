@@ -71,7 +71,13 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 		parts = append(parts, "## Summary of the earlier conversation\n"+sess.CompactionSummary)
 	}
 
-	parts = append(parts, fmt.Sprintf("Current time (UTC): %s\nWorking directory: %s", time.Now().UTC().Format(time.RFC3339), sess.WorkingDir))
+	parts = append(parts, fmt.Sprintf(
+		"Current model: %s\nReasoning effort: %s\nCurrent time (UTC): %s\nWorking directory: %s",
+		modelLabel(sess.Provider, sess.Model),
+		a.reasoningEffortLabel(),
+		time.Now().UTC().Format(time.RFC3339),
+		sess.WorkingDir,
+	))
 
 	return strings.Join(parts, "\n\n")
 }

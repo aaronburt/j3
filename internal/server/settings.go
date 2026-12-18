@@ -32,6 +32,7 @@ type settingsJSON struct {
 	Fallbacks           []string          `json:"fallbacks"`
 	MaxSteps            int               `json:"max_steps"`
 	CustomIntroductions bool              `json:"custom_introductions"`
+	ReasoningEffort     string            `json:"reasoning_effort"`
 	Approvals           map[string]string `json:"approvals"`
 	Providers           []providerJSON    `json:"providers"`
 }
@@ -42,6 +43,7 @@ type settingsUpdate struct {
 	Fallbacks           *[]string          `json:"fallbacks"`
 	MaxSteps            *int               `json:"max_steps"`
 	CustomIntroductions *bool              `json:"custom_introductions"`
+	ReasoningEffort     *string            `json:"reasoning_effort"`
 	Approvals           *map[string]string `json:"approvals"`
 }
 
@@ -102,6 +104,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		Fallbacks:           fallbacks,
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
+		ReasoningEffort:     rc.ReasoningEffort,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -115,6 +118,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		Fallbacks:           append([]string(nil), rc.Fallbacks...),
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
+		ReasoningEffort:     rc.ReasoningEffort,
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
@@ -165,6 +169,14 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 	}
 	if req.CustomIntroductions != nil {
 		rc.CustomIntroductions = *req.CustomIntroductions
+	}
+	if req.ReasoningEffort != nil {
+		switch v := strings.TrimSpace(*req.ReasoningEffort); v {
+		case "", "low", "medium", "high":
+			rc.ReasoningEffort = v
+		default:
+			return fmt.Errorf("invalid reasoning effort %q", v)
+		}
 	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))
