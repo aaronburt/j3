@@ -36,6 +36,7 @@ type Event struct {
 	Type       string  `json:"type"`
 	SessionID  string  `json:"session_id,omitempty"`
 	Text       string  `json:"text,omitempty"`
+	Reason     string  `json:"reason,omitempty"`
 	ToolCallID string  `json:"tool_call_id,omitempty"`
 	Name       string  `json:"name,omitempty"`
 	Arguments  string  `json:"arguments,omitempty"`
@@ -168,10 +169,26 @@ func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 	return "ask"
 }
 
-func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID string, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
+func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCall, reason string, emit func(Event)) (string, bool, error) {
+	if a.Approvals == nil {
+		return "Denied: approval is not available", false, nil
+	}
+	approvalID := a.Approvals.Register(tc.ID)
+	emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc), Reason: reason})
+	approved, err := a.Approvals.Wait(ctx, approvalID)
+	if err != nil {
+		return "", false, err
+	}
+	if !approved {
+		return "Denied by user", false, nil
+	}
+	return "", true, nil
+}
+
+func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
 	policy := a.Config.Load().Policy(tc.Name)
 	if tc.Name == "web_fetch" {
-		policy = a.webFetchPolicy(sessionID, tc)
+		policy = a.webFetchPolicy(sess.ID, tc)
 	}
 	switch policy {
 	case "auto":
@@ -182,19 +199,26 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sessionID stri
 		if headless {
 			return "Denied: approval is not available in headless runs", false, nil
 		}
-		if a.Approvals == nil {
-			return "Denied: approval is not available", false, nil
-		}
-		approvalID := a.Approvals.Register(tc.ID)
-		emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc)})
-		approved, err := a.Approvals.Wait(ctx, approvalID)
+		return a.askApproval(ctx, sess.ID, tc, "", emit)
+	case "smart":
+		decision, reason, err := a.classifyTool(ctx, sess, history, tc)
 		if err != nil {
 			return "", false, err
 		}
-		if !approved {
-			return "Denied by user", false, nil
+		switch decision {
+		case "approve":
+			return "", true, nil
+		case "deny":
+			if reason == "" {
+				reason = "unsafe or unrelated to the user request"
+			}
+			return "Denied by classifier: " + reason, false, nil
+		default:
+			if headless {
+				return "Denied: approval is not available in headless runs", false, nil
+			}
+			return a.askApproval(ctx, sess.ID, tc, reason, emit)
 		}
-		return "", true, nil
 	default:
 		return "Denied by policy", false, nil
 	}
@@ -288,7 +312,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		}
 		for i, tc := range turn.ToolCalls {
 			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-			result, execute, err := a.checkApproval(ctx, opts.headless, sessionID, tc, emit)
+			result, execute, err := a.checkApproval(ctx, opts.headless, sess, hist.msgs, tc, emit)
 			if err != nil {
 				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 			}

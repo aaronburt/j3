@@ -186,7 +186,7 @@ export function toChatItems(rows: MessageJSON[]): ChatItem[] {
     }
     if (row.role === "assistant") {
       if (row.text !== "") {
-        items.push({ type: "assistant", text: row.text });
+        items.push({ type: "assistant", text: row.text, tokensIn: row.tokens_in, tokensOut: row.tokens_out, costUsd: row.cost_usd });
       }
       for (const call of toolCalls(row.payload)) {
         const item = toolItem(call.name, call.arguments);

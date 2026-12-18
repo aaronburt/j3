@@ -33,7 +33,7 @@ export function IconButton({ icon, label, tone = "default", size = 40, wide, cla
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cx("overflow-hidden rounded-2xl border border-line bg-surface", className)}>{children}</section>;
+  return <section className={cx("glass-card", className)}>{children}</section>;
 }
 
 export function Pill({ children, className }: { children: ReactNode; className?: string }) {
@@ -97,4 +97,4 @@ export function Heading({ children }: { children: ReactNode }) {
   return <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{children}</div>;
 }
 
-export const inputClass = "w-full rounded-[10px] border border-line bg-surface px-3 py-2.5 text-fg";
+export const inputClass = "w-full rounded-[12px] border border-line bg-bg px-3 py-2 text-fg";

@@ -34,6 +34,8 @@ type Server struct {
 	Cron            CronControl
 	SyncProviders   func(rc *config.RuntimeConfig) error
 	settingsMu      sync.Mutex
+	introMu         sync.Mutex
+	introNow        func() time.Time
 	Origins         []string
 	AccessToken     string
 	SessionKey      []byte
@@ -64,6 +66,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/messages", s.listMessages)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/intro", s.getIntro)
+	mux.HandleFunc("GET /api/provider-presets", s.listProviderPresets)
+	mux.HandleFunc("POST /api/uploads", s.uploadFile)
 	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
 	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
 	mux.HandleFunc("GET /api/status", s.status)
@@ -183,7 +188,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				defer cancel()
 				err := s.Agent.Run(turnCtx, m.SessionID, m.Prompt, func(e agent.Event) { send(e) })
 				switch {
-				case errors.Is(err, context.Canceled):
+				case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
 					send(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
 				case err != nil:
 					send(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})

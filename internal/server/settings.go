@@ -27,20 +27,22 @@ type providerJSON struct {
 }
 
 type settingsJSON struct {
-	DefaultProvider string            `json:"default_provider"`
-	DefaultModel    string            `json:"default_model"`
-	Fallbacks       []string          `json:"fallbacks"`
-	MaxSteps        int               `json:"max_steps"`
-	Approvals       map[string]string `json:"approvals"`
-	Providers       []providerJSON    `json:"providers"`
+	DefaultProvider     string            `json:"default_provider"`
+	DefaultModel        string            `json:"default_model"`
+	Fallbacks           []string          `json:"fallbacks"`
+	MaxSteps            int               `json:"max_steps"`
+	CustomIntroductions bool              `json:"custom_introductions"`
+	Approvals           map[string]string `json:"approvals"`
+	Providers           []providerJSON    `json:"providers"`
 }
 
 type settingsUpdate struct {
-	DefaultProvider *string            `json:"default_provider"`
-	DefaultModel    *string            `json:"default_model"`
-	Fallbacks       *[]string          `json:"fallbacks"`
-	MaxSteps        *int               `json:"max_steps"`
-	Approvals       *map[string]string `json:"approvals"`
+	DefaultProvider     *string            `json:"default_provider"`
+	DefaultModel        *string            `json:"default_model"`
+	Fallbacks           *[]string          `json:"fallbacks"`
+	MaxSteps            *int               `json:"max_steps"`
+	CustomIntroductions *bool              `json:"custom_introductions"`
+	Approvals           *map[string]string `json:"approvals"`
 }
 
 type providerUpdate struct {
@@ -95,25 +97,27 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		})
 	}
 	return settingsJSON{
-		DefaultProvider: rc.DefaultProvider,
-		DefaultModel:    rc.DefaultModel,
-		Fallbacks:       fallbacks,
-		MaxSteps:        rc.MaxSteps,
-		Approvals:       approvals,
-		Providers:       providers,
+		DefaultProvider:     rc.DefaultProvider,
+		DefaultModel:        rc.DefaultModel,
+		Fallbacks:           fallbacks,
+		MaxSteps:            rc.MaxSteps,
+		CustomIntroductions: rc.CustomIntroductions,
+		Approvals:           approvals,
+		Providers:           providers,
 	}
 }
 
 func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 	out := &config.RuntimeConfig{
-		Providers:       make(map[string]config.Provider, len(rc.Providers)),
-		DefaultProvider: rc.DefaultProvider,
-		DefaultModel:    rc.DefaultModel,
-		Fallbacks:       append([]string(nil), rc.Fallbacks...),
-		MaxSteps:        rc.MaxSteps,
-		Approvals:       make(map[string]string, len(rc.Approvals)),
-		Prices:          make(map[string]config.Price, len(rc.Prices)),
-		MCPServers:      cloneMCPServers(rc.MCPServers),
+		Providers:           make(map[string]config.Provider, len(rc.Providers)),
+		DefaultProvider:     rc.DefaultProvider,
+		DefaultModel:        rc.DefaultModel,
+		Fallbacks:           append([]string(nil), rc.Fallbacks...),
+		MaxSteps:            rc.MaxSteps,
+		CustomIntroductions: rc.CustomIntroductions,
+		Approvals:           make(map[string]string, len(rc.Approvals)),
+		Prices:              make(map[string]config.Price, len(rc.Prices)),
+		MCPServers:          cloneMCPServers(rc.MCPServers),
 	}
 	for name, p := range rc.Providers {
 		cp := p
@@ -159,6 +163,9 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 		}
 		rc.MaxSteps = *req.MaxSteps
 	}
+	if req.CustomIntroductions != nil {
+		rc.CustomIntroductions = *req.CustomIntroductions
+	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))
 		for tool, mode := range *req.Approvals {
@@ -166,7 +173,7 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 				return errors.New("approval tool name must be 1 to 64 characters")
 			}
 			switch mode {
-			case "auto", "ask", "deny":
+			case "auto", "smart", "ask", "deny":
 			default:
 				return fmt.Errorf("invalid approval mode %q", mode)
 			}

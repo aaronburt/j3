@@ -102,8 +102,8 @@ export function Network({ audit, setAudit }: Props) {
   const submit = () => add(draft, true);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-4 md:p-6">
-      <div className="flex flex-wrap gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-3 sm:p-4 md:p-6">
+      <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
         <Stat label="Proxy" value="172.30.0.2:3128" hint="internal network only" mono />
         <Stat label="Allowlisted domains" value={String(allow.length)} />
         <Stat label="Blocked (24h)" value={String(blockedCount(audit))} tone="text-err" />
@@ -115,7 +115,7 @@ export function Network({ audit, setAudit }: Props) {
         </div>
       )}
       <div className="flex flex-wrap items-start gap-5">
-        <Card className="flex-1 basis-[380px]">
+        <Card className="min-w-0 flex-1 basis-full sm:basis-[380px]">
           <div className="px-4 py-3.5 font-bold">Egress allowlist</div>
           <div className="flex gap-2 px-4 pb-3.5">
             <label htmlFor="dom" className="sr-only">
@@ -130,7 +130,7 @@ export function Network({ audit, setAudit }: Props) {
               }}
               onKeyDown={(e) => e.key === "Enter" && submit()}
               placeholder="example.com or *.example.com"
-              className={cx(inputClass, "font-mono")}
+              className={cx(inputClass, "min-w-0 font-mono")}
             />
             <IconButton icon="plus" label="Add domain" tone="primary" onClick={submit} />
           </div>
@@ -150,22 +150,22 @@ export function Network({ audit, setAudit }: Props) {
             github.com is not in the default list. Allowing it also allows pushing data out, because paths cannot be filtered.
           </div>
         </Card>
-        <Card className="flex-1 basis-[380px]">
+        <Card className="min-w-0 flex-1 basis-full sm:basis-[380px]">
           <div className="px-4 py-3.5 font-bold">Audit feed</div>
           {audit.map((e) => {
             const listed = allowedBy(allow, e.domain);
             return (
               <Row key={e.id}>
-                <span className={cx("size-2 rounded-full", e.allowed ? "bg-ok" : "bg-err")} />
+                <span className={cx("size-2 shrink-0 rounded-full", e.allowed ? "bg-ok" : "bg-err")} />
                 <span className="min-w-0 flex-1 truncate font-mono">
                   {e.method} {e.domain}
                 </span>
-                <span className="text-[11px] text-muted">{e.source || "workspace"}</span>
-                <span className="text-xs text-muted">{relativeTime(e.created_at)}</span>
+                <span className="hidden text-[11px] text-muted sm:inline">{e.source || "workspace"}</span>
+                <span className="shrink-0 text-[11px] text-muted sm:text-xs">{relativeTime(e.created_at)}</span>
                 {!e.allowed && !listed ? (
                   <IconButton icon="shield" label={`Allow ${e.domain}`} tone="primary" onClick={() => add(e.domain, false)} />
                 ) : (
-                  <span className="w-14 text-right text-xs font-semibold text-ok">allowed</span>
+                  <span className="w-12 shrink-0 text-right text-xs font-semibold text-ok sm:w-14">allowed</span>
                 )}
               </Row>
             );
@@ -178,9 +178,9 @@ export function Network({ audit, setAudit }: Props) {
 
 function Stat({ label, value, hint, tone, mono }: { label: string; value: string; hint?: string; tone?: string; mono?: boolean }) {
   return (
-    <Card className="flex-1 basis-[180px] px-4 py-3.5">
+    <Card className="min-w-0 flex-1 basis-[180px] px-3 py-3 sm:px-4 sm:py-3.5">
       <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{label}</div>
-      <div className={cx("text-lg font-bold", mono && "font-mono text-base", tone)}>{value}</div>
+      <div className={cx("break-words text-base font-bold sm:text-lg", mono && "font-mono text-sm sm:text-base", tone)}>{value}</div>
       {hint && <div className="text-xs text-muted">{hint}</div>}
     </Card>
   );
