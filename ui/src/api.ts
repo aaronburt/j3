@@ -14,6 +14,7 @@ export type AttachmentJSON = {
 
 export type MediaConfig = {
   vision?: string;
+  ocr?: string;
   audio_in?: string;
   audio_in_mode?: "transcription" | "chat_audio" | "";
   audio_out?: string;
@@ -396,6 +397,12 @@ export function isAudioAttachment(att: AttachmentJSON): boolean {
   const ct = (att.content_type ?? "").toLowerCase();
   if (ct.startsWith("audio/")) return true;
   return /\.(mp3|wav|ogg|m4a|mp4|webm|flac)$/i.test(att.path);
+}
+
+export function isPDFAttachment(att: AttachmentJSON): boolean {
+  const ct = (att.content_type ?? "").toLowerCase();
+  if (ct === "application/pdf") return true;
+  return /\.pdf$/i.test(att.path);
 }
 
 export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
