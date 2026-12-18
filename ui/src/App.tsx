@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   createSession,
   listAudit,
   listCrons,
+  listMessages,
   listSessions,
   logout as apiLogout,
   me,
@@ -16,13 +17,14 @@ import {
 } from "./api";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
+import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
 import { Login } from "./Login";
 import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour } from "./Settings";
-import { Header, MobileNav, Sidebar } from "./Shell";
+import { Dock, HistoryPanel, Topbar } from "./Shell";
 import { relativeTime } from "./time";
-import { Card, IconButton, Row } from "./ui";
+import { cx } from "./ui";
 import { Socket } from "./ws";
 
 const titles: Partial<Record<Page, string>> = {
@@ -68,6 +70,16 @@ function toSession(s: SessionJSON): SessionRow {
   return { id: s.id, title: s.title, meta, snippet: "", provider: s.provider, model: s.model };
 }
 
+function sessionIdFromHash(): string {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (!hash) return "";
+  return new URLSearchParams(hash).get("id")?.trim() ?? "";
+}
+
+function sessionHash(id: string): string {
+  return `#id=${encodeURIComponent(id)}`;
+}
+
 function useTheme() {
   const [dark, setDark] = useState(
     () => (localStorage.getItem("theme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark",
@@ -96,11 +108,14 @@ export function App() {
   const [crons, setCrons] = useState<CronJSON[]>([]);
   const [page, setPage] = useState<Page>("chat");
   const [sessionId, setSessionId] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
   const [socket, setSocket] = useState<Socket | null>(null);
   const [actionError, setActionError] = useState("");
   const [connected, setConnected] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const freshChatBusy = useRef(false);
 
   const setChatItems = useCallback((id: string, fn: (items: ChatItem[]) => ChatItem[]) => {
     setChats((all) => ({ ...all, [id]: fn(all[id] ?? []) }));
@@ -119,6 +134,10 @@ export function App() {
 
   const refreshAudit = useCallback(() => {
     listAudit(100).then(setAudit, () => {});
+  }, []);
+
+  const sessionPatched = useCallback((updated: SessionJSON) => {
+    setState((s) => ({ sessions: s.sessions.map((x) => (x.id === updated.id ? toSession(updated) : x)) }));
   }, []);
 
   useEffect(() => {
@@ -146,10 +165,23 @@ export function App() {
       setPage("chat");
       setChats({});
       setActionError("");
+      setPaletteOpen(false);
     };
     window.addEventListener("jammy:unauthorized", onUnauthorized);
     return () => window.removeEventListener("jammy:unauthorized", onUnauthorized);
   }, []);
+
+  useEffect(() => {
+    if (!authed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [authed]);
 
   useEffect(() => {
     if (!authed) return;
@@ -159,7 +191,12 @@ export function App() {
         if (cancel) return;
         const sessions = list.map(toSession);
         setState({ sessions });
-        setSessionId((current) => current || sessions[0]?.id || "");
+        const linked = sessionIdFromHash();
+        setSessionId((current) => {
+          if (current && sessions.some((s) => s.id === current)) return current;
+          if (linked && sessions.some((s) => s.id === linked)) return linked;
+          return sessions[0]?.id || "";
+        });
       },
       () => {
         if (!cancel) setState({ sessions: [] });
@@ -218,6 +255,23 @@ export function App() {
   }, [socket, refreshCrons, refreshSessions, refreshAudit]);
 
   useEffect(() => {
+    if (!sessionId || sessionIdFromHash() === sessionId) return;
+    window.history.replaceState(null, "", sessionHash(sessionId));
+  }, [sessionId]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const id = sessionIdFromHash();
+      if (!id || !state.sessions.some((s) => s.id === id)) return;
+      setActionError("");
+      setSessionId(id);
+      setPage("chat");
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [state.sessions]);
+
+  useEffect(() => {
     if (!authed) return;
     let cancel = false;
     listAudit(100).then(
@@ -248,23 +302,44 @@ export function App() {
     );
   }
 
+  const navigate = (next: Page) => {
+    setPage(next);
+    if (window.innerWidth <= 760) setHistoryOpen(false);
+  };
+
   const pickSession = (id: string) => {
     setActionError("");
     setSessionId(id);
     setPage("chat");
+    const next = sessionHash(id);
+    if (window.location.hash !== next) window.history.pushState(null, "", next);
+    if (window.innerWidth <= 760) setHistoryOpen(false);
   };
 
-  const newChat = () => {
+  const newChat = async () => {
+    if (freshChatBusy.current) return;
+    freshChatBusy.current = true;
     setActionError("");
-    void createSession().then(
-      (created) => {
-        setState((s) => ({ ...s, sessions: [toSession(created), ...s.sessions] }));
-        pickSession(created.id);
-      },
-      (err: unknown) => {
-        setActionError(err instanceof ApiError ? err.message : "Could not create session.");
-      },
-    );
+    try {
+      const ordered = sessionId
+        ? [...state.sessions].sort((a, b) => Number(b.id === sessionId) - Number(a.id === sessionId))
+        : state.sessions;
+      for (const s of ordered) {
+        if (s.title !== "New session") continue;
+        const rows = await listMessages(s.id).catch(() => null);
+        if (rows && rows.length === 0) {
+          pickSession(s.id);
+          return;
+        }
+      }
+      const created = await createSession();
+      setState((s) => ({ ...s, sessions: [toSession(created), ...s.sessions] }));
+      pickSession(created.id);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Could not create session.");
+    } finally {
+      freshChatBusy.current = false;
+    }
   };
 
   const logout = async () => {
@@ -284,84 +359,85 @@ export function App() {
     setSessionId("");
     setPage("chat");
     setChats({});
+    setPaletteOpen(false);
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
   };
 
   const isChat = page === "chat";
   const session = state.sessions.find((s) => s.id === sessionId);
   const items = sessionId ? (chats[sessionId] ?? noItems) : noItems;
+  const hasMessages = sessionId ? (chats[sessionId]?.length ?? 0) > 0 : false;
+  const topTitle = isChat ? (session && hasMessages ? session.title : "New chat") : (titles[page] ?? "");
+  const recentSessions = state.sessions.filter((s) => s.id !== sessionId && s.title !== "New session").slice(0, 2);
 
   return (
-    <div className="flex h-dvh bg-bg text-fg">
-      <Sidebar
-        page={page}
-        setPage={setPage}
-        sessions={state.sessions}
-        sessionId={sessionId}
-        pickSession={pickSession}
-        newChat={newChat}
-        user=""
-        blocked={blockedCount(audit)}
-        dark={theme.dark}
-        toggleDark={theme.toggleDark}
-        logout={logout}
-      />
-      <main className="flex min-w-0 flex-1 flex-col">
-        <Header
-          sessions={state.sessions}
-          pickSession={pickSession}
-          title={titles[page] ?? null}
-          terminalOpen={terminal}
-          toggleTerminal={() => setTerminal(!terminal)}
-          showTerminal={isChat}
+    <>
+      <div className="aura" aria-hidden="true">
+        <i />
+        <i />
+      </div>
+      <div className={cx("app", historyOpen && "hist-open", historyOpen && "nav-open")}>
+        <Dock
+          page={page}
+          setPage={navigate}
+          historyOpen={historyOpen}
+          toggleHistory={() => setHistoryOpen((v) => !v)}
+          newChat={() => void newChat()}
+          blocked={blockedCount(audit)}
+          dark={theme.dark}
+          toggleDark={theme.toggleDark}
         />
-        {actionError && (
-          <div role="alert" className="border-b border-line bg-surface px-4 py-2 text-[13px] text-err md:px-6">
-            {actionError}
-          </div>
-        )}
-        {isChat && (
-          <Chat
-            sessionId={sessionId}
-            session={session}
-            items={items}
-            setItems={setChatItems}
-            socket={socket}
-            connected={connected}
-            terminalOpen={terminal}
-            closeTerminal={() => setTerminal(false)}
-          />
-        )}
-        {page === "sessions" && (
-          <div className="min-h-0 flex-1 overflow-auto p-4">
-            <div className="mb-3">
-              <IconButton icon="plus" label="New session" tone="primary" size={44} wide className="w-full" onClick={newChat} />
+        <HistoryPanel sessions={state.sessions} sessionId={sessionId} pickSession={pickSession} />
+        <div className="stage">
+          <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
+          {actionError && (
+            <div role="alert" className="err-card mx-5 mb-2">
+              {actionError}
             </div>
-            <Card>
-              {state.sessions.map((s, i) => (
-                <Row key={s.id} className={i === 0 ? "border-t-0" : undefined}>
-                  <button type="button" onClick={() => pickSession(s.id)} className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left">
-                    <div className="truncate font-semibold">{s.title}</div>
-                    <div className="text-xs text-muted">{s.meta}</div>
-                  </button>
-                </Row>
-              ))}
-            </Card>
-          </div>
-        )}
-        {page === "brain" && <Brain />}
-        {page === "network" && <Network audit={audit} setAudit={setAudit} />}
-        {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
-        {page === "settings" && (
-          <Settings
-            flavour={theme.flavour}
-            setFlavour={theme.setFlavour}
-            dark={theme.dark}
-            toggleDark={theme.toggleDark}
-            logout={logout}
-          />
-        )}
-        <MobileNav page={page} setPage={setPage} />
-      </main>
-    </div>
+          )}
+          {isChat && (
+            <Chat
+              sessionId={sessionId}
+              session={session}
+              items={items}
+              setItems={setChatItems}
+              onSessionPatched={sessionPatched}
+              socket={socket}
+              connected={connected}
+              terminalOpen={terminal}
+              toggleTerminal={() => setTerminal(!terminal)}
+              closeTerminal={() => setTerminal(false)}
+              recentSessions={recentSessions}
+              onPickSession={pickSession}
+            />
+          )}
+          {page === "brain" && <Brain />}
+          {page === "network" && <Network audit={audit} setAudit={setAudit} />}
+          {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
+          {page === "settings" && (
+            <Settings
+              flavour={theme.flavour}
+              setFlavour={theme.setFlavour}
+              dark={theme.dark}
+              toggleDark={theme.toggleDark}
+              logout={logout}
+            />
+          )}
+        </div>
+        {historyOpen && <button type="button" className="history-scrim" aria-label="Close history" onClick={() => setHistoryOpen(false)} />}
+      </div>
+      {paletteOpen && (
+        <CommandPalette
+          sessions={state.sessions}
+          onClose={() => setPaletteOpen(false)}
+          onPickSession={pickSession}
+          onNewChat={() => void newChat()}
+          onNavigate={navigate}
+          onToggleHistory={() => setHistoryOpen((v) => !v)}
+          onToggleTheme={theme.toggleDark}
+          onLogout={() => void logout()}
+        />
+      )}
+    </>
   );
 }
