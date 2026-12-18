@@ -72,6 +72,8 @@ type Client struct {
 	closed   bool
 	syncMu   sync.Mutex
 	applied  map[string]config.Provider
+	limitMu  sync.Mutex
+	limits   map[string]contextLimitEntry
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
@@ -122,6 +124,7 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 	if c.closed || c.b == nil {
 		return errors.New("llm client is closed")
 	}
+	changed := false
 	for name, prov := range next.Providers {
 		if cur, ok := c.applied[name]; ok && sameProvider(cur, prov) {
 			continue
@@ -133,6 +136,7 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 			return fmt.Errorf("sync provider %s: %w", name, err)
 		}
 		c.applied[name] = cloneProvider(prov)
+		changed = true
 	}
 	for name := range c.applied {
 		if _, ok := next.Providers[name]; ok {
@@ -142,6 +146,12 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 			return fmt.Errorf("remove provider %s: %w", name, err)
 		}
 		delete(c.applied, name)
+		changed = true
+	}
+	if changed {
+		c.limitMu.Lock()
+		c.limits = nil
+		c.limitMu.Unlock()
 	}
 	return nil
 }

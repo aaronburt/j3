@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
+  getContextInfo,
   getIntro,
   getSettings,
   listMessages,
@@ -40,7 +41,6 @@ type Totals = { tokensIn: number; tokensOut: number; cost: number };
 type IntroCopy = { title: string; highlight?: string };
 
 const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
-const CONTEXT_LIMIT = 128000;
 
 function approvalNote(tool: string): string {
   if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
@@ -113,6 +113,7 @@ export function Chat({
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [contextInfo, setContextInfo] = useState<{ key: string; limit: number; compact: number } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
@@ -122,6 +123,30 @@ export function Chat({
   const toolItems = useRef(new Map<string, ToolItem>());
   const wasConnected = useRef(connected);
   const liveEventEpoch = useRef(0);
+  const contextProvider = session?.provider ?? "";
+  const contextModel = (pickerOpen && pickModel.trim()) || session?.model || "";
+  const contextKey = contextProvider && contextModel ? `${contextProvider}\x00${contextModel}` : "";
+  const activeContext = contextInfo && contextInfo.key === contextKey ? contextInfo : null;
+  const context = activeContext && activeContext.limit > 0 ? Math.min(100, Math.round((lastTokensIn / activeContext.limit) * 100)) : 0;
+
+  useEffect(() => {
+    if (!contextProvider || !contextModel) {
+      setContextInfo(null);
+      return;
+    }
+    let cancel = false;
+    const key = `${contextProvider}\x00${contextModel}`;
+    getContextInfo(contextProvider, contextModel).then(
+      (info) => {
+        if (cancel) return;
+        setContextInfo({ key, limit: info.context_limit, compact: info.compact_limit });
+      },
+      () => {},
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [contextProvider, contextModel]);
 
   useEffect(() => {
     sessionRef.current = sessionId;
@@ -355,7 +380,6 @@ export function Chat({
     tokensOut: historyTotals.tokensOut + liveTotals.tokensOut,
     cost: historyTotals.cost + liveTotals.cost,
   };
-  const context = Math.min(100, Math.round((lastTokensIn / CONTEXT_LIMIT) * 100));
   const waiting = running && (items.length === 0 || items[items.length - 1].type === "user");
 
   const decide = (item: ChatItem, state: "approved" | "denied") => {
@@ -594,17 +618,21 @@ export function Chat({
               <div className="model-usage">
                 <div className="model-usage-head">
                   <span className="eyebrow">Usage</span>
-                  <b>{context}%</b>
+                  <b>{activeContext ? `${context}%` : "—"}</b>
                 </div>
                 <div className="model-usage-bar" aria-hidden="true">
-                  <i style={{ width: `${Math.max(context, lastTokensIn > 0 ? 2 : 0)}%` }} />
+                  <i style={{ width: `${activeContext ? Math.max(context, lastTokensIn > 0 ? 2 : 0) : 0}%` }} />
                 </div>
                 <dl className="model-usage-rows">
                   <div>
                     <dt>Context tokens</dt>
                     <dd>
-                      {lastTokensIn.toLocaleString()} / {CONTEXT_LIMIT.toLocaleString()}
+                      {lastTokensIn.toLocaleString()} / {activeContext ? activeContext.limit.toLocaleString() : "—"}
                     </dd>
+                  </div>
+                  <div>
+                    <dt>Compacts at</dt>
+                    <dd>{activeContext ? activeContext.compact.toLocaleString() : "—"}</dd>
                   </div>
                   <div>
                     <dt>Session tokens</dt>

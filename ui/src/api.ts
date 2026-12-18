@@ -108,6 +108,7 @@ export type SettingsJSON = {
   max_steps: number;
   custom_introductions: boolean;
   reasoning_effort: string;
+  compact_limit: number;
   approvals: Record<string, Policy>;
   providers: ProviderJSON[];
 };
@@ -119,7 +120,13 @@ export type SettingsUpdate = {
   max_steps?: number;
   custom_introductions?: boolean;
   reasoning_effort?: string;
+  compact_limit?: number;
   approvals?: Record<string, Policy>;
+};
+
+export type ContextInfoJSON = {
+  context_limit: number;
+  compact_limit: number;
 };
 
 export type IntroJSON = {
@@ -237,6 +244,10 @@ export async function getSettings(): Promise<SettingsJSON> {
 
 export async function getIntro(): Promise<IntroJSON> {
   return request<IntroJSON>("GET", "/api/intro");
+}
+
+export async function getContextInfo(provider: string, model: string): Promise<ContextInfoJSON> {
+  return request<ContextInfoJSON>("GET", `/api/context?provider=${encodeURIComponent(provider)}&model=${encodeURIComponent(model)}`);
 }
 
 export async function listProviderPresets(): Promise<ProviderPreset[]> {
