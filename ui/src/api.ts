@@ -414,3 +414,53 @@ export async function synthesizeSpeech(text: string, voice?: string): Promise<Bl
   return await res.blob();
 }
 
+export type MCPServerJSON = {
+  name: string;
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type MCPStatusJSON = {
+  name: string;
+  state: string;
+  last_failure?: string;
+  tool_count: number;
+  resource_count: number;
+  prompt_count: number;
+};
+
+export type MCPTestResultJSON = {
+  ok: boolean;
+  tool_count: number;
+  resource_count: number;
+  tools?: string[];
+  error?: string;
+};
+
+export async function listMCPServers(): Promise<MCPServerJSON[]> {
+  const data = await request<{ servers: MCPServerJSON[] }>("GET", "/api/mcp");
+  return data.servers ?? [];
+}
+
+export async function getMCPStatus(): Promise<MCPStatusJSON[]> {
+  const data = await request<{ servers: MCPStatusJSON[] }>("GET", "/api/mcp/status");
+  return data.servers ?? [];
+}
+
+export async function putMCPServers(servers: MCPServerJSON[]): Promise<MCPServerJSON[]> {
+  const data = await request<{ servers: MCPServerJSON[] }>("PUT", "/api/mcp", { servers });
+  return data.servers ?? [];
+}
+
+export async function testMCPServer(server: MCPServerJSON): Promise<MCPTestResultJSON> {
+  return request<MCPTestResultJSON>("POST", "/api/mcp/test", server);
+}
+
+export async function refreshMCPServer(name: string): Promise<{ name: string; tool_count: number }> {
+  return request<{ name: string; tool_count: number }>("POST", `/api/mcp/${encodeURIComponent(name)}/refresh`);
+}
+
+export async function reconnectMCPServer(name: string): Promise<void> {
+  await request<{ name: string; status: string }>("POST", `/api/mcp/${encodeURIComponent(name)}/reconnect`);
+}
+
