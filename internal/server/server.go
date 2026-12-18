@@ -43,15 +43,16 @@ type Server struct {
 }
 
 type clientMessage struct {
-	Type       string `json:"type"`
-	SessionID  string `json:"session_id"`
-	Prompt     string `json:"prompt"`
-	ToolCallID string `json:"tool_call_id"`
-	Approve    bool   `json:"approve"`
-	ID         string `json:"id"`
-	Data       string `json:"data"`
-	Cols       int    `json:"cols"`
-	Rows       int    `json:"rows"`
+	Type        string             `json:"type"`
+	SessionID   string             `json:"session_id"`
+	Prompt      string             `json:"prompt"`
+	Attachments []agent.Attachment `json:"attachments,omitempty"`
+	ToolCallID  string             `json:"tool_call_id"`
+	Approve     bool               `json:"approve"`
+	ID          string             `json:"id"`
+	Data        string             `json:"data"`
+	Cols        int                `json:"cols"`
+	Rows        int                `json:"rows"`
 }
 
 func (s *Server) Handler() http.Handler {
@@ -70,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/context", s.getContextInfo)
 	mux.HandleFunc("GET /api/provider-presets", s.listProviderPresets)
 	mux.HandleFunc("POST /api/uploads", s.uploadFile)
+	mux.HandleFunc("GET /api/uploads/{name}", s.getUpload)
+	mux.HandleFunc("POST /api/speech", s.synthesizeSpeech)
 	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
 	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
 	mux.HandleFunc("GET /api/status", s.status)
@@ -181,13 +184,19 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 			}
+			attachments, err := validateAttachments(msg.Attachments)
+			if err != nil {
+				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: err.Error()})
+				continue
+			}
+			msg.Attachments = attachments
 			turnCtx, cancel := context.WithCancel(ctx)
 			cancelTurn = cancel
 			done = make(chan struct{})
 			go func(m clientMessage, finished chan struct{}) {
 				defer close(finished)
 				defer cancel()
-				err := s.Agent.Run(turnCtx, m.SessionID, m.Prompt, func(e agent.Event) { send(e) })
+				err := s.Agent.RunWithAttachments(turnCtx, m.SessionID, m.Prompt, m.Attachments, func(e agent.Event) { send(e) })
 				switch {
 				case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
 					send(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})

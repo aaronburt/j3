@@ -46,6 +46,9 @@ func (noWorkspace) ExecStream(context.Context, ipc.ExecRequest, func(ipc.ExecChu
 func (noWorkspace) FileRead(context.Context, ipc.FileReadRequest) (ipc.FileReadResponse, error) {
 	return ipc.FileReadResponse{}, nil
 }
+func (noWorkspace) FileReadBytes(context.Context, ipc.FileReadBytesRequest) ([]byte, error) {
+	return nil, errors.New("no such file")
+}
 func (noWorkspace) FileWrite(context.Context, ipc.FileWriteRequest) error { return nil }
 func (noWorkspace) FilePatch(context.Context, ipc.FilePatchRequest) error { return nil }
 func (noWorkspace) FileSearch(context.Context, ipc.FileSearchRequest) (ipc.FileSearchResponse, error) {

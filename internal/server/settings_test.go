@@ -789,3 +789,63 @@ func TestSettingsPreservesPricesAndMCP(t *testing.T) {
 	}
 	check("stored", loaded)
 }
+
+func TestMediaSettings(t *testing.T) {
+	rc := settingsFixture()
+	ts, srv := newSettingsServer(t, rc)
+	client := loginClient(t, ts)
+
+	// Invalid format -> 400
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"media":{"vision":"gpt-4o"}}`); status != http.StatusBadRequest {
+		t.Fatalf("bad format status %d want 400", status)
+	}
+	// Unknown provider -> 400
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"media":{"audio_in":"missing/whisper-1"}}`); status != http.StatusBadRequest {
+		t.Fatalf("unknown provider status %d want 400", status)
+	}
+	// Invalid mode -> 400
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"media":{"audio_in_mode":"magic"}}`); status != http.StatusBadRequest {
+		t.Fatalf("bad mode status %d want 400", status)
+	}
+
+	// Valid media settings persist
+	payload := `{"media":{"vision":"openai/gpt-4o","audio_in":"anthropic/claude","audio_in_mode":"chat_audio","audio_out":"openai/tts-1","audio_out_voice":"alloy"}}`
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", payload)
+	if status != http.StatusOK {
+		t.Fatalf("save media status %d body %s", status, body)
+	}
+	var got settingsJSON
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := config.MediaConfig{
+		Vision:        "openai/gpt-4o",
+		AudioIn:       "anthropic/claude",
+		AudioInMode:   "chat_audio",
+		AudioOut:      "openai/tts-1",
+		AudioOutVoice: "alloy",
+	}
+	if got.Media != want {
+		t.Fatalf("got media %+v want %+v", got.Media, want)
+	}
+	loaded, err := config.Load(context.Background(), srv.Store, srv.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Media != want {
+		t.Fatalf("loaded media %+v want %+v", loaded.Media, want)
+	}
+
+	// Deleting openai clears Vision and AudioOut but keeps AudioIn (anthropic)
+	status, body = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/openai", "")
+	if status != http.StatusOK {
+		t.Fatalf("delete provider status %d body %s", status, body)
+	}
+	var after settingsJSON
+	if err := json.Unmarshal(body, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Media.Vision != "" || after.Media.AudioOut != "" || after.Media.AudioIn != "anthropic/claude" {
+		t.Fatalf("unexpected media after delete openai: %+v", after.Media)
+	}
+}

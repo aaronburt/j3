@@ -6,8 +6,22 @@ export type ToolKind = "search" | "fetch" | "shell";
 
 export type SearchResult = { title: string; url: string; snippet: string };
 
+export type AttachmentJSON = {
+  name: string;
+  path: string;
+  content_type?: string;
+};
+
+export type MediaConfig = {
+  vision?: string;
+  audio_in?: string;
+  audio_in_mode?: "transcription" | "chat_audio" | "";
+  audio_out?: string;
+  audio_out_voice?: string;
+};
+
 export type ChatItem =
-  | { type: "user"; text: string }
+  | { type: "user"; text: string; attachments?: AttachmentJSON[] }
   | { type: "assistant"; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
   | {
       type: "tool";
@@ -109,6 +123,7 @@ export type SettingsJSON = {
   custom_introductions: boolean;
   reasoning_effort: string;
   compact_limit: number;
+  media?: MediaConfig;
   approvals: Record<string, Policy>;
   providers: ProviderJSON[];
 };
@@ -121,6 +136,7 @@ export type SettingsUpdate = {
   custom_introductions?: boolean;
   reasoning_effort?: string;
   compact_limit?: number;
+  media?: MediaConfig;
   approvals?: Record<string, Policy>;
 };
 
@@ -360,5 +376,41 @@ export async function deleteCron(id: string): Promise<void> {
 
 export async function runCron(id: string): Promise<void> {
   await request<{ status: string }>("POST", `/api/crons/${encodeURIComponent(id)}/run`);
+}
+
+export function uploadPreviewURL(filePath: string): string | null {
+  const prefix = "/workspace/uploads/";
+  if (!filePath.startsWith(prefix)) return null;
+  const stored = filePath.slice(prefix.length);
+  if (!stored || stored.includes("/") || stored.includes("\\") || stored.includes("..")) return null;
+  return `/api/uploads/${encodeURIComponent(stored)}`;
+}
+
+export function isImageAttachment(att: AttachmentJSON): boolean {
+  const ct = (att.content_type ?? "").toLowerCase();
+  if (ct === "image/png" || ct === "image/jpeg" || ct === "image/webp" || ct === "image/gif") return true;
+  return /\.(png|jpe?g|webp|gif)$/i.test(att.path);
+}
+
+export function isAudioAttachment(att: AttachmentJSON): boolean {
+  const ct = (att.content_type ?? "").toLowerCase();
+  if (ct.startsWith("audio/")) return true;
+  return /\.(mp3|wav|ogg|m4a|mp4|webm|flac)$/i.test(att.path);
+}
+
+export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
+  const res = await fetch("/api/speech", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice: voice || undefined }),
+  });
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("jammy:unauthorized"));
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, await errorMessage(res));
+  }
+  return await res.blob();
 }
 
