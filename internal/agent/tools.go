@@ -162,6 +162,15 @@ var toolTable = map[string]tool{
 			schemas.KV("voice", str("Optional voice override"))),
 		run: audioSpeak,
 	},
+	"mcp_list_resources": {
+		def: def("mcp_list_resources", "List readable resources exposed by connected MCP servers.", nil),
+		run: mcpListResources,
+	},
+	"mcp_read_resource": {
+		def: def("mcp_read_resource", "Read a text resource from a connected MCP server by URI, wrapped as untrusted external data.", []string{"uri"},
+			schemas.KV("uri", str("Resource URI returned by mcp_list_resources"))),
+		run: mcpReadResource,
+	},
 }
 
 var toolOrder = []string{
@@ -169,9 +178,11 @@ var toolOrder = []string{
 	"memory_read", "memory_append", "memory_replace", "skill_load", "skill_save",
 	"session_search", "web_search", "web_fetch", "web_screenshot",
 	"vision_analyze", "audio_transcribe", "audio_speak",
+	"mcp_list_resources", "mcp_read_resource",
 }
 
 func (a *Agent) ToolDefs() []schemas.ChatTool {
+	_, hasMCPRes := a.LLM.(MCPResourceToolset)
 	out := make([]schemas.ChatTool, 0, len(toolOrder))
 	for _, name := range toolOrder {
 		if name == "web_search" && a.Search == nil {
@@ -190,6 +201,9 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 			continue
 		}
 		if name == "audio_speak" && !a.hasAudioOut() {
+			continue
+		}
+		if (name == "mcp_list_resources" || name == "mcp_read_resource") && (!hasMCPRes || !a.hasMCPServers()) {
 			continue
 		}
 		out = append(out, toolTable[name].def)
