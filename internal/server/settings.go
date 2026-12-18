@@ -33,6 +33,7 @@ type settingsJSON struct {
 	MaxSteps            int               `json:"max_steps"`
 	CustomIntroductions bool              `json:"custom_introductions"`
 	ReasoningEffort     string            `json:"reasoning_effort"`
+	CompactLimit        int               `json:"compact_limit"`
 	Approvals           map[string]string `json:"approvals"`
 	Providers           []providerJSON    `json:"providers"`
 }
@@ -44,6 +45,7 @@ type settingsUpdate struct {
 	MaxSteps            *int               `json:"max_steps"`
 	CustomIntroductions *bool              `json:"custom_introductions"`
 	ReasoningEffort     *string            `json:"reasoning_effort"`
+	CompactLimit        *int               `json:"compact_limit"`
 	Approvals           *map[string]string `json:"approvals"`
 }
 
@@ -120,6 +122,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     reasoningEffort,
+		CompactLimit:        rc.CompactLimit,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -134,6 +137,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     rc.ReasoningEffort,
+		CompactLimit:        rc.CompactLimit,
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
@@ -191,6 +195,13 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			return fmt.Errorf("invalid reasoning effort %q", strings.TrimSpace(*req.ReasoningEffort))
 		}
 		rc.ReasoningEffort = v
+	}
+	if req.CompactLimit != nil {
+		v := *req.CompactLimit
+		if v != 0 && (v < 1024 || v > 10000000) {
+			return errors.New("compact_limit must be 0 or between 1024 and 10000000")
+		}
+		rc.CompactLimit = v
 	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))

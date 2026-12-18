@@ -20,7 +20,7 @@ import (
 const (
 	keepMessages        = 6
 	compactThreshold    = 0.75
-	defaultContextToks  = 128000
+	fallbackContextToks = 128000
 	autoTitleRunes      = 60
 	defaultSessionTitle = "New session"
 	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
@@ -34,6 +34,10 @@ type LLM interface {
 
 type reasoningLLM interface {
 	StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error)
+}
+
+type contextLimitLLM interface {
+	ModelContextLimit(ctx context.Context, provider, model string) (int, error)
 }
 
 func streamTurn(ctx context.Context, l LLM, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
@@ -106,11 +110,40 @@ type Agent struct {
 	sourced       map[string]map[string]struct{}
 }
 
-func (a *Agent) contextBudget() int {
+func (a *Agent) contextLimitFor(ctx context.Context, provider, model string) int {
 	if a.ContextTokens > 0 {
 		return a.ContextTokens
 	}
-	return defaultContextToks
+	if cl, ok := a.LLM.(contextLimitLLM); ok {
+		if limit, err := cl.ModelContextLimit(ctx, provider, model); err == nil && limit > 0 {
+			return limit
+		}
+	}
+	return fallbackContextToks
+}
+
+func (a *Agent) compactLimitFor(limit int) int {
+	if limit <= 0 {
+		limit = fallbackContextToks
+	}
+	configured := 0
+	if a.Config != nil {
+		if rc := a.Config.Load(); rc != nil {
+			configured = rc.CompactLimit
+		}
+	}
+	if configured > 0 {
+		if configured < limit {
+			return configured
+		}
+		return limit
+	}
+	return int(float64(limit) * compactThreshold)
+}
+
+func (a *Agent) ContextInfo(ctx context.Context, provider, model string) (int, int) {
+	limit := a.contextLimitFor(ctx, provider, model)
+	return limit, a.compactLimitFor(limit)
 }
 
 func textMessage(role schemas.ChatMessageRole, text string) schemas.ChatMessage {
@@ -322,13 +355,14 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		}
 	}
 	tools := a.toolDefs(ctx)
+	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	for step := 0; step < maxSteps; step++ {
 		hist, err := a.load(ctx, sess)
 		if err != nil {
 			return err
 		}
-		if estimateTokens(hist.msgs) > int(float64(a.contextBudget())*compactThreshold) {
+		if estimateTokens(hist.msgs) > compactLimit {
 			if sess, err = a.compact(ctx, sess, hist); err != nil {
 				return fmt.Errorf("compaction: %w", err)
 			}

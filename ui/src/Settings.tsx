@@ -79,6 +79,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [defaultProviderDraft, setDefaultProviderDraft] = useState("");
   const [defaultModelDraft, setDefaultModelDraft] = useState("");
   const [reasoningDraft, setReasoningDraft] = useState("");
+  const [compactLimitDraft, setCompactLimitDraft] = useState("");
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
@@ -97,6 +98,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setDefaultProviderDraft(s.default_provider);
         setDefaultModelDraft(s.default_model);
         setReasoningDraft(s.reasoning_effort || "auto");
+        setCompactLimitDraft(s.compact_limit > 0 ? String(s.compact_limit) : "");
       },
       (err: unknown) => {
         if (!cancel) setLoadError(reason(err, "failed to load settings"));
@@ -211,6 +213,22 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       () => putSettings({ reasoning_effort: draft }),
       (next) => setReasoningDraft((cur) => (cur === draft ? next.reasoning_effort : cur)),
       (prev) => setReasoningDraft((cur) => (cur === draft ? (prev?.reasoning_effort ?? cur) : cur)),
+    );
+  };
+
+  const saveCompactLimit = () => {
+    const draft = compactLimitDraft.trim();
+    const value = draft === "" ? 0 : Number(draft);
+    if (!Number.isInteger(value) || value < 0 || value > 10000000 || (value > 0 && value < 1024)) {
+      setError("Compaction limit must be empty (auto) or between 1,024 and 10,000,000 tokens.");
+      setCompactLimitDraft(settings.compact_limit > 0 ? String(settings.compact_limit) : "");
+      return;
+    }
+    if (value === settings.compact_limit) return;
+    void mutate(
+      () => putSettings({ compact_limit: value }),
+      (next) => setCompactLimitDraft((cur) => (cur === draft ? (next.compact_limit > 0 ? String(next.compact_limit) : "") : cur)),
+      (prev) => setCompactLimitDraft((cur) => (cur === draft ? (prev && prev.compact_limit > 0 ? String(prev.compact_limit) : "") : cur)),
     );
   };
 
@@ -420,6 +438,26 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
             <option value="high">High</option>
           </select>
           <div className="text-xs text-muted">Auto lets the provider choose; or pick a level manually.</div>
+          <label htmlFor="compact-limit" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Compaction limit (tokens)
+          </label>
+          <input
+            id="compact-limit"
+            type="number"
+            min={1024}
+            max={10000000}
+            step={1024}
+            inputMode="numeric"
+            value={compactLimitDraft}
+            onChange={(e) => setCompactLimitDraft(e.target.value)}
+            onBlur={saveCompactLimit}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="Auto (75% of model context)"
+            className={cx(inputClass, "font-mono")}
+          />
+          <div className="text-xs text-muted">
+            Context window comes from the selected provider/model. Leave empty for 75% of it, or set a lower token limit. Values above the model window are capped.
+          </div>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order
           </label>

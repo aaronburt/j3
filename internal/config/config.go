@@ -64,6 +64,7 @@ type RuntimeConfig struct {
 	MaxSteps            int                 `json:"max_steps"`
 	CustomIntroductions bool                `json:"custom_introductions,omitempty"`
 	ReasoningEffort     string              `json:"reasoning_effort,omitempty"`
+	CompactLimit        int                 `json:"compact_limit,omitempty"`
 	Approvals           map[string]string   `json:"approvals,omitempty"`
 	Prices              map[string]Price    `json:"prices,omitempty"`
 	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`

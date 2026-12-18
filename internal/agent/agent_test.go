@@ -260,6 +260,65 @@ func TestCompaction(t *testing.T) {
 	}
 }
 
+type limitScriptedLLM struct {
+	*scriptedLLM
+	limit int
+	err   error
+}
+
+func (l *limitScriptedLLM) ModelContextLimit(context.Context, string, string) (int, error) {
+	return l.limit, l.err
+}
+
+func TestContextInfoUsesProviderLimitAndCompactionSetting(t *testing.T) {
+	a, _ := setup(t, &limitScriptedLLM{scriptedLLM: &scriptedLLM{}, limit: 1000000})
+	limit, compact := a.ContextInfo(context.Background(), "p", "m")
+	if limit != 1000000 || compact != 750000 {
+		t.Fatalf("default info = %d %d", limit, compact)
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 400000})
+	limit, compact = a.ContextInfo(context.Background(), "p", "m")
+	if limit != 1000000 || compact != 400000 {
+		t.Fatalf("configured info = %d %d", limit, compact)
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 2000000})
+	limit, compact = a.ContextInfo(context.Background(), "p", "m")
+	if limit != 1000000 || compact != 1000000 {
+		t.Fatalf("capped info = %d %d", limit, compact)
+	}
+	failing, _ := setup(t, &limitScriptedLLM{scriptedLLM: &scriptedLLM{}, err: errors.New("no listing")})
+	limit, compact = failing.ContextInfo(context.Background(), "p", "m")
+	if limit != fallbackContextToks || compact != int(float64(fallbackContextToks)*compactThreshold) {
+		t.Fatalf("fallback info = %d %d", limit, compact)
+	}
+}
+
+func TestCompactionUsesConfiguredLimit(t *testing.T) {
+	big := strings.Repeat("x", 4000)
+	var turns []llm.Turn
+	for i := 0; i < 5; i++ {
+		turns = append(turns, llm.Turn{Text: big})
+	}
+	script := &limitScriptedLLM{scriptedLLM: &scriptedLLM{turns: turns}, limit: 1000000}
+	a, _ := setup(t, script)
+	for i := 0; i < 5; i++ {
+		if err := a.Run(context.Background(), "s", big, func(Event) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 3000})
+	script.mu.Lock()
+	script.turns = []llm.Turn{{Text: "SUMMARY"}, {Text: "final"}}
+	script.mu.Unlock()
+	if err := a.Run(context.Background(), "s", big, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := a.Store.GetSession(context.Background(), "s")
+	if sess.CompactionSummary != "SUMMARY" || sess.CompactedBeforeID == 0 {
+		t.Fatalf("%+v", sess)
+	}
+}
+
 func TestTruncate(t *testing.T) {
 	short := strings.Repeat("a", 100)
 	if Truncate(short) != short {
