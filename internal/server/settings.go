@@ -27,26 +27,28 @@ type providerJSON struct {
 }
 
 type settingsJSON struct {
-	DefaultProvider     string            `json:"default_provider"`
-	DefaultModel        string            `json:"default_model"`
-	Fallbacks           []string          `json:"fallbacks"`
-	MaxSteps            int               `json:"max_steps"`
-	CustomIntroductions bool              `json:"custom_introductions"`
-	ReasoningEffort     string            `json:"reasoning_effort"`
-	CompactLimit        int               `json:"compact_limit"`
-	Approvals           map[string]string `json:"approvals"`
-	Providers           []providerJSON    `json:"providers"`
+	DefaultProvider     string             `json:"default_provider"`
+	DefaultModel        string             `json:"default_model"`
+	Fallbacks           []string           `json:"fallbacks"`
+	MaxSteps            int                `json:"max_steps"`
+	CustomIntroductions bool               `json:"custom_introductions"`
+	ReasoningEffort     string             `json:"reasoning_effort"`
+	CompactLimit        int                `json:"compact_limit"`
+	Media               config.MediaConfig `json:"media"`
+	Approvals           map[string]string  `json:"approvals"`
+	Providers           []providerJSON     `json:"providers"`
 }
 
 type settingsUpdate struct {
-	DefaultProvider     *string            `json:"default_provider"`
-	DefaultModel        *string            `json:"default_model"`
-	Fallbacks           *[]string          `json:"fallbacks"`
-	MaxSteps            *int               `json:"max_steps"`
-	CustomIntroductions *bool              `json:"custom_introductions"`
-	ReasoningEffort     *string            `json:"reasoning_effort"`
-	CompactLimit        *int               `json:"compact_limit"`
-	Approvals           *map[string]string `json:"approvals"`
+	DefaultProvider     *string             `json:"default_provider"`
+	DefaultModel        *string             `json:"default_model"`
+	Fallbacks           *[]string           `json:"fallbacks"`
+	MaxSteps            *int                `json:"max_steps"`
+	CustomIntroductions *bool               `json:"custom_introductions"`
+	ReasoningEffort     *string             `json:"reasoning_effort"`
+	CompactLimit        *int                `json:"compact_limit"`
+	Media               *config.MediaConfig `json:"media"`
+	Approvals           *map[string]string  `json:"approvals"`
 }
 
 type providerUpdate struct {
@@ -89,6 +91,32 @@ func validReasoningEffort(raw string) (string, bool) {
 	}
 }
 
+func validAudioInMode(raw string) (string, bool) {
+	switch v := strings.TrimSpace(raw); v {
+	case "", "transcription":
+		return "transcription", true
+	case "chat_audio":
+		return "chat_audio", true
+	default:
+		return "", false
+	}
+}
+
+func validateMediaModel(rc *config.RuntimeConfig, field, raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	provider, _, ok := config.ParseModelRef(v)
+	if !ok {
+		return "", fmt.Errorf("invalid media.%s %q: expected provider/model", field, v)
+	}
+	if _, exists := rc.Providers[provider]; !exists {
+		return "", fmt.Errorf("unknown media.%s provider %q", field, provider)
+	}
+	return v, nil
+}
+
 func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 	fallbacks := append([]string{}, rc.Fallbacks...)
 	approvals := make(map[string]string, len(rc.Approvals))
@@ -96,6 +124,8 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 	if v, ok := validReasoningEffort(rc.ReasoningEffort); ok {
 		reasoningEffort = v
 	}
+	media := rc.Media
+	media.AudioInMode = media.EffectiveAudioInMode()
 	for k, v := range rc.Approvals {
 		approvals[k] = v
 	}
@@ -123,6 +153,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     reasoningEffort,
 		CompactLimit:        rc.CompactLimit,
+		Media:               media,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -138,6 +169,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     rc.ReasoningEffort,
 		CompactLimit:        rc.CompactLimit,
+		Media:               rc.Media,
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
@@ -169,14 +201,14 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 	if req.Fallbacks != nil {
 		out := make([]string, 0, len(*req.Fallbacks))
 		for _, f := range *req.Fallbacks {
-			provider, model, ok := strings.Cut(f, "/")
-			if !ok || provider == "" || model == "" {
+			provider, _, ok := config.ParseModelRef(f)
+			if !ok {
 				return fmt.Errorf("invalid fallback %q", f)
 			}
 			if _, exists := rc.Providers[provider]; !exists {
 				return fmt.Errorf("unknown fallback provider %q", provider)
 			}
-			out = append(out, f)
+			out = append(out, strings.TrimSpace(f))
 		}
 		rc.Fallbacks = out
 	}
@@ -202,6 +234,35 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			return errors.New("compact_limit must be 0 or between 1024 and 10000000")
 		}
 		rc.CompactLimit = v
+	}
+	if req.Media != nil {
+		vision, err := validateMediaModel(rc, "vision", req.Media.Vision)
+		if err != nil {
+			return err
+		}
+		audioIn, err := validateMediaModel(rc, "audio_in", req.Media.AudioIn)
+		if err != nil {
+			return err
+		}
+		audioInMode, ok := validAudioInMode(req.Media.AudioInMode)
+		if !ok {
+			return fmt.Errorf("invalid media.audio_in_mode %q", strings.TrimSpace(req.Media.AudioInMode))
+		}
+		audioOut, err := validateMediaModel(rc, "audio_out", req.Media.AudioOut)
+		if err != nil {
+			return err
+		}
+		voice := strings.TrimSpace(req.Media.AudioOutVoice)
+		if utf8.RuneCountInString(voice) > 64 {
+			return errors.New("media.audio_out_voice must be at most 64 characters")
+		}
+		rc.Media = config.MediaConfig{
+			Vision:        vision,
+			AudioIn:       audioIn,
+			AudioInMode:   audioInMode,
+			AudioOut:      audioOut,
+			AudioOutVoice: voice,
+		}
 	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))
@@ -320,6 +381,15 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		kept = append(kept, f)
 	}
 	next.Fallbacks = kept
+	clearIfProvider := func(ref string) string {
+		if provider, _, ok := config.ParseModelRef(ref); ok && provider == name {
+			return ""
+		}
+		return ref
+	}
+	next.Media.Vision = clearIfProvider(next.Media.Vision)
+	next.Media.AudioIn = clearIfProvider(next.Media.AudioIn)
+	next.Media.AudioOut = clearIfProvider(next.Media.AudioOut)
 	s.commitSettings(w, r, old, next)
 }
 

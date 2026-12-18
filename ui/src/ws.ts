@@ -1,3 +1,5 @@
+import type { AttachmentJSON } from "./api";
+
 type EventFields = {
   session_id?: string;
   text?: string;
@@ -28,7 +30,7 @@ export type ServerEvent =
   | (EventFields & { type: "pty_exit" });
 
 export type ClientMessage =
-  | { type: "prompt_send"; session_id: string; prompt: string }
+  | { type: "prompt_send"; session_id: string; prompt: string; attachments?: AttachmentJSON[] }
   | { type: "turn_cancel" }
   | { type: "approval_reply"; tool_call_id: string; approve: boolean }
   | { type: "pty_attach"; id: string }

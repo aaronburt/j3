@@ -10,17 +10,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/ipc"
 )
 
 type uploadWorkspace struct {
 	noWorkspace
 	writes []ipc.FileWriteRequest
+	files  map[string][]byte
 }
 
 func (u *uploadWorkspace) FileWrite(_ context.Context, req ipc.FileWriteRequest) error {
 	u.writes = append(u.writes, req)
+	if u.files == nil {
+		u.files = map[string][]byte{}
+	}
+	u.files[req.Path] = append([]byte(nil), req.ContentBytes...)
 	return nil
+}
+
+func (u *uploadWorkspace) FileReadBytes(_ context.Context, req ipc.FileReadBytesRequest) ([]byte, error) {
+	if u.files != nil {
+		if b, ok := u.files[req.Path]; ok {
+			return b, nil
+		}
+	}
+	return nil, http.ErrMissingFile
 }
 
 func multipartBody(t *testing.T, field, filename string, data []byte) (*bytes.Buffer, string) {
@@ -70,15 +85,32 @@ func TestUploadFile(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Name != "hello_world.bin" || out.Path != "/workspace/uploads/hello_world.bin" || out.Size != len(data) {
+	if out.Name != "hello_world.bin" || !strings.HasPrefix(out.Path, "/workspace/uploads/") || !strings.HasSuffix(out.Path, "-hello_world.bin") || out.Size != len(data) {
 		t.Fatalf("upload response %+v", out)
 	}
 	if len(ws.writes) != 1 {
 		t.Fatalf("writes %d", len(ws.writes))
 	}
 	write := ws.writes[0]
-	if write.Path != "/workspace/uploads/hello_world.bin" || !write.CreateDirs || !bytes.Equal(write.ContentBytes, data) || write.Content != "" {
+	if write.Path != out.Path || !write.CreateDirs || !bytes.Equal(write.ContentBytes, data) || write.Content != "" {
 		t.Fatalf("workspace write %+v", write)
+	}
+
+	// Second upload with the same filename produces a distinct path.
+	body2, ct2 := multipartBody(t, "file", "hello world.bin", data)
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/uploads", body2)
+	req2.Header.Set("Content-Type", ct2)
+	resp2, err := client.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var out2 uploadJSON
+	if err := json.NewDecoder(resp2.Body).Decode(&out2); err != nil {
+		t.Fatal(err)
+	}
+	if out2.Path == out.Path {
+		t.Fatalf("expected unique path on duplicate upload, got %q", out2.Path)
 	}
 }
 
@@ -183,5 +215,73 @@ func TestUploadFileName(t *testing.T) {
 	got := uploadFileName(cjk)
 	if len(got) == 0 || len(got) > maxUploadNameBytes {
 		t.Fatalf("cjk filename byte len = %d, want 1..%d", len(got), maxUploadNameBytes)
+	}
+}
+
+func TestGetUploadSecurityAndMIME(t *testing.T) {
+	ws := &uploadWorkspace{files: map[string][]byte{
+		"/workspace/uploads/12345678-pic.png":   {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0x0d, 'I', 'H', 'D', 'R'},
+		"/workspace/uploads/12345678-evil.svg":  []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`),
+		"/workspace/uploads/12345678-fake.png":  []byte(`<html><body>not a png</body></html>`),
+		"/workspace/uploads/12345678-audio.mp3": {0x00, 0x01, 0x02, 0x03, 0xff},
+	}}
+	ts, _ := newTestServerWith(t, &fakeLLM{}, func(srv *Server) {
+		srv.Agent.Workspace = ws
+	})
+	client := loginClient(t, ts)
+
+	// Valid PNG -> inline image/png + nosniff
+	resp, err := client.Get(ts.URL + "/api/uploads/12345678-pic.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || resp.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline;") {
+		t.Fatalf("png headers=%v status=%d", resp.Header, resp.StatusCode)
+	}
+
+	// SVG -> forced download as octet-stream
+	resp, err = client.Get(ts.URL + "/api/uploads/12345678-evil.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("svg headers=%v status=%d", resp.Header, resp.StatusCode)
+	}
+
+	// HTML disguised with .png extension -> forced download as octet-stream
+	resp, err = client.Get(ts.URL + "/api/uploads/12345678-fake.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("fake png headers=%v status=%d", resp.Header, resp.StatusCode)
+	}
+
+	// Traversal -> rejected
+	for _, bad := range []string{"..%2Fsecret", "a..b.png"} {
+		resp, err = client.Get(ts.URL + "/api/uploads/" + bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("traversal %q status=%d want 400", bad, resp.StatusCode)
+		}
+	}
+}
+
+func TestValidateAttachments(t *testing.T) {
+	if _, err := validateAttachments([]agent.Attachment{{Name: "x", Path: "/etc/passwd"}}); err == nil {
+		t.Fatal("expected error for path outside uploads")
+	}
+	if _, err := validateAttachments([]agent.Attachment{{Name: "x", Path: "/workspace/uploads/../x"}}); err == nil {
+		t.Fatal("expected error for traversal path")
+	}
+	got, err := validateAttachments([]agent.Attachment{{Name: "photo.png", Path: "/workspace/uploads/abcd1234-photo.png", ContentType: "image/png"}})
+	if err != nil || len(got) != 1 || got[0].Path != "/workspace/uploads/abcd1234-photo.png" {
+		t.Fatalf("unexpected valid result: %+v err=%v", got, err)
 	}
 }

@@ -7,6 +7,7 @@ import {
   listProviderPresets,
   putProvider,
   putSettings,
+  type MediaConfig,
   type Policy,
   type ProviderPreset,
   type ProviderUpdate,
@@ -39,6 +40,10 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "memory_replace", fallback: "ask" },
   { name: "skill_save", fallback: "ask" },
   { name: "web_fetch", fallback: "ask" },
+  { name: "web_screenshot", fallback: "ask" },
+  { name: "vision_analyze", fallback: "auto" },
+  { name: "audio_transcribe", fallback: "auto" },
+  { name: "audio_speak", fallback: "auto" },
 ];
 
 type Props = {
@@ -80,6 +85,11 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [defaultModelDraft, setDefaultModelDraft] = useState("");
   const [reasoningDraft, setReasoningDraft] = useState("");
   const [compactLimitDraft, setCompactLimitDraft] = useState("");
+  const [mediaVisionDraft, setMediaVisionDraft] = useState("");
+  const [mediaAudioInDraft, setMediaAudioInDraft] = useState("");
+  const [mediaAudioInModeDraft, setMediaAudioInModeDraft] = useState<"transcription" | "chat_audio">("transcription");
+  const [mediaAudioOutDraft, setMediaAudioOutDraft] = useState("");
+  const [mediaAudioOutVoiceDraft, setMediaAudioOutVoiceDraft] = useState("");
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
@@ -99,6 +109,11 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setDefaultModelDraft(s.default_model);
         setReasoningDraft(s.reasoning_effort || "auto");
         setCompactLimitDraft(s.compact_limit > 0 ? String(s.compact_limit) : "");
+        setMediaVisionDraft(s.media?.vision ?? "");
+        setMediaAudioInDraft(s.media?.audio_in ?? "");
+        setMediaAudioInModeDraft(s.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
+        setMediaAudioOutDraft(s.media?.audio_out ?? "");
+        setMediaAudioOutVoiceDraft(s.media?.audio_out_voice ?? "");
       },
       (err: unknown) => {
         if (!cancel) setLoadError(reason(err, "failed to load settings"));
@@ -232,6 +247,43 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
     );
   };
 
+  const saveMedia = (override?: Partial<MediaConfig>) => {
+    const nextMedia: MediaConfig = {
+      vision: (override?.vision ?? mediaVisionDraft).trim(),
+      audio_in: (override?.audio_in ?? mediaAudioInDraft).trim(),
+      audio_in_mode: (override?.audio_in_mode ?? mediaAudioInModeDraft) === "chat_audio" ? "chat_audio" : "transcription",
+      audio_out: (override?.audio_out ?? mediaAudioOutDraft).trim(),
+      audio_out_voice: (override?.audio_out_voice ?? mediaAudioOutVoiceDraft).trim(),
+    };
+    const cur = settings.media ?? {};
+    if (
+      nextMedia.vision === (cur.vision ?? "") &&
+      nextMedia.audio_in === (cur.audio_in ?? "") &&
+      nextMedia.audio_in_mode === (cur.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription") &&
+      nextMedia.audio_out === (cur.audio_out ?? "") &&
+      nextMedia.audio_out_voice === (cur.audio_out_voice ?? "")
+    ) {
+      return;
+    }
+    void mutate(
+      () => putSettings({ media: nextMedia }),
+      (next) => {
+        setMediaVisionDraft(next.media?.vision ?? "");
+        setMediaAudioInDraft(next.media?.audio_in ?? "");
+        setMediaAudioInModeDraft(next.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
+        setMediaAudioOutDraft(next.media?.audio_out ?? "");
+        setMediaAudioOutVoiceDraft(next.media?.audio_out_voice ?? "");
+      },
+      (prev) => {
+        setMediaVisionDraft(prev?.media?.vision ?? "");
+        setMediaAudioInDraft(prev?.media?.audio_in ?? "");
+        setMediaAudioInModeDraft(prev?.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
+        setMediaAudioOutDraft(prev?.media?.audio_out ?? "");
+        setMediaAudioOutVoiceDraft(prev?.media?.audio_out_voice ?? "");
+      },
+    );
+  };
+
   const saveProvider = async () => {
     const name = provName.trim();
     if (!name || busy) return;
@@ -267,6 +319,9 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       (next, prev) => {
         setDefaultProviderDraft((cur) => (cur === prev?.default_provider ? next.default_provider : cur));
         setFallbacksDraft((cur) => (cur === (prev?.fallbacks.join(", ") ?? "") ? next.fallbacks.join(", ") : cur));
+        setMediaVisionDraft((cur) => (cur === (prev?.media?.vision ?? "") ? (next.media?.vision ?? "") : cur));
+        setMediaAudioInDraft((cur) => (cur === (prev?.media?.audio_in ?? "") ? (next.media?.audio_in ?? "") : cur));
+        setMediaAudioOutDraft((cur) => (cur === (prev?.media?.audio_out ?? "") ? (next.media?.audio_out ?? "") : cur));
       },
     ).finally(() => setBusy(false));
   };
@@ -471,6 +526,85 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
             className={cx(inputClass, "font-mono")}
           />
           <div className="text-xs text-muted">Comma-separated provider/model pairs.</div>
+        </div>
+      </Card>
+
+      <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
+        <div className="px-4 py-3.5 font-bold">Media models</div>
+        <div className="flex flex-col gap-2.5 px-4 pb-4">
+          <div className="text-xs text-muted">
+            Assign specialist <span className="font-mono">provider/model</span> slots using any provider configured above (including custom OpenAI-compatible servers).
+          </div>
+          <datalist id="all-provider-models">
+            {settings.providers.flatMap((p) => (p.models ?? []).map((m) => <option key={`${p.name}/${m}`} value={`${p.name}/${m}`} />))}
+          </datalist>
+          <label htmlFor="media-vision" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Vision model (images &amp; screenshots)
+          </label>
+          <input
+            id="media-vision"
+            list="all-provider-models"
+            value={mediaVisionDraft}
+            onChange={(e) => setMediaVisionDraft(e.target.value)}
+            onBlur={() => saveMedia()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="provider/model (e.g. openai/gpt-4o)"
+            className={cx(inputClass, "font-mono")}
+          />
+          <label htmlFor="media-audio-in" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Audio input model (hearing / transcription)
+          </label>
+          <input
+            id="media-audio-in"
+            list="all-provider-models"
+            value={mediaAudioInDraft}
+            onChange={(e) => setMediaAudioInDraft(e.target.value)}
+            onBlur={() => saveMedia()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="provider/model (e.g. openai/whisper-1)"
+            className={cx(inputClass, "font-mono")}
+          />
+          <label htmlFor="media-audio-in-mode" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Audio input mode
+          </label>
+          <select
+            id="media-audio-in-mode"
+            value={mediaAudioInModeDraft}
+            onChange={(e) => {
+              const mode = e.target.value === "chat_audio" ? "chat_audio" : "transcription";
+              setMediaAudioInModeDraft(mode);
+              saveMedia({ audio_in_mode: mode });
+            }}
+            className={cx(inputClass, "font-mono")}
+          >
+            <option value="transcription">Transcription endpoint (Whisper / STT)</option>
+            <option value="chat_audio">Chat audio input (e.g. Gemini)</option>
+          </select>
+          <label htmlFor="media-audio-out" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Audio output model (text-to-speech)
+          </label>
+          <input
+            id="media-audio-out"
+            list="all-provider-models"
+            value={mediaAudioOutDraft}
+            onChange={(e) => setMediaAudioOutDraft(e.target.value)}
+            onBlur={() => saveMedia()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="provider/model (e.g. openai/tts-1)"
+            className={cx(inputClass, "font-mono")}
+          />
+          <label htmlFor="media-audio-out-voice" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Default voice (optional)
+          </label>
+          <input
+            id="media-audio-out-voice"
+            value={mediaAudioOutVoiceDraft}
+            onChange={(e) => setMediaAudioOutVoiceDraft(e.target.value)}
+            onBlur={() => saveMedia()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="e.g. alloy"
+            className={cx(inputClass, "font-mono")}
+          />
         </div>
       </Card>
 

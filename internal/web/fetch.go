@@ -61,13 +61,22 @@ type Page struct {
 	Status int
 }
 
-func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
+type Screenshot struct {
+	URL    string
+	Title  string
+	PNG    []byte
+	Status int
+}
+
+const maxScreenshotBytes = 10 << 20
+
+func (f *Fetcher) loadPage(ctx context.Context, rawURL string, capture func(tabCtx context.Context, finalURL, title string, status int) error) error {
 	u, err := validateURL(rawURL)
 	if err != nil {
-		return Page{}, err
+		return err
 	}
 	if f.CDPURL == "" {
-		return Page{}, errors.New("browser cdp url is not configured")
+		return errors.New("browser cdp url is not configured")
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
@@ -111,27 +120,27 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	defer tabCancel()
 
 	if err := chromedp.Do(tabCtx); err != nil {
-		return Page{}, err
+		return err
 	}
 	c := chromedp.FromContext(tabCtx)
 	if c == nil {
-		return Page{}, errors.New("browser context not initialized")
+		return errors.New("browser context not initialized")
 	}
 	if _, err := chromedp.CallBrowser(tabCtx, browser.SetDownloadBehavior, browser.SetDownloadBehaviorParams{
 		Behavior:         browser.SetDownloadBehaviorBehaviorDeny,
 		BrowserContextID: c.BrowserContextID,
 	}); err != nil {
-		return Page{}, err
+		return err
 	}
 	if err := chromedp.Do(tabCtx, chromedp.Navigate(rawURL)); err != nil {
-		return Page{}, err
+		return err
 	}
 	if err := waitNetworkIdle(ctx, func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
 		return lastNet
 	}); err != nil {
-		return Page{}, err
+		return err
 	}
 	finalURL, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`String(location.href || "")`))
 	if err != nil || finalURL == "" {
@@ -139,11 +148,11 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	}
 	title, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`String(document.title || "").slice(0, 4096)`))
 	if err != nil {
-		return Page{}, err
+		return err
 	}
 	marker, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](challengeProbeJS))
 	if err != nil {
-		return Page{}, err
+		return err
 	}
 	mu.Lock()
 	pageStatus := status
@@ -153,13 +162,41 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 		if fu, perr := url.Parse(finalURL); perr == nil && fu.Hostname() != "" {
 			host = fu.Hostname()
 		}
-		return Page{}, fmt.Errorf("%w: %s", ErrBlocked, host)
+		return fmt.Errorf("%w: %s", ErrBlocked, host)
 	}
-	text, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`(document.body ? document.body.innerText : "").slice(0, 262144)`))
-	if err != nil {
-		return Page{}, err
-	}
-	return Page{URL: finalURL, Title: title, Text: text, Status: pageStatus}, nil
+	return capture(tabCtx, finalURL, title, pageStatus)
+}
+
+func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
+	var page Page
+	err := f.loadPage(ctx, rawURL, func(tabCtx context.Context, finalURL, title string, status int) error {
+		text, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](`(document.body ? document.body.innerText : "").slice(0, 262144)`))
+		if err != nil {
+			return err
+		}
+		page = Page{URL: finalURL, Title: title, Text: text, Status: status}
+		return nil
+	})
+	return page, err
+}
+
+func (f *Fetcher) Screenshot(ctx context.Context, rawURL string) (Screenshot, error) {
+	var shot Screenshot
+	err := f.loadPage(ctx, rawURL, func(tabCtx context.Context, finalURL, title string, status int) error {
+		png, err := chromedp.Run(tabCtx, chromedp.CaptureScreenshot())
+		if err != nil {
+			return err
+		}
+		if len(png) == 0 {
+			return errors.New("browser returned empty screenshot")
+		}
+		if len(png) > maxScreenshotBytes {
+			return fmt.Errorf("screenshot exceeds %d byte limit", maxScreenshotBytes)
+		}
+		shot = Screenshot{URL: finalURL, Title: title, PNG: png, Status: status}
+		return nil
+	})
+	return shot, err
 }
 
 func validateURL(raw string) (*url.URL, error) {

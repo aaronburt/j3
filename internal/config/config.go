@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 )
 
@@ -56,6 +57,29 @@ type MCPServer struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
+type MediaConfig struct {
+	Vision        string `json:"vision,omitempty"`
+	AudioIn       string `json:"audio_in,omitempty"`
+	AudioInMode   string `json:"audio_in_mode,omitempty"`
+	AudioOut      string `json:"audio_out,omitempty"`
+	AudioOutVoice string `json:"audio_out_voice,omitempty"`
+}
+
+func ParseModelRef(raw string) (provider, model string, ok bool) {
+	provider, model, ok = strings.Cut(strings.TrimSpace(raw), "/")
+	if !ok || provider == "" || model == "" {
+		return "", "", false
+	}
+	return provider, model, true
+}
+
+func (m MediaConfig) EffectiveAudioInMode() string {
+	if strings.TrimSpace(m.AudioInMode) == "chat_audio" {
+		return "chat_audio"
+	}
+	return "transcription"
+}
+
 type RuntimeConfig struct {
 	Providers           map[string]Provider `json:"providers"`
 	DefaultProvider     string              `json:"default_provider"`
@@ -65,25 +89,30 @@ type RuntimeConfig struct {
 	CustomIntroductions bool                `json:"custom_introductions,omitempty"`
 	ReasoningEffort     string              `json:"reasoning_effort,omitempty"`
 	CompactLimit        int                 `json:"compact_limit,omitempty"`
+	Media               MediaConfig         `json:"media,omitempty"`
 	Approvals           map[string]string   `json:"approvals,omitempty"`
 	Prices              map[string]Price    `json:"prices,omitempty"`
 	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{
-	"shell_exec":     "auto",
-	"file_read":      "auto",
-	"file_write":     "auto",
-	"file_patch":     "auto",
-	"file_search":    "auto",
-	"memory_read":    "auto",
-	"skill_load":     "auto",
-	"session_search": "auto",
-	"web_search":     "auto",
-	"web_fetch":      "ask",
-	"memory_append":  "ask",
-	"memory_replace": "ask",
-	"skill_save":     "ask",
+	"shell_exec":       "auto",
+	"file_read":        "auto",
+	"file_write":       "auto",
+	"file_patch":       "auto",
+	"file_search":      "auto",
+	"memory_read":      "auto",
+	"skill_load":       "auto",
+	"session_search":   "auto",
+	"web_search":       "auto",
+	"web_fetch":        "ask",
+	"web_screenshot":   "ask",
+	"vision_analyze":   "auto",
+	"audio_transcribe": "auto",
+	"audio_speak":      "auto",
+	"memory_append":    "ask",
+	"memory_replace":   "ask",
+	"skill_save":       "ask",
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {

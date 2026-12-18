@@ -144,6 +144,34 @@ func (c *Client) FileRead(ctx context.Context, req ipc.FileReadRequest) (ipc.Fil
 	return out, err
 }
 
+const maxBinaryReadBytes = 10 << 20
+
+func (c *Client) FileReadBytes(ctx context.Context, req ipc.FileReadBytesRequest) ([]byte, error) {
+	limit := req.MaxBytes
+	if limit <= 0 || limit > maxBinaryReadBytes {
+		limit = maxBinaryReadBytes
+	}
+	req.MaxBytes = limit
+	ctx, cancel := context.WithTimeout(ctx, unaryTimeout)
+	defer cancel()
+	resp, err := c.post(ctx, "/fs/read-bytes", req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, statusError(resp)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > limit {
+		return nil, fmt.Errorf("%w: binary body over %d bytes", ErrLimit, limit)
+	}
+	return b, nil
+}
+
 func (c *Client) FileWrite(ctx context.Context, req ipc.FileWriteRequest) error {
 	var out struct{}
 	return c.call(ctx, "/fs/write", req, &out)
