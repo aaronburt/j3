@@ -16,6 +16,13 @@ import {
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
 export type Flavour = "strawberry" | "blueberry" | "apricot" | "kiwi";
+export type ToolVisibility = "hidden" | "auto" | "always";
+
+const toolVisibilityOptions: { value: ToolVisibility; label: string }[] = [
+  { value: "hidden", label: "Minimise" },
+  { value: "auto", label: "Auto" },
+  { value: "always", label: "Always" },
+];
 
 const flavours: { value: Flavour; hue: number }[] = [
   { value: "strawberry", hue: 5 },
@@ -39,6 +46,8 @@ type Props = {
   setFlavour: (f: Flavour) => void;
   dark: boolean;
   toggleDark: () => void;
+  toolVisibility: ToolVisibility;
+  setToolVisibility: (v: ToolVisibility) => void;
   logout: () => void;
 };
 
@@ -58,7 +67,7 @@ function probeText(value: string): string | undefined {
   return "text-err";
 }
 
-export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Props) {
+export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility, setToolVisibility, logout }: Props) {
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [status, setStatus] = useState<StatusJSON | null>(null);
@@ -69,6 +78,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
   const [fallbacksDraft, setFallbacksDraft] = useState("");
   const [defaultProviderDraft, setDefaultProviderDraft] = useState("");
   const [defaultModelDraft, setDefaultModelDraft] = useState("");
+  const [reasoningDraft, setReasoningDraft] = useState("");
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
@@ -86,6 +96,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
         setFallbacksDraft(s.fallbacks.join(", "));
         setDefaultProviderDraft(s.default_provider);
         setDefaultModelDraft(s.default_model);
+        setReasoningDraft(s.reasoning_effort);
       },
       (err: unknown) => {
         if (!cancel) setLoadError(reason(err, "failed to load settings"));
@@ -190,6 +201,16 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
       () => putSettings({ default_model: value }),
       (next) => setDefaultModelDraft((cur) => (cur === draft ? next.default_model : cur)),
       (prev) => setDefaultModelDraft((cur) => (cur === draft ? (prev?.default_model ?? cur) : cur)),
+    );
+  };
+
+  const saveReasoningEffort = () => {
+    const draft = reasoningDraft;
+    if (draft === settings.reasoning_effort) return;
+    void mutate(
+      () => putSettings({ reasoning_effort: draft }),
+      (next) => setReasoningDraft((cur) => (cur === draft ? next.reasoning_effort : cur)),
+      (prev) => setReasoningDraft((cur) => (cur === draft ? (prev?.reasoning_effort ?? cur) : cur)),
     );
   };
 
@@ -383,6 +404,21 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
               <option key={model} value={model} />
             ))}
           </datalist>
+          <label htmlFor="reasoning-effort" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Reasoning effort
+          </label>
+          <select
+            id="reasoning-effort"
+            value={reasoningDraft}
+            onChange={(e) => setReasoningDraft(e.target.value)}
+            onBlur={saveReasoningEffort}
+            className={cx(inputClass, "font-mono")}
+          >
+            <option value="">Provider default</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order
           </label>
@@ -418,6 +454,34 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
             />
           </Row>
         ))}
+      </Card>
+
+      <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
+        <div className="px-4 py-3.5 font-bold">Tool usage</div>
+        <Row className="flex-wrap">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="font-semibold">Show tool calls</span>
+            <span className="text-xs text-muted">
+              Minimise hides them (approval prompts still show), Auto shows them while running and closes when done, Always keeps them expanded.
+            </span>
+          </div>
+          <div role="group" aria-label="Tool usage visibility" className="inline-flex flex-none overflow-hidden rounded-[10px] border border-line">
+            {toolVisibilityOptions.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={toolVisibility === o.value}
+                onClick={() => setToolVisibility(o.value)}
+                className={cx(
+                  "flex h-9 items-center border-0 px-3 text-xs font-semibold",
+                  toolVisibility === o.value ? "bg-accent text-on" : "bg-transparent text-muted hover:text-fg",
+                )}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </Row>
       </Card>
 
       <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">

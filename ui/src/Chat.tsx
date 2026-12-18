@@ -15,6 +15,7 @@ import {
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { applyToolOutput, toChatItems, toolItem, type ToolItem } from "./messages";
+import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
 import { cx } from "./ui";
 import type { Socket } from "./ws";
@@ -32,6 +33,7 @@ type Props = {
   closeTerminal: () => void;
   recentSessions: { id: string; title: string }[];
   onPickSession: (id: string) => void;
+  toolVisibility: ToolVisibility;
 };
 
 type Totals = { tokensIn: number; tokensOut: number; cost: number };
@@ -91,6 +93,7 @@ export function Chat({
   closeTerminal,
   recentSessions,
   onPickSession,
+  toolVisibility,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
@@ -455,6 +458,7 @@ export function Chat({
         active={running && j === items.length}
         last={j === items.length}
         model={session?.model}
+        toolVisibility={toolVisibility}
         onDecide={decide}
       />,
     );
@@ -807,9 +811,19 @@ function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { type: "app
   );
 }
 
-function ToolGroup({ items, active, onDecide }: { items: ChatItem[]; active: boolean; onDecide: (item: ChatItem, s: "approved" | "denied") => void }) {
+function ToolGroup({
+  items,
+  active,
+  visibility,
+  onDecide,
+}: {
+  items: ChatItem[];
+  active: boolean;
+  visibility: ToolVisibility;
+  onDecide: (item: ChatItem, s: "approved" | "denied") => void;
+}) {
   const pending = items.some((x) => x.type === "approval" && x.state === "pending");
-  const [open, setOpen] = useState(active || pending);
+  const [open, setOpen] = useState(visibility === "always" || active || pending);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const started = useRef(active ? performance.now() : 0);
   const toggled = useRef(false);
@@ -825,12 +839,15 @@ function ToolGroup({ items, active, onDecide }: { items: ChatItem[]; active: boo
       const ms = performance.now() - started.current;
       started.current = 0;
       setElapsed(ms);
-      if (!toggled.current) setOpen(false);
+      if (visibility === "auto" && !toggled.current) setOpen(false);
     }
-  }, [active]);
+  }, [active, visibility]);
   useEffect(() => {
     if (pending) setOpen(true);
   }, [pending]);
+  useEffect(() => {
+    if (visibility === "always") setOpen(true);
+  }, [visibility]);
   const toolItems = items.filter((x): x is Extract<ChatItem, { type: "tool" }> => x.type === "tool");
   const names = Array.from(new Set(toolItems.map((x) => x.name)));
   const what = names.length === 0 ? "" : names.length <= 2 ? names.join(", ") : `${toolItems.length} ${toolItems.length === 1 ? "tool" : "tools"}`;
@@ -872,12 +889,14 @@ function BotTurn({
   active,
   last,
   model,
+  toolVisibility,
   onDecide,
 }: {
   items: ChatItem[];
   active: boolean;
   last: boolean;
   model?: string;
+  toolVisibility: ToolVisibility;
   onDecide: (item: ChatItem, s: "approved" | "denied") => void;
 }) {
   const [showMeta, setShowMeta] = useState(false);
@@ -909,7 +928,29 @@ function BotTurn({
         group.push(items[j]);
         j++;
       }
-      body.push(<ToolGroup key={`tools-${i}`} items={group} active={active && j === items.length} onDecide={onDecide} />);
+      if (toolVisibility === "hidden") {
+        for (let k = 0; k < group.length; k++) {
+          const entry = group[k];
+          if (entry.type !== "approval" || entry.state !== "pending") continue;
+          body.push(
+            <ApprovalCard
+              key={`approval-${i + k}`}
+              item={entry}
+              onDecide={(s) => onDecide(entry, s)}
+            />,
+          );
+        }
+      } else {
+        body.push(
+          <ToolGroup
+            key={`tools-${i}`}
+            items={group}
+            active={active && j === items.length}
+            visibility={toolVisibility}
+            onDecide={onDecide}
+          />,
+        );
+      }
       i = j;
       continue;
     }

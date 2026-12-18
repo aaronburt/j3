@@ -32,6 +32,51 @@ type LLM interface {
 	StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error)
 }
 
+type reasoningLLM interface {
+	StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error)
+}
+
+func streamTurn(ctx context.Context, l LLM, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	if reasoning != "" {
+		if rl, ok := l.(reasoningLLM); ok {
+			return rl.StreamTurnWithReasoning(ctx, provider, model, reasoning, msgs, tools, onDelta)
+		}
+	}
+	return l.StreamTurn(ctx, provider, model, msgs, tools, onDelta)
+}
+
+func (a *Agent) reasoningEffort() string {
+	if a.Config == nil {
+		return ""
+	}
+	if rc := a.Config.Load(); rc != nil {
+		return strings.TrimSpace(rc.ReasoningEffort)
+	}
+	return ""
+}
+
+func (a *Agent) reasoningEffortLabel() string {
+	if effort := a.reasoningEffort(); effort != "" {
+		return effort
+	}
+	return "provider default"
+}
+
+func modelLabel(provider, model string) string {
+	provider = strings.TrimSpace(provider)
+	model = strings.TrimSpace(model)
+	switch {
+	case provider != "" && model != "":
+		return provider + "/" + model
+	case model != "":
+		return model
+	case provider != "":
+		return provider
+	default:
+		return "unknown"
+	}
+}
+
 type Event struct {
 	Type       string  `json:"type"`
 	SessionID  string  `json:"session_id,omitempty"`
@@ -290,7 +335,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			}
 		}
 
-		turn, err := a.LLM.StreamTurn(ctx, sess.Provider, sess.Model, a.request(ctx, sess, hist.msgs), tools, func(d string) {
+		turn, err := streamTurn(ctx, a.LLM, sess.Provider, sess.Model, a.reasoningEffort(), a.request(ctx, sess, hist.msgs), tools, func(d string) {
 			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
 		})
 		if err != nil {

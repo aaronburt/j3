@@ -151,6 +151,38 @@ func TestToolErrorsAreReturnedToModel(t *testing.T) {
 	}
 }
 
+type reasoningScriptedLLM struct {
+	*scriptedLLM
+	mu        sync.Mutex
+	reasoning []string
+}
+
+func (r *reasoningScriptedLLM) StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	r.mu.Lock()
+	r.reasoning = append(r.reasoning, reasoning)
+	r.mu.Unlock()
+	return r.scriptedLLM.StreamTurn(ctx, provider, model, msgs, tools, onDelta)
+}
+
+func TestRunUsesReasoningEffort(t *testing.T) {
+	script := &reasoningScriptedLLM{scriptedLLM: &scriptedLLM{turns: []llm.Turn{{Text: "ok"}}}}
+	a, _ := setup(t, script)
+	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "high"})
+	if err := a.Run(context.Background(), "s", "hi", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(script.reasoning) != 1 || script.reasoning[0] != "high" {
+		t.Fatalf("reasoning calls %v", script.reasoning)
+	}
+	if len(script.calls) != 1 {
+		t.Fatalf("calls %d", len(script.calls))
+	}
+	system := messageText(script.calls[0][0])
+	if !strings.Contains(system, "Current model: p/m") || !strings.Contains(system, "Reasoning effort: high") {
+		t.Fatalf("system prompt: %s", system)
+	}
+}
+
 func TestMaxSteps(t *testing.T) {
 	var turns []llm.Turn
 	for i := 0; i < 10; i++ {

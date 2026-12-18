@@ -107,6 +107,7 @@ export type SettingsJSON = {
   fallbacks: string[];
   max_steps: number;
   custom_introductions: boolean;
+  reasoning_effort: string;
   approvals: Record<string, Policy>;
   providers: ProviderJSON[];
 };
@@ -117,6 +118,7 @@ export type SettingsUpdate = {
   fallbacks?: string[];
   max_steps?: number;
   custom_introductions?: boolean;
+  reasoning_effort?: string;
   approvals?: Record<string, Policy>;
 };
 

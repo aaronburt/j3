@@ -21,7 +21,7 @@ import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
 import { Login } from "./Login";
 import { Network, blockedCount } from "./Network";
-import { Settings, type Flavour } from "./Settings";
+import { Settings, type Flavour, type ToolVisibility } from "./Settings";
 import { Dock, HistoryPanel, Topbar } from "./Shell";
 import { relativeTime } from "./time";
 import { cx } from "./ui";
@@ -100,8 +100,22 @@ function useTheme() {
   return { dark, toggleDark: () => setDark((d) => !d), flavour, setFlavour };
 }
 
+function useToolVisibility() {
+  const [toolVisibility, setToolVisibility] = useState<ToolVisibility>(() => {
+    const saved = localStorage.getItem("toolVisibility");
+    return saved === "hidden" || saved === "always" ? saved : "auto";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("toolVisibility", toolVisibility);
+  }, [toolVisibility]);
+
+  return { toolVisibility, setToolVisibility };
+}
+
 export function App() {
   const theme = useTheme();
+  const toolPrefs = useToolVisibility();
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<AppState>({ sessions: [] });
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -409,6 +423,7 @@ export function App() {
               closeTerminal={() => setTerminal(false)}
               recentSessions={recentSessions}
               onPickSession={pickSession}
+              toolVisibility={toolPrefs.toolVisibility}
             />
           )}
           {page === "brain" && <Brain />}
@@ -420,6 +435,8 @@ export function App() {
               setFlavour={theme.setFlavour}
               dark={theme.dark}
               toggleDark={theme.toggleDark}
+              toolVisibility={toolPrefs.toolVisibility}
+              setToolVisibility={toolPrefs.setToolVisibility}
               logout={logout}
             />
           )}

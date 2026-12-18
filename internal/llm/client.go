@@ -220,6 +220,14 @@ func cost(rc *config.RuntimeConfig, provider, model string, in, out int) float64
 }
 
 func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
+	return c.streamTurn(ctx, provider, model, "", msgs, tools, onDelta)
+}
+
+func (c *Client) StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
+	return c.streamTurn(ctx, provider, model, reasoning, msgs, tools, onDelta)
+}
+
+func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
 	if _, ok := c.cfg.Load().Providers[provider]; !ok {
 		return Turn{}, fmt.Errorf("provider %q is not configured", provider)
 	}
@@ -229,8 +237,14 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 		Input:     msgs,
 		Fallbacks: c.fallbacks(),
 	}
-	if len(tools) > 0 {
-		req.Params = &schemas.ChatParameters{Tools: tools}
+	if len(tools) > 0 || reasoning != "" {
+		req.Params = &schemas.ChatParameters{}
+		if len(tools) > 0 {
+			req.Params.Tools = tools
+		}
+		if reasoning != "" {
+			req.Params.Reasoning = &schemas.ChatReasoning{Effort: &reasoning}
+		}
 	}
 	b, _, release, err := c.acquire()
 	if err != nil {
