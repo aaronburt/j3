@@ -231,6 +231,17 @@ func cost(rc *config.RuntimeConfig, provider, model string, in, out int) float64
 	return float64(in)*p.InUSDPerMTok/1e6 + float64(out)*p.OutUSDPerMTok/1e6
 }
 
+func (c *Client) resolveCost(provider, model string, in, out int) float64 {
+	rc := c.cfg.Load()
+	if _, ok := rc.Prices[provider+"/"+model]; ok {
+		return cost(rc, provider, model, in, out)
+	}
+	if p, ok := c.lookupModelPrice(provider, model); ok {
+		return float64(in)*p.InUSDPerMTok/1e6 + float64(out)*p.OutUSDPerMTok/1e6
+	}
+	return 0
+}
+
 func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
 	return c.streamTurn(ctx, provider, model, "", msgs, tools, onDelta)
 }
@@ -348,7 +359,7 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 	if reportedCost > 0 {
 		turn.CostUSD = reportedCost
 	} else {
-		turn.CostUSD = cost(c.cfg.Load(), servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
+		turn.CostUSD = c.resolveCost(servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
 	}
 	return turn, nil
 }
