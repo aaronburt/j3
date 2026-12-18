@@ -16,6 +16,7 @@ import (
 const (
 	maxUploadBytes     = 10 << 20
 	maxUploadNameRunes = 120
+	maxUploadNameBytes = 255
 	uploadDir          = "/workspace/uploads"
 )
 
@@ -38,12 +39,14 @@ func uploadFileName(raw string) string {
 		if count >= maxUploadNameRunes {
 			break
 		}
-		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '-' || r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
+		out := '_'
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '-' || r == '_' {
+			out = r
 		}
+		if b.Len()+utf8.RuneLen(out) > maxUploadNameBytes {
+			break
+		}
+		b.WriteRune(out)
 		count++
 	}
 	name := strings.Trim(b.String(), ".")
@@ -74,6 +77,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart form"})
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file field is required"})

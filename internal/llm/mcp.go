@@ -149,7 +149,10 @@ func (c *Client) acquire() (*bifrost.Bifrost, []config.MCPServer, func(), error)
 func (c *Client) reload() error {
 	c.reloadMu.Lock()
 	defer c.reloadMu.Unlock()
-	servers := cloneServers(c.cfg.Load().MCPServers)
+	c.syncMu.Lock()
+	defer c.syncMu.Unlock()
+	rc := c.cfg.Load()
+	servers := cloneServers(rc.MCPServers)
 	c.mu.RLock()
 	if c.closed {
 		c.mu.RUnlock()
@@ -165,6 +168,18 @@ func (c *Client) reload() error {
 	if err != nil {
 		return err
 	}
+	active, err := b.GetConfiguredProviders()
+	if err != nil {
+		b.Shutdown()
+		return err
+	}
+	applied := make(map[string]config.Provider, len(active))
+	rcNow := c.cfg.Load()
+	for _, p := range active {
+		if prov, ok := rcNow.Providers[string(p)]; ok {
+			applied[string(p)] = cloneProvider(prov)
+		}
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -174,6 +189,7 @@ func (c *Client) reload() error {
 	old := c.b
 	c.b = b
 	c.servers = servers
+	c.applied = applied
 	c.mu.Unlock()
 	if old != nil {
 		old.Shutdown()
