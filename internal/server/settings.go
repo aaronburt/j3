@@ -32,6 +32,8 @@ type settingsJSON struct {
 	Fallbacks           []string          `json:"fallbacks"`
 	MaxSteps            int               `json:"max_steps"`
 	CustomIntroductions bool              `json:"custom_introductions"`
+	ReasoningEffort     string            `json:"reasoning_effort"`
+	CompactLimit        int               `json:"compact_limit"`
 	Approvals           map[string]string `json:"approvals"`
 	Providers           []providerJSON    `json:"providers"`
 }
@@ -42,6 +44,8 @@ type settingsUpdate struct {
 	Fallbacks           *[]string          `json:"fallbacks"`
 	MaxSteps            *int               `json:"max_steps"`
 	CustomIntroductions *bool              `json:"custom_introductions"`
+	ReasoningEffort     *string            `json:"reasoning_effort"`
+	CompactLimit        *int               `json:"compact_limit"`
 	Approvals           *map[string]string `json:"approvals"`
 }
 
@@ -74,9 +78,24 @@ func validProviderName(name string) bool {
 	return true
 }
 
+func validReasoningEffort(raw string) (string, bool) {
+	switch v := strings.TrimSpace(raw); v {
+	case "", "auto":
+		return "auto", true
+	case "low", "medium", "high":
+		return v, true
+	default:
+		return "", false
+	}
+}
+
 func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 	fallbacks := append([]string{}, rc.Fallbacks...)
 	approvals := make(map[string]string, len(rc.Approvals))
+	reasoningEffort := "auto"
+	if v, ok := validReasoningEffort(rc.ReasoningEffort); ok {
+		reasoningEffort = v
+	}
 	for k, v := range rc.Approvals {
 		approvals[k] = v
 	}
@@ -102,6 +121,8 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		Fallbacks:           fallbacks,
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
+		ReasoningEffort:     reasoningEffort,
+		CompactLimit:        rc.CompactLimit,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -115,6 +136,8 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		Fallbacks:           append([]string(nil), rc.Fallbacks...),
 		MaxSteps:            rc.MaxSteps,
 		CustomIntroductions: rc.CustomIntroductions,
+		ReasoningEffort:     rc.ReasoningEffort,
+		CompactLimit:        rc.CompactLimit,
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
@@ -165,6 +188,20 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 	}
 	if req.CustomIntroductions != nil {
 		rc.CustomIntroductions = *req.CustomIntroductions
+	}
+	if req.ReasoningEffort != nil {
+		v, ok := validReasoningEffort(*req.ReasoningEffort)
+		if !ok {
+			return fmt.Errorf("invalid reasoning effort %q", strings.TrimSpace(*req.ReasoningEffort))
+		}
+		rc.ReasoningEffort = v
+	}
+	if req.CompactLimit != nil {
+		v := *req.CompactLimit
+		if v != 0 && (v < 1024 || v > 10000000) {
+			return errors.New("compact_limit must be 0 or between 1024 and 10000000")
+		}
+		rc.CompactLimit = v
 	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))
