@@ -4,9 +4,11 @@ import {
   deleteProvider,
   getSettings,
   getStatus,
+  listProviderPresets,
   putProvider,
   putSettings,
   type Policy,
+  type ProviderPreset,
   type ProviderUpdate,
   type SettingsJSON,
   type StatusJSON,
@@ -29,7 +31,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "memory_append", fallback: "ask" },
   { name: "memory_replace", fallback: "ask" },
   { name: "skill_save", fallback: "ask" },
-  { name: "web_fetch", fallback: "auto" },
+  { name: "web_fetch", fallback: "ask" },
 ];
 
 type Props = {
@@ -58,6 +60,7 @@ function probeText(value: string): string | undefined {
 
 export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Props) {
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [status, setStatus] = useState<StatusJSON | null>(null);
   const [loadError, setLoadError] = useState("");
   const [statusError, setStatusError] = useState("");
@@ -69,6 +72,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
+  const [provModels, setProvModels] = useState("");
   const settingsRef = useRef<SettingsJSON | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -94,6 +98,12 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
       (err: unknown) => {
         if (!cancel) setStatusError(reason(err, "failed to load status"));
       },
+    );
+    listProviderPresets().then(
+      (list) => {
+        if (!cancel) setPresets(list);
+      },
+      () => {},
     );
     return () => {
       cancel = true;
@@ -126,8 +136,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
 
   if (!settings) {
     return (
-      <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-4 md:p-6">
-        <Card className="flex-1 basis-[360px] px-4 py-3.5 text-muted">{loadError || "Loading settings…"}</Card>
+      <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-3 sm:p-4 md:p-6">
+        <Card className="min-w-0 flex-1 basis-full px-4 py-3.5 text-muted sm:basis-[360px]">{loadError || "Loading settings…"}</Card>
       </div>
     );
   }
@@ -139,6 +149,13 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, policy]) => ({ name, policy })),
   ];
+  const presetLabels = new Map(presets.map((p) => [p.id, p.label]));
+  const presetBaseURLs = new Map(presets.filter((p) => p.base_url).map((p) => [p.id, p.base_url ?? ""]));
+  const presetDefaultBaseURLs = new Set(presetBaseURLs.values());
+  const labelFor = (id: string) => presetLabels.get(id) ?? id;
+  const providerNames = Array.from(new Set([...presets.map((p) => p.id), ...settings.providers.map((p) => p.name)]));
+  const defaultProvider = settings.providers.find((p) => p.name === defaultProviderDraft);
+  const providerModels = defaultProvider?.models ?? [];
 
   const saveFallbacks = () => {
     const draft = fallbacksDraft;
@@ -182,12 +199,25 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
     const body: ProviderUpdate = {};
     const key = provKey.trim();
     if (key) body.api_key = key;
-    const base = provBase.trim();
-    if (base) body.base_url = base;
+    body.base_url = provBase.trim();
+    body.models = Array.from(new Set(provModels.split(",").map((v) => v.trim()).filter(Boolean)));
     setBusy(true);
     const ok = await mutate(() => putProvider(name, body));
     setBusy(false);
     if (ok) setProvKey("");
+  };
+
+  const changeProviderName = (name: string) => {
+    setProvName(name);
+    const existing = settings.providers.find((p) => p.name === name);
+    setProvModels((existing?.models ?? []).join(", "));
+    const suggestedBase = existing?.base_url || presetBaseURLs.get(name);
+    if (!suggestedBase) return;
+    setProvBase((current) => {
+      const trimmed = current.trim();
+      if (trimmed === "" || presetDefaultBaseURLs.has(trimmed)) return suggestedBase;
+      return current;
+    });
   };
 
   const removeProvider = (name: string) => {
@@ -209,21 +239,31 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
     });
   };
 
+  const toggleCustomIntroductions = () => {
+    const next = !(settingsRef.current?.custom_introductions ?? false);
+    void mutate(() => putSettings({ custom_introductions: next }));
+  };
+
   return (
-    <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-4 md:p-6">
+    <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-3 sm:p-4 md:p-6">
       {error && (
         <div role="alert" className="basis-full text-[13px] text-err">
           {error}
         </div>
       )}
 
-      <Card className="flex-1 basis-[360px]">
+      <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
         <div className="px-4 py-3.5 font-bold">Providers</div>
         {settings.providers.map((p) => (
           <Row key={p.name} className="flex-wrap">
             <span className="min-w-24 font-semibold">{p.name}</span>
             {p.name === settings.default_provider && <Pill>default</Pill>}
             <span className="font-mono text-xs text-muted">{p.key_hint || "no key"}</span>
+            {p.models.length > 0 && (
+              <span className="min-w-0 max-w-full truncate font-mono text-xs text-muted" title={p.models.join(", ")}>
+                {p.models.join(", ")}
+              </span>
+            )}
             {p.base_url && <span className="hidden min-w-0 flex-1 truncate font-mono text-xs text-muted md:block">{p.base_url}</span>}
             <IconButton
               icon="trash"
@@ -248,12 +288,20 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
           </label>
           <input
             id="prov-name"
+            list="provider-names"
             value={provName}
-            onChange={(e) => setProvName(e.target.value)}
+            onChange={(e) => changeProviderName(e.target.value)}
             placeholder="Name"
             autoComplete="off"
             className={cx(inputClass, "font-mono")}
           />
+          <datalist id="provider-names">
+            {providerNames.map((name) => (
+              <option key={name} value={name}>
+                {labelFor(name)}
+              </option>
+            ))}
+          </datalist>
           <label htmlFor="prov-key" className="sr-only">
             API key
           </label>
@@ -273,7 +321,18 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
             id="prov-base"
             value={provBase}
             onChange={(e) => setProvBase(e.target.value)}
-            placeholder="Base URL (optional)"
+            placeholder="Base URL (empty uses provider default)"
+            autoComplete="off"
+            className={cx(inputClass, "font-mono")}
+          />
+          <label htmlFor="prov-models" className="sr-only">
+            Models
+          </label>
+          <input
+            id="prov-models"
+            value={provModels}
+            onChange={(e) => setProvModels(e.target.value)}
+            placeholder="Models (comma-separated)"
             autoComplete="off"
             className={cx(inputClass, "font-mono")}
           />
@@ -289,25 +348,41 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
           <label htmlFor="def-prov" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Default provider
           </label>
-          <input
+          <select
             id="def-prov"
             value={defaultProviderDraft}
             onChange={(e) => setDefaultProviderDraft(e.target.value)}
             onBlur={saveDefaultProvider}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             className={cx(inputClass, "font-mono")}
-          />
+          >
+            <option value="">Select a provider</option>
+            {settings.providers.map((p) => (
+              <option key={p.name} value={p.name}>
+                {labelFor(p.name)}
+              </option>
+            ))}
+            {defaultProviderDraft && !settings.providers.some((p) => p.name === defaultProviderDraft) && (
+              <option value={defaultProviderDraft}>{labelFor(defaultProviderDraft)}</option>
+            )}
+          </select>
           <label htmlFor="def-model" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Default model
           </label>
           <input
             id="def-model"
+            list="default-provider-models"
             value={defaultModelDraft}
             onChange={(e) => setDefaultModelDraft(e.target.value)}
             onBlur={saveDefaultModel}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="Model"
             className={cx(inputClass, "font-mono")}
           />
+          <datalist id="default-provider-models">
+            {providerModels.map((model) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order
           </label>
@@ -324,8 +399,9 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
         </div>
       </Card>
 
-      <Card className="flex-1 basis-[360px]">
+      <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
         <div className="px-4 py-3.5 font-bold">Tool approvals</div>
+        <div className="px-4 pb-2 text-xs text-muted">Smart checks safety rules, then asks a classifier whether the call matches your request; unsure calls ask you.</div>
         {tools.map((t) => (
           <Row key={t.name} className="flex-wrap">
             <span className="flex-1 font-mono">{t.name}</span>
@@ -335,6 +411,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
               onChange={(p) => setApproval(t.name, p)}
               options={[
                 { value: "auto", label: "Auto", icon: "auto" },
+                { value: "smart", label: "Smart", icon: "smart" },
                 { value: "ask", label: "Ask", icon: "ask" },
                 { value: "deny", label: "Deny", icon: "deny" },
               ]}
@@ -343,7 +420,30 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
         ))}
       </Card>
 
-      <Card className="flex-1 basis-[360px]">
+      <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
+        <div className="px-4 py-3.5 font-bold">Custom introductions</div>
+        <Row>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="font-semibold">AI welcome titles</span>
+            <span className="text-xs text-muted">Personalises the empty chat title from memory, generated once per day.</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.custom_introductions}
+            aria-label="Custom introductions"
+            onClick={toggleCustomIntroductions}
+            className={cx(
+              "flex h-7 w-12 flex-none rounded-full p-[3px] transition-colors",
+              settings.custom_introductions ? "justify-end bg-accent" : "bg-line",
+            )}
+          >
+            <i className="block size-[22px] rounded-full bg-white" />
+          </button>
+        </Row>
+      </Card>
+
+      <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
         <div className="px-4 py-3.5 font-bold">Containers</div>
         {statusError && <div className="px-4 pb-3.5 text-[13px] text-err">{statusError}</div>}
         {status ? (
@@ -399,7 +499,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, logout }: Prop
         )}
       </Card>
 
-      <Card className="flex flex-1 basis-[360px] flex-col gap-2.5 p-4">
+      <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
         <div className="font-bold">Access</div>
         <div className="text-[13px] text-muted">One user, one token. Session cookie is HttpOnly and SameSite=Strict.</div>
         <label htmlFor="tok" className="text-[11px] font-bold uppercase tracking-wider text-muted">

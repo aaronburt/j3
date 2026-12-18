@@ -38,9 +38,10 @@ type FileReadResponse struct {
 }
 
 type FileWriteRequest struct {
-	Path       string `json:"path"`
-	Content    string `json:"content"`
-	CreateDirs bool   `json:"create_dirs,omitempty"`
+	Path         string `json:"path"`
+	Content      string `json:"content"`
+	ContentBytes []byte `json:"content_bytes,omitempty"`
+	CreateDirs   bool   `json:"create_dirs,omitempty"`
 }
 
 type FilePatchRequest struct {

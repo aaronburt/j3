@@ -1,181 +1,116 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent } from "react";
 import { ApiError, search, type Page, type SearchHitJSON, type Session } from "./api";
-import { Icon, Logo, type IconName } from "./icons";
-import { Card, IconButton, cx, inputClass } from "./ui";
+import { Icon, Jar, type IconName } from "./icons";
+import { cx } from "./ui";
 
-export const navItems: { page: Page; label: string; icon: IconName }[] = [
-  { page: "chat", label: "Chat", icon: "chat" },
-  { page: "brain", label: "Brain", icon: "brain" },
-  { page: "network", label: "Network", icon: "network" },
-  { page: "crons", label: "Crons", icon: "clock" },
-];
-
-const mobileItems: { page: Page; label: string; icon: IconName }[] = [
-  { page: "chat", label: "Chat", icon: "chat" },
-  { page: "sessions", label: "History", icon: "history" },
-  { page: "brain", label: "Brain", icon: "brain" },
-  { page: "network", label: "Network", icon: "network" },
-  { page: "crons", label: "Crons", icon: "clock" },
-  { page: "settings", label: "Settings", icon: "settings" },
-];
-
-type SidebarProps = {
+type DockProps = {
   page: Page;
   setPage: (p: Page) => void;
-  sessions: Session[];
-  sessionId: string;
-  pickSession: (id: string) => void;
+  historyOpen: boolean;
+  toggleHistory: () => void;
   newChat: () => void;
-  user: string;
   blocked: number;
   dark: boolean;
   toggleDark: () => void;
-  logout: () => void;
 };
 
-export function Sidebar(p: SidebarProps) {
-  const [menu, setMenu] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) setMenu(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [menu]);
+export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, dark, toggleDark }: DockProps) {
+  const item = (id: string, icon: IconName, tip: string, target: Page) => (
+    <button
+      id={id}
+      type="button"
+      className="dock-btn"
+      aria-label={tip}
+      title={tip}
+      aria-pressed={page === target}
+      onClick={() => setPage(target)}
+    >
+      <Icon name={icon} size={20} />
+      <span className="tip">{tip}</span>
+      {target === "network" && blocked > 0 && <span className="dock-badge">{blocked}</span>}
+    </button>
+  );
 
   return (
-    <aside className="hidden w-68 shrink-0 flex-col gap-3.5 border-r border-line bg-panel p-4 md:flex">
-      <div className="flex items-center gap-2.5">
-        <Logo />
-        <div className="text-lg font-bold tracking-tight">Jammy</div>
-      </div>
-      <nav aria-label="Main" className="flex flex-col gap-0.5">
-        {navItems.map((n) => (
-          <button
-            key={n.page}
-            type="button"
-            aria-current={p.page === n.page}
-            onClick={() => p.setPage(n.page)}
-            className={cx(
-              "flex w-full items-center gap-2.5 rounded-[10px] border-0 px-3 py-2 text-left hover:bg-soft",
-              p.page === n.page ? "bg-soft font-semibold text-accent" : "bg-transparent text-muted",
-            )}
-          >
-            <Icon name={n.icon} />
-            <span>{n.label}</span>
-            {n.page === "network" && p.blocked > 0 && <span className="ml-auto text-[11px]">{p.blocked}</span>}
-          </button>
-        ))}
-      </nav>
-      <div className="h-px bg-line" />
-      <IconButton icon="plus" label="New session" tone="primary" wide className="w-full" onClick={p.newChat} />
-      <div className="text-[11px] font-bold uppercase tracking-wider text-muted">Sessions</div>
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto">
-        {p.sessions.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => p.pickSession(s.id)}
-            className={cx(
-              "block w-full rounded-lg border-0 px-2.5 py-2 text-left hover:bg-soft",
-              p.page === "chat" && p.sessionId === s.id ? "bg-surface shadow-[0_0_0_1px_var(--line)]" : "bg-transparent",
-            )}
-          >
-            <div className="truncate font-semibold">{s.title}</div>
-            <div className="text-xs text-muted">{s.meta}</div>
-          </button>
-        ))}
-      </div>
-      <div ref={box} className="relative">
-        {menu && (
-          <Card className="absolute inset-x-0 bottom-[calc(100%+8px)] flex flex-col gap-0.5 p-1.5 shadow-lg">
-            <div role="menu" aria-label="User menu" className="flex flex-col gap-0.5">
-              <MenuItem
-                icon="settings"
-                label="Settings"
-                onClick={() => {
-                  p.setPage("settings");
-                  setMenu(false);
-                }}
-              />
-              <MenuItem icon="moon" label="Dark mode" onClick={p.toggleDark} role="menuitemcheckbox" checked={p.dark}>
-                <span className={cx("ml-auto flex h-6 w-10 rounded-full p-[3px]", p.dark ? "justify-end bg-accent" : "bg-line")}>
-                  <i className="block size-[18px] rounded-full bg-white" />
-                </span>
-              </MenuItem>
-              <div className="mx-1.5 my-1 h-px bg-line" />
-              <MenuItem icon="logout" label="Log out" danger onClick={p.logout} />
-            </div>
-          </Card>
-        )}
-        <Card className="flex items-center gap-2.5 py-2 pl-2.5 pr-2">
-          <div
-            aria-hidden="true"
-            className="flex size-[34px] items-center justify-center rounded-full bg-accent font-bold text-on"
-          >
-            {p.user.slice(0, 1)}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="font-semibold leading-tight">{p.user}</div>
-            <div className="text-[11px] text-muted">4 containers up</div>
-          </div>
-          <button
-            type="button"
-            aria-label="User settings"
-            title="User settings"
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            onClick={() => setMenu(!menu)}
-            className="flex size-9 items-center justify-center rounded-[10px] border-0 bg-transparent text-muted hover:bg-soft"
-          >
-            <Icon name="settings" size={20} />
-          </button>
-        </Card>
+    <nav className="dock" aria-label="Jammy">
+      <button className="home" id="homeBtn" type="button" aria-label="New chat" title="New chat" onClick={newChat}>
+        <Jar />
+      </button>
+      <button
+        id="histBtn"
+        type="button"
+        className="dock-btn"
+        aria-label="Chat history"
+        title="Chat history"
+        aria-pressed={historyOpen}
+        onClick={toggleHistory}
+      >
+        <Icon name="history" size={20} />
+        <span className="tip">History</span>
+      </button>
+      {item("memoryTab", "brain", "Brain and memory", "brain")}
+      {item("mcpTab", "network", "Network and security", "network")}
+      {item("jobsTab", "clock", "Scheduled jobs", "crons")}
+      <div className="spacer" />
+      <button
+        id="themeBtn"
+        type="button"
+        className="dock-btn"
+        aria-label={`Theme: ${dark ? "dark" : "light"}`}
+        title={`Theme: ${dark ? "dark" : "light"}`}
+        onClick={toggleDark}
+      >
+        <Icon name="moon" size={20} />
+        <span className="tip">{`Theme: ${dark ? "dark" : "light"}`}</span>
+      </button>
+      {item("openSettings", "settings", "Settings", "settings")}
+    </nav>
+  );
+}
+
+type HistoryPanelProps = {
+  sessions: Session[];
+  sessionId: string;
+  pickSession: (id: string) => void;
+};
+
+export function HistoryPanel({ sessions, sessionId, pickSession }: HistoryPanelProps) {
+  return (
+    <aside className="history" aria-label="Chat history">
+      <div className="in">
+        <div className="head">
+          <h2>Your chats</h2>
+          <span className="eyebrow">{sessions.length} chats</span>
+        </div>
+        <SessionSearch sessions={sessions} pickSession={pickSession} />
+        <div className="convs">
+          {sessions.length === 0 && <div className="px-2 py-3 text-[13px] text-muted">No chats yet.</div>}
+          {sessions.length > 0 && <div className="eyebrow">Recent</div>}
+          {sessions.map((s) => {
+            const active = s.id === sessionId;
+            return (
+              <div key={s.id} className="history-entry">
+                <button
+                  type="button"
+                  onClick={() => pickSession(s.id)}
+                  aria-current={active ? "true" : undefined}
+                  className={cx("conv", active && "active")}
+                >
+                  <span className="conv-label">
+                    <span className="t">{s.title}</span>
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </aside>
   );
 }
 
-function MenuItem(props: {
-  icon: IconName;
-  label: string;
-  onClick: () => void;
-  danger?: boolean;
-  role?: "menuitem" | "menuitemcheckbox";
-  checked?: boolean;
-  children?: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role={props.role ?? "menuitem"}
-      aria-checked={props.checked}
-      onClick={props.onClick}
-      className={cx(
-        "flex w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 py-2 text-left hover:bg-soft",
-        props.danger && "text-err",
-      )}
-    >
-      <Icon name={props.icon} />
-      {props.label}
-      {props.children}
-    </button>
-  );
-}
-
-type HeaderProps = {
-  sessions: Session[];
-  pickSession: (id: string) => void;
-  title: string | null;
-  terminalOpen: boolean;
-  toggleTerminal: () => void;
-  showTerminal: boolean;
-};
-
-export function Header({ sessions, pickSession, title, terminalOpen, toggleTerminal, showTerminal }: HeaderProps) {
+export function SessionSearch({ sessions, pickSession }: { sessions: Session[]; pickSession: (id: string) => void }) {
+  const inputId = useId();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHitJSON[]>([]);
   const [error, setError] = useState("");
@@ -216,83 +151,132 @@ export function Header({ sessions, pickSession, title, terminalOpen, toggleTermi
   }, [q]);
 
   return (
-    <header className="relative z-10 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:px-6">
-      <div className="md:hidden">
-        <Logo size={30} />
-      </div>
-      <div className="relative min-w-0 max-w-[460px] flex-1">
-        <label htmlFor="q" className="sr-only">
-          Search all sessions
-        </label>
-        <span className="pointer-events-none absolute left-3 top-3 text-muted">
-          <Icon name="search" size={16} />
-        </span>
-        <input
-          id="q"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search all sessions"
-          className={cx(inputClass, "pl-9")}
-        />
-        {q && (
-          <Card className="absolute inset-x-0 top-[calc(100%+6px)] flex flex-col gap-0.5 p-1.5 shadow-lg">
-            {loading ? (
-              <div className="px-2.5 py-2 text-muted">Searching…</div>
-            ) : (
-              <>
-                {hits.map((h) => (
-                  <button
-                    key={`${h.session_id}-${h.message_id}`}
-                    type="button"
-                    onClick={() => {
-                      pickSession(h.session_id);
-                      setQuery("");
-                    }}
-                    className="block w-full rounded-lg border-0 bg-transparent px-2.5 py-2 text-left hover:bg-soft"
-                  >
-                    <div className="font-semibold">{sessions.find((s) => s.id === h.session_id)?.title ?? h.session_id}</div>
-                    <div className="text-xs text-muted">{h.snippet}</div>
-                  </button>
-                ))}
-                {hits.length === 0 && <div className="px-2.5 py-2 text-muted">{error || "No sessions match."}</div>}
-              </>
-            )}
-          </Card>
-        )}
-      </div>
-      {title && <h1 className="hidden text-base font-semibold md:block">{title}</h1>}
-      {showTerminal && (
-        <IconButton
-          icon="terminal"
-          label="Terminal"
-          className={cx("ml-auto max-md:hidden", terminalOpen && "border-accent text-accent")}
-          aria-pressed={terminalOpen}
-          onClick={toggleTerminal}
-        />
+    <div className="relative">
+      <label htmlFor={inputId} className="sr-only">
+        Search chats
+      </label>
+      <input
+        id={inputId}
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search chats"
+        autoComplete="off"
+        className="search"
+      />
+      {q && (
+        <div className="search-results">
+          {loading ? (
+            <div className="search-note">Searching…</div>
+          ) : (
+            <>
+              {hits.map((h) => (
+                <button
+                  key={`${h.session_id}-${h.message_id}`}
+                  type="button"
+                  className="search-opt"
+                  onClick={() => {
+                    pickSession(h.session_id);
+                    setQuery("");
+                  }}
+                >
+                  <span className="search-opt-title">{sessions.find((s) => s.id === h.session_id)?.title ?? h.session_id}</span>
+                  <span className="search-opt-snippet">{h.snippet}</span>
+                </button>
+              ))}
+              {hits.length === 0 && <div className="search-note">{error || "No chats match."}</div>}
+            </>
+          )}
+        </div>
       )}
-    </header>
+    </div>
   );
 }
 
-export function MobileNav({ page, setPage }: { page: Page; setPage: (p: Page) => void }) {
+type TopbarProps = {
+  title: string;
+  chat?: boolean;
+  onNavigate: (p: Page) => void;
+  onLogout: () => void;
+  onPalette: () => void;
+};
+
+export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarProps) {
+  const close = (e: MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.closest("details")?.removeAttribute("open");
+  };
   return (
-    <nav aria-label="Main" className="flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-      {mobileItems.map((n) => (
-        <button
-          key={n.page}
-          type="button"
-          aria-current={page === n.page}
-          onClick={() => setPage(n.page)}
-          className={cx(
-            "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 border-0 bg-transparent text-[11px]",
-            page === n.page ? "font-bold text-accent" : "text-muted",
-          )}
-        >
-          <Icon name={n.icon} size={22} />
-          {n.label}
-        </button>
-      ))}
-    </nav>
+    <div className="topbar">
+      <div className="title" id={chat ? "chatTitle" : undefined}>
+        {title}
+      </div>
+      <details className="chat-tools">
+        <summary className="icon-btn" aria-label="Chat tools" title="Chat tools">
+          <Icon name="more" size={20} />
+        </summary>
+        <div className="chat-tools-menu">
+          <button
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onPalette();
+            }}
+          >
+            Command palette <span className="topbar-kbd">Ctrl/⌘ K</span>
+          </button>
+          <hr className="menu-nav" />
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("brain");
+            }}
+          >
+            Brain and memory
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("network");
+            }}
+          >
+            Network and security
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("crons");
+            }}
+          >
+            Scheduled jobs
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("settings");
+            }}
+          >
+            Settings
+          </button>
+          <hr className="menu-nav" />
+          <button
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onLogout();
+            }}
+          >
+            Log out
+          </button>
+        </div>
+      </details>
+    </div>
   );
 }

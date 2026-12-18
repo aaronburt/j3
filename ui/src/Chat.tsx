@@ -1,9 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { listMessages, type ChatItem, type MessageJSON } from "./api";
-import { Icon } from "./icons";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ApiError,
+  getIntro,
+  getSettings,
+  listMessages,
+  updateSession,
+  uploadFile,
+  type ChatItem,
+  type MessageJSON,
+  type SessionJSON,
+  type SettingsJSON,
+  type UploadJSON,
+} from "./api";
+import { Icon, Jar } from "./icons";
+import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { applyToolOutput, toChatItems, toolItem, type ToolItem } from "./messages";
 import { Terminal } from "./Terminal";
-import { Card, IconButton, Pill, cx, inputClass } from "./ui";
+import { cx } from "./ui";
 import type { Socket } from "./ws";
 
 type Props = {
@@ -11,15 +24,21 @@ type Props = {
   session?: { provider: string; model: string };
   items: ChatItem[];
   setItems: (id: string, fn: (items: ChatItem[]) => ChatItem[]) => void;
+  onSessionPatched: (session: SessionJSON) => void;
   socket: Socket | null;
   connected: boolean;
   terminalOpen: boolean;
+  toggleTerminal: () => void;
   closeTerminal: () => void;
+  recentSessions: { id: string; title: string }[];
+  onPickSession: (id: string) => void;
 };
 
 type Totals = { tokensIn: number; tokensOut: number; cost: number };
+type IntroCopy = { title: string; highlight?: string };
 
 const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
+const CONTEXT_LIMIT = 128000;
 
 function approvalNote(tool: string): string {
   if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
@@ -59,7 +78,20 @@ function lastAssistantTokensIn(rows: MessageJSON[]): number {
   return 0;
 }
 
-export function Chat({ sessionId, session, items, setItems, socket, connected, terminalOpen, closeTerminal }: Props) {
+export function Chat({
+  sessionId,
+  session,
+  items,
+  setItems,
+  onSessionPatched,
+  socket,
+  connected,
+  terminalOpen,
+  toggleTerminal,
+  closeTerminal,
+  recentSessions,
+  onPickSession,
+}: Props) {
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -67,9 +99,71 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
   const [liveTotals, setLiveTotals] = useState<Totals>(noTotals);
   const [lastTokensIn, setLastTokensIn] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [loadedSession, setLoadedSession] = useState("");
+  const [customIntro, setCustomIntro] = useState<IntroCopy | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [settings, setSettings] = useState<SettingsJSON | null>(null);
+  const [pickModel, setPickModel] = useState("");
+  const [pickError, setPickError] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [attachments, setAttachments] = useState<UploadJSON[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [uploadError, setUploadError] = useState("");
+  const [dragging, setDragging] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const sessionRef = useRef(sessionId);
   const toolItems = useRef(new Map<string, ToolItem>());
   const wasConnected = useRef(connected);
+
+  useEffect(() => {
+    sessionRef.current = sessionId;
+    setPickerOpen(false);
+    setPickError("");
+    setAttachments([]);
+    setUploadError("");
+    setUploading(0);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !pickerRef.current?.contains(e.target)) setPickerOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickerOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    const frame = window.requestAnimationFrame(() => modelMenuRef.current?.querySelector<HTMLButtonElement>(".model-opt")?.focus());
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [pickerOpen]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [draft]);
+
+  useEffect(() => {
+    const block = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
+    window.addEventListener("dragover", block);
+    window.addEventListener("drop", block);
+    return () => {
+      window.removeEventListener("dragover", block);
+      window.removeEventListener("drop", block);
+    };
+  }, []);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -80,7 +174,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
     wasConnected.current = connected;
     if (previous === connected) return;
     setRunning(false);
-    setReloadKey((k) => k + 1);
+    if (connected) setReloadKey((k) => k + 1);
   }, [connected]);
 
   useEffect(() => {
@@ -90,6 +184,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
     setHistoryTotals(noTotals);
     setLiveTotals(noTotals);
     setLastTokensIn(0);
+    setLoadedSession("");
     if (!sessionId) return;
     let cancel = false;
     listMessages(sessionId).then(
@@ -98,15 +193,32 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
         setHistoryTotals(sumTotals(rows));
         setLastTokensIn(lastAssistantTokensIn(rows));
         setItems(sessionId, () => toChatItems(rows));
+        setLoadedSession(sessionId);
       },
-      () => {
-        if (!cancel) setItems(sessionId, () => []);
-      },
+      () => {},
     );
     return () => {
       cancel = true;
     };
   }, [sessionId, setItems, reloadKey]);
+
+  const introReady = Boolean(sessionId) && loadedSession === sessionId && items.length === 0;
+
+  useEffect(() => {
+    if (!introReady) return;
+    let cancel = false;
+    getIntro().then(
+      (intro) => {
+        if (cancel) return;
+        if (intro.enabled && intro.title) setCustomIntro({ title: intro.title, highlight: intro.highlight });
+        else setCustomIntro(null);
+      },
+      () => {},
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [introReady, sessionId]);
 
   useEffect(() => {
     if (!socket) return;
@@ -150,6 +262,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
             tool,
             note: approvalNote(tool),
             diff: event.text ?? "",
+            reason: event.reason,
             state: "pending",
             toolCallId: event.tool_call_id ?? "",
           };
@@ -163,6 +276,14 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
             cost: t.cost + (event.cost_usd ?? 0),
           }));
           setLastTokensIn(event.tokens_in ?? 0);
+          setItems(sessionId, (xs) => {
+            const idx = [...xs].reverse().findIndex((x) => x.type === "assistant");
+            if (idx < 0) return xs;
+            const i = xs.length - 1 - idx;
+            const item = xs[i];
+            if (item.type !== "assistant") return xs;
+            return [...xs.slice(0, i), { ...item, tokensIn: event.tokens_in, tokensOut: event.tokens_out, costUsd: event.cost_usd }, ...xs.slice(i + 1)];
+          });
           break;
         }
         case "turn_done":
@@ -180,12 +301,39 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
 
   const send = () => {
     const text = draft.trim();
-    if (!text || !sessionId || running || !socket || !connected) return;
+    if ((!text && attachments.length === 0) || !sessionId || running || uploading > 0 || !socket || !connected) return;
+    const attachmentNote =
+      attachments.length > 0 ? `Files uploaded to the workspace:\n${attachments.map((f) => `- ${f.path}`).join("\n")}\n\n` : "";
+    const prompt = attachmentNote + (text || "Please review the uploaded files.");
     setDraft("");
+    setAttachments([]);
+    setUploadError("");
     setError("");
     setRunning(true);
-    setItems(sessionId, (xs) => [...xs, { type: "user", text }]);
-    socket.send({ type: "prompt_send", session_id: sessionId, prompt: text });
+    setItems(sessionId, (xs) => [...xs, { type: "user", text: prompt }]);
+    socket.send({ type: "prompt_send", session_id: sessionId, prompt });
+  };
+
+  const uploadFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const target = sessionId;
+    setUploadError("");
+    setUploading((n) => n + files.length);
+    for (const file of files) {
+      try {
+        const uploaded = await uploadFile(file);
+        if (sessionRef.current !== target) continue;
+        setAttachments((prev) =>
+          prev.some((a) => a.path === uploaded.path) ? prev.map((a) => (a.path === uploaded.path ? uploaded : a)) : [...prev, uploaded],
+        );
+      } catch (err) {
+        if (sessionRef.current === target) {
+          setUploadError(err instanceof ApiError ? err.message : `Could not upload ${file.name}.`);
+        }
+      } finally {
+        setUploading((n) => Math.max(0, n - 1));
+      }
+    }
   };
 
   const totals = {
@@ -193,7 +341,7 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
     tokensOut: historyTotals.tokensOut + liveTotals.tokensOut,
     cost: historyTotals.cost + liveTotals.cost,
   };
-  const context = Math.min(100, Math.round((lastTokensIn / 128000) * 100));
+  const context = Math.min(100, Math.round((lastTokensIn / CONTEXT_LIMIT) * 100));
   const waiting = running && (items.length === 0 || items[items.length - 1].type === "user");
 
   const decide = (item: ChatItem, state: "approved" | "denied") => {
@@ -202,68 +350,390 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
     socket.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved" });
   };
 
+  const pendingApproval = items.find((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
+
+  useEffect(() => {
+    if (!pendingApproval) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key !== "Enter") return;
+      e.preventDefault();
+      decide(pendingApproval, "approved");
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  });
+
+  const togglePicker = () => {
+    if (pickerOpen) {
+      setPickerOpen(false);
+      return;
+    }
+    setPickModel(session?.model ?? "");
+    setPickError("");
+    setPickerOpen(true);
+    getSettings().then(setSettings, (err: unknown) => {
+      setPickError(err instanceof ApiError ? err.message : "Could not load providers.");
+    });
+  };
+
+  const applySessionModel = async () => {
+    const model = pickModel.trim();
+    if (!sessionId || !model || picking) return;
+    setPicking(true);
+    setPickError("");
+    try {
+      const updated = await updateSession(sessionId, { model });
+      onSessionPatched(updated);
+      setPickerOpen(false);
+    } catch (err) {
+      setPickError(err instanceof ApiError ? err.message : "Could not update session model.");
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const selectedProvider = settings?.providers.find((p) => p.name === session?.provider);
+  const modelOptions = Array.from(new Set([...(selectedProvider?.models ?? []), ...(session?.model ? [session.model] : [])]));
+  const hour = new Date().getHours();
+  const greeting =
+    hour >= 23 || hour < 5
+      ? { head: "Night shift, ", accent: "Jammy", tail: " reporting." }
+      : hour < 12
+        ? { head: "Good morning, what's ", accent: "next", tail: "?" }
+        : hour < 18
+          ? { head: "What are we ", accent: "building", tail: "?" }
+          : { head: "Evening — let's ", accent: "finish", tail: " up." };
+  const intro: IntroCopy = customIntro ?? {
+    title: greeting.head + greeting.accent + greeting.tail,
+    highlight: greeting.accent,
+  };
+  const introHighlight = intro.highlight && intro.highlight.length > 0 ? intro.title.indexOf(intro.highlight) : -1;
+  const starters = [
+    { icon: "💻", title: "Check my system", prompt: "What's using the most disk space in this workspace?" },
+    { icon: "😴", title: "Quiet tidy-up", prompt: "Help me pick one small thing to finish tonight, and leave the rest for tomorrow." },
+  ];
+  const rendered: ReactNode[] = [];
+  for (let i = 0; i < items.length; ) {
+    const item = items[i];
+    if (item.type === "user") {
+      rendered.push(
+        <div className="msg user" key={`user-${i}`}>
+          <div className="bubble">{item.text}</div>
+        </div>,
+      );
+      i++;
+      continue;
+    }
+    const turn: ChatItem[] = [];
+    let j = i;
+    while (j < items.length && items[j].type !== "user") {
+      turn.push(items[j]);
+      j++;
+    }
+    rendered.push(
+      <BotTurn
+        key={`bot-${i}`}
+        items={turn}
+        active={running && j === items.length}
+        last={j === items.length}
+        model={session?.model}
+        onDecide={decide}
+      />,
+    );
+    i = j;
+  }
+
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
-        <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4">
-          {items.map((item, i) => (
-            <Item key={i} item={item} onDecide={(s) => decide(item, s)} />
-          ))}
+      <div className="scroll">
+        <div className={cx("column", items.length === 0 && "is-empty")}>
+          {items.length === 0 && (
+            <section className="hello">
+              <div className="intro">
+                <h2>
+                  {introHighlight >= 0 && intro.highlight ? (
+                    <>
+                      {intro.title.slice(0, introHighlight)}
+                      <span className="grad-text">{intro.highlight}</span>
+                      {intro.title.slice(introHighlight + intro.highlight.length)}
+                    </>
+                  ) : (
+                    intro.title
+                  )}
+                </h2>
+              </div>
+              <div className="pedestal">
+                <Jar />
+              </div>
+              <div className="starters">
+                {starters.map((s) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    className="starter"
+                    onClick={() => {
+                      setDraft(s.prompt);
+                      window.requestAnimationFrame(() => inputRef.current?.focus());
+                    }}
+                  >
+                    <span className="ico">{s.icon}</span>
+                    <b>{s.title}</b>
+                    <span>{s.prompt}</span>
+                  </button>
+                ))}
+              </div>
+              {recentSessions.length > 0 && (
+                <div className="resume">
+                  <span className="eyebrow">Pick up where you left off</span>
+                  <div className="list">
+                    {recentSessions.map((s) => (
+                      <button key={s.id} type="button" onClick={() => onPickSession(s.id)}>
+                        {s.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+          {rendered}
           {waiting && (
-            <div className="whitespace-pre-wrap">
-              <span className="text-muted">…</span>
+            <div className="msg bot">
+              <Jar className="think" />
+              <div className="mbody">
+                <div className="typing" aria-label="Jammy is thinking">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              </div>
             </div>
           )}
-          {error && <div className="whitespace-pre-wrap text-err">{error}</div>}
+          {error && (
+            <div role="alert" className="err-card">
+              {error}
+            </div>
+          )}
           <div ref={end} />
         </div>
       </div>
 
       {terminalOpen && <Terminal socket={socket} onClose={closeTerminal} />}
 
-      <div className="border-t border-line bg-surface px-4 pb-4 pt-3 md:px-6">
-        <div className="mx-auto flex max-w-[820px] flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              className="inline-flex items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-1 font-mono text-xs font-semibold"
-            >
-              {session ? `${session.provider} / ${session.model}` : ""}
-              <Icon name="chevron" size={12} />
-            </button>
-            <div className="ml-auto flex items-center gap-2.5 text-xs text-muted">
-              <div role="img" aria-label={`Context ${context} percent used`} className="h-1.5 w-24 overflow-hidden rounded-full bg-line">
-                <div className="h-full bg-accent" style={{ width: `${context}%` }} />
+      <div className="composer-shell">
+        <div
+          ref={pickerRef}
+          className={cx("composer", running && "busy", dragging && "file-drop")}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) {
+              e.preventDefault();
+              setDragging(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+            if (!inside) setDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            const files = Array.from(e.dataTransfer.files ?? []);
+            if (files.length > 0) void uploadFiles(files);
+          }}
+        >
+          {pickerOpen && (
+            <div ref={modelMenuRef} className="model-menu" role="dialog" aria-label="Model and usage">
+              <div className="eyebrow">Model</div>
+              <div className="model-list" role="radiogroup" aria-label="Model">
+                {modelOptions.length === 0 && <p className="model-note">No models configured. Add models in Settings.</p>}
+                {modelOptions.map((model) => (
+                  <button
+                    key={model}
+                    type="button"
+                    role="radio"
+                    aria-checked={pickModel === model}
+                    className="model-opt"
+                    onClick={() => {
+                      setPickModel(model);
+                      setPickError("");
+                    }}
+                  >
+                    <span className="n">{model}</span>
+                    {pickModel === model && <Icon name="check" size={14} />}
+                  </button>
+                ))}
               </div>
-              <span>
-                {totals.tokensIn + totals.tokensOut} tokens · ${totals.cost.toFixed(4)}
-              </span>
+              {pickError && (
+                <p role="alert" className="model-note err">
+                  {pickError}
+                </p>
+              )}
+              <div className="model-usage">
+                <div className="model-usage-head">
+                  <span className="eyebrow">Usage</span>
+                  <b>{context}%</b>
+                </div>
+                <div className="model-usage-bar" aria-hidden="true">
+                  <i style={{ width: `${Math.max(context, lastTokensIn > 0 ? 2 : 0)}%` }} />
+                </div>
+                <dl className="model-usage-rows">
+                  <div>
+                    <dt>Context tokens</dt>
+                    <dd>
+                      {lastTokensIn.toLocaleString()} / {CONTEXT_LIMIT.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Session tokens</dt>
+                    <dd>{(totals.tokensIn + totals.tokensOut).toLocaleString()}</dd>
+                  </div>
+                  <div>
+                    <dt>Cost</dt>
+                    <dd>${totals.cost.toFixed(4)}</dd>
+                  </div>
+                </dl>
+              </div>
+              <div className="model-actions">
+                <button type="button" className="btn" disabled={picking} onClick={() => setPickerOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={picking || !pickModel.trim() || modelOptions.length === 0}
+                  onClick={() => void applySessionModel()}
+                >
+                  {picking ? "Saving…" : "Apply"}
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <label htmlFor="msg" className="sr-only">
-              Message Jammy
-            </label>
+          )}
+          <div className="inner">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                if (files.length > 0) void uploadFiles(files);
+              }}
+            />
+            {(attachments.length > 0 || uploading > 0) && (
+              <div className="refs">
+                {attachments.map((file) => (
+                  <span className="ref" key={file.path}>
+                    <i>
+                      <Icon name="attach" size={12} />
+                    </i>
+                    <b>{file.name}</b>
+                    <button
+                      type="button"
+                      className="x"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => setAttachments((prev) => prev.filter((x) => x.path !== file.path))}
+                    >
+                      <Icon name="x" size={12} />
+                    </button>
+                  </span>
+                ))}
+                {uploading > 0 && (
+                  <span className="ref loading">
+                    <b>Uploading…</b>
+                  </span>
+                )}
+              </div>
+            )}
+            {uploadError && (
+              <div role="alert" className="file-status">
+                {uploadError}
+              </div>
+            )}
             <textarea
+              ref={inputRef}
               id="msg"
               rows={1}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
                   e.preventDefault();
                   send();
                 }
               }}
-              placeholder="Message Jammy"
-              className={cx(inputClass, "h-11 min-h-11 flex-1 resize-none")}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData.files ?? []);
+                if (files.length > 0) {
+                  e.preventDefault();
+                  void uploadFiles(files);
+                }
+              }}
+              placeholder="Ask Jammy anything, or type / for commands"
+              aria-label="Message Jammy"
             />
-            {running ? (
-              <IconButton icon="stop" label="Stop" tone="danger" size={44} onClick={() => socket?.send({ type: "turn_cancel" })} />
-            ) : (
-              <IconButton icon="send" label="Send" tone="primary" size={44} onClick={send} />
-            )}
+            <div className="bar">
+              <button
+                type="button"
+                className="icon-btn attach-file"
+                aria-label="Attach files"
+                title="Attach files"
+                disabled={uploading > 0 || running || !sessionId}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Icon name="attach" size={20} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn attach-file"
+                aria-label="Terminal"
+                title="Terminal"
+                aria-pressed={terminalOpen}
+                onClick={toggleTerminal}
+              >
+                <Icon name="terminal" size={20} />
+              </button>
+              <div className="composer-controls">
+                <div className="moods">
+                  <button
+                    type="button"
+                    className="mood-model named"
+                    aria-haspopup="dialog"
+                    aria-expanded={pickerOpen}
+                    onClick={togglePicker}
+                    title="Model and usage"
+                  >
+                    <span className="mood-icon">
+                      <Icon name="auto" size={14} />
+                    </span>
+                    <span className="mood-label">{session ? session.model : "Model"}</span>
+                  </button>
+                </div>
+              </div>
+              {running ? (
+                <button
+                  type="button"
+                  className="icon-btn stop-reply"
+                  aria-label="Stop"
+                  title="Stop"
+                  onClick={() => socket?.send({ type: "turn_cancel" })}
+                >
+                  <Icon name="stop" size={16} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="send"
+                  aria-label="Send"
+                  title="Send"
+                  disabled={(!draft.trim() && attachments.length === 0) || uploading > 0 || !sessionId || !socket || !connected}
+                  onClick={send}
+                >
+                  <Icon name="arrowUp" size={20} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -271,83 +741,287 @@ export function Chat({ sessionId, session, items, setItems, socket, connected, t
   );
 }
 
-function Item({ item, onDecide }: { item: ChatItem; onDecide: (s: "approved" | "denied") => void }) {
-  if (item.type === "user") {
-    return (
-      <div className="max-w-[86%] self-end rounded-2xl rounded-br-sm bg-accent px-4 py-2.5 text-on md:max-w-[80%]">{item.text}</div>
-    );
+function toolRisk(tool: string, diff: string): { label: string; cls: string } {
+  if (tool === "shell_exec") {
+    if (/(^|[;&|]\s*)(rm\s+-rf|sudo|mkfs|dd\s+if=|shutdown|reboot)/i.test(diff)) return { label: "High risk", cls: "risk-high" };
+    return { label: "Shell", cls: "risk-medium" };
   }
-  if (item.type === "assistant") {
-    return <div className="whitespace-pre-wrap">{item.text || <span className="text-muted">…</span>}</div>;
+  if (tool === "web_fetch") return { label: "Network", cls: "risk-check" };
+  if (tool === "file_write" || tool === "file_patch" || tool.startsWith("memory_") || tool === "skill_save") {
+    return { label: "Write", cls: "risk-medium" };
   }
-  if (item.type === "tool") {
-    return <ToolCard item={item} />;
-  }
+  return { label: "Review", cls: "risk-low" };
+}
+
+function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { type: "approval" }>; onDecide: (s: "approved" | "denied") => void }) {
+  const label =
+    item.state === "approved" ? "Approved" : item.state === "denied" ? "Denied" : item.state === "cancelled" ? "Approval cancelled" : "Approval needed";
+  const risk = toolRisk(item.tool, item.diff);
   return (
-    <Card className="flex flex-col gap-2.5 border-accent-2 p-3.5">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <Pill className={item.state === "cancelled" ? "text-muted" : "text-warn"}>
-          {item.state === "cancelled" ? "approval cancelled" : "approval needed"}
-        </Pill>
-        <span className="font-mono font-semibold">{item.tool}</span>
-        <span className="text-xs text-muted md:ml-auto">{item.note}</span>
+    <div className="approval-card">
+      <div className="row">
+        <span className="eyebrow">{label}</span>
+        <span className={cx("risk", risk.cls)}>{risk.label}</span>
       </div>
-      <div className="whitespace-pre-wrap break-words rounded-lg bg-code px-3 py-2.5 font-mono text-[12.5px] text-codefg">{item.diff}</div>
+      <h3>{item.tool}</h3>
+      <p>{item.note}</p>
+      {item.reason && (
+        <p className="approval-reason">
+          <b>Classifier:</b> {item.reason}
+        </p>
+      )}
+      <pre>{item.diff}</pre>
       {item.state === "pending" && (
-        <div className="flex gap-2">
-          <IconButton icon="check" label="Approve" tone="primary" wide className="flex-1 md:w-10 md:flex-none" onClick={() => onDecide("approved")} />
-          <IconButton icon="x" label="Deny" tone="danger" wide className="flex-1 md:w-10 md:flex-none" onClick={() => onDecide("denied")} />
+        <div className="row">
+          <button type="button" className="btn primary" title="Approve (Ctrl/⌘+Enter)" onClick={() => onDecide("approved")}>
+            Approve
+          </button>
+          <button type="button" className="btn danger" onClick={() => onDecide("denied")}>
+            Deny
+          </button>
+          <span className="eyebrow ml-auto">Ctrl/⌘+Enter to approve</span>
         </div>
       )}
       {item.state === "approved" && <div className="font-semibold text-ok">Approved</div>}
       {item.state === "denied" && <div className="font-semibold text-err">Denied · the agent was told "Denied by user"</div>}
       {item.state === "cancelled" && <div className="font-semibold text-muted">Cancelled · this approval is no longer active</div>}
-    </Card>
+    </div>
   );
 }
 
-function ToolCard({ item }: { item: Extract<ChatItem, { type: "tool" }> }) {
-  const [open, setOpen] = useState(item.kind !== "search");
+function ToolGroup({ items, active, onDecide }: { items: ChatItem[]; active: boolean; onDecide: (item: ChatItem, s: "approved" | "denied") => void }) {
+  const pending = items.some((x) => x.type === "approval" && x.state === "pending");
+  const [open, setOpen] = useState(active || pending);
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  const started = useRef(active ? performance.now() : 0);
+  const toggled = useRef(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (active) {
+      started.current = performance.now();
+      setElapsed(null);
+      setOpen(true);
+      return;
+    }
+    if (started.current > 0) {
+      const ms = performance.now() - started.current;
+      started.current = 0;
+      setElapsed(ms);
+      if (!toggled.current) setOpen(false);
+    }
+  }, [active]);
+  useEffect(() => {
+    if (pending) setOpen(true);
+  }, [pending]);
+  const toolItems = items.filter((x): x is Extract<ChatItem, { type: "tool" }> => x.type === "tool");
+  const names = Array.from(new Set(toolItems.map((x) => x.name)));
+  const what = names.length === 0 ? "" : names.length <= 2 ? names.join(", ") : `${toolItems.length} ${toolItems.length === 1 ? "tool" : "tools"}`;
+  const label = pending ? "Waiting for approval" : active ? `Running ${what || "tool"}…` : `Used ${what || "tools"}`;
+  const lastToolIndex = items.reduce((last, item, idx) => (item.type === "tool" ? idx : last), -1);
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface">
+    <>
       <button
+        ref={buttonRef}
         type="button"
+        className={cx("tools", open && "open", active && "running")}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex min-h-11 w-full items-center gap-2.5 border-0 bg-transparent px-3.5 py-2 text-left"
+        title={names.length > 2 ? names.join(", ") : undefined}
+        onClick={() => {
+          const next = !open;
+          toggled.current = true;
+          setOpen(next);
+          if (next) window.requestAnimationFrame(() => buttonRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+        }}
       >
-        <Pill>{item.name}</Pill>
-        <span className={cx("min-w-0 flex-1 truncate font-semibold", item.kind !== "search" && "font-mono")}>{item.arg}</span>
-        <span className={cx("hidden text-xs sm:inline", item.ok ? "font-semibold text-ok" : "text-muted")}>{item.summary}</span>
-        <Icon name="chevron" size={14} />
+        <Icon name="chevronRight" size={14} className="chev" />
+        {active && !pending && <span className="ring" aria-hidden="true" />}
+        <span className="sum">{label}</span>
+        {elapsed !== null && <span className="dur">{elapsed < 100 ? "<0.1s" : `${(elapsed / 1000).toFixed(1)}s`}</span>}
       </button>
-      {open && item.kind === "search" && (
-        <div className="flex flex-col gap-2.5 border-t border-line bg-panel px-3.5 py-3">
-          {(item.results ?? []).map((result, i) => (
-            <div key={i}>
-              <div className="font-semibold text-accent">{result.title}</div>
-              <div className="font-mono text-xs text-muted">{result.url}</div>
-              <div className="text-[13px]">{result.snippet}</div>
-            </div>
-          ))}
-        </div>
-      )}
-      {open && item.kind === "fetch" && (
-        <div className="border-t border-line bg-panel px-3.5 py-3 text-[13px]">
-          <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted">Extracted text · untrusted content</div>
-          <div>{item.body[0]}</div>
-          <div className="mt-2 font-mono text-xs text-muted">{item.body[1]}</div>
-        </div>
-      )}
-      {open && item.kind === "shell" && (
-        <div className="bg-code px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-codefg">
-          {item.body.map((line, i) => (
-            <div key={i} className={i === 0 ? "text-muted" : line.startsWith("…") ? "mt-1.5 text-accent-2" : undefined}>
-              {line}
-            </div>
-          ))}
-        </div>
-      )}
+      <div className="calls">
+        {items.map((item, idx) => {
+          if (item.type === "approval") return <ApprovalCard key={idx} item={item} onDecide={(s) => onDecide(item, s)} />;
+          if (item.type === "tool") return <ToolCard key={idx} item={item} running={active && !pending && idx === lastToolIndex} />;
+          return null;
+        })}
+      </div>
+    </>
+  );
+}
+
+function BotTurn({
+  items,
+  active,
+  last,
+  model,
+  onDecide,
+}: {
+  items: ChatItem[];
+  active: boolean;
+  last: boolean;
+  model?: string;
+  onDecide: (item: ChatItem, s: "approved" | "denied") => void;
+}) {
+  const [showMeta, setShowMeta] = useState(false);
+  const lastItem = items[items.length - 1];
+  const streamingIndex = active && lastItem?.type === "assistant" ? items.length - 1 : -1;
+  const assistantItems = items.filter((x): x is Extract<ChatItem, { type: "assistant" }> => x.type === "assistant" && x.text !== "");
+  const copyValue = assistantItems.map((x) => x.text).join("\n\n");
+  let tokensIn = 0;
+  let tokensOut = 0;
+  let cost = 0;
+  let hasStats = false;
+  for (const item of items) {
+    if (item.type !== "assistant") continue;
+    if (item.tokensIn !== undefined || item.tokensOut !== undefined) hasStats = true;
+    tokensIn += item.tokensIn ?? 0;
+    tokensOut += item.tokensOut ?? 0;
+    cost += item.costUsd ?? 0;
+  }
+  const statLabel = `${tokensIn + tokensOut} tokens · $${cost.toFixed(4)}`;
+  const pending = items.some((x) => x.type === "approval" && x.state === "pending");
+  const jarClass = active ? (pending ? "think" : lastItem?.type === "assistant" ? "write" : "tool") : "";
+  const body: ReactNode[] = [];
+  for (let i = 0; i < items.length; ) {
+    const item = items[i];
+    if (item.type === "tool" || item.type === "approval") {
+      const group: ChatItem[] = [];
+      let j = i;
+      while (j < items.length && (items[j].type === "tool" || items[j].type === "approval")) {
+        group.push(items[j]);
+        j++;
+      }
+      body.push(<ToolGroup key={`tools-${i}`} items={group} active={active && j === items.length} onDecide={onDecide} />);
+      i = j;
+      continue;
+    }
+    if (item.type === "assistant") {
+      const streaming = i === streamingIndex;
+      body.push(
+        <div className="parts" key={`text-${i}`}>
+          <Markdown text={item.text} />
+          {streaming && <span className="stream-caret" aria-hidden="true" />}
+        </div>,
+      );
+    }
+    i++;
+  }
+  if (assistantItems.length > 0 || hasStats) {
+    body.push(
+      <div className={cx("foot", showMeta && "show-meta")} key="foot">
+        <CopyButton text={copyValue} />
+        {model && <span className="by">{model}</span>}
+        {hasStats && (
+          <>
+            <button
+              type="button"
+              className="meta-toggle"
+              aria-expanded={showMeta}
+              aria-label="Message details"
+              onClick={() => setShowMeta((v) => !v)}
+            >
+              {showMeta ? "Hide" : "Details"}
+            </button>
+            <span className="stats">{statLabel}</span>
+          </>
+        )}
+      </div>,
+    );
+  }
+  return (
+    <div className={cx("msg bot", last && "last")}>
+      <Jar className={jarClass} />
+      <div className="mbody">{body}</div>
+    </div>
+  );
+}
+
+function stripExitMarker(lines: string[]): string[] {
+  const out = lines.filter((line) => !/^\[exit -?\d+\]$/.test(line.trim()));
+  while (out.length > 0 && out[out.length - 1] === "") out.pop();
+  return out;
+}
+
+function toolCommand(item: ToolItem): string {
+  if (item.name === "shell_exec") return item.arg || "(empty command)";
+  if (item.kind === "search") return `web_search ${JSON.stringify(item.arg)}`;
+  if (item.kind === "fetch") return `web_fetch ${item.arg}`;
+  return item.arg ? `${item.name} ${item.arg}` : item.name;
+}
+
+function toolStatus(item: ToolItem): string {
+  if (!item.summary || item.summary.length > 24) return "";
+  if (item.kind === "shell" && !/^\[exit -?\d+\]$/.test(item.summary)) return "";
+  return item.summary;
+}
+
+function terminalOutput(item: ToolItem): string {
+  if (item.kind === "search") {
+    return (item.results ?? []).map((result, i) => `${i + 1}. ${result.title}\n   ${result.url}\n   ${result.snippet}`).join("\n");
+  }
+  if (item.kind === "fetch") {
+    return [item.body[0] ?? "", item.body[1] ? `source: ${item.body[1]}` : ""].filter(Boolean).join("\n");
+  }
+  return stripExitMarker(item.body).join("\n");
+}
+
+function ToolCard({ item, running }: { item: ToolItem; running?: boolean }) {
+  const { label, copy } = useCopyFeedback();
+  const command = toolCommand(item);
+  const status = toolStatus(item);
+  const output = terminalOutput(item);
+  const transcript = output ? `$ ${command}\n${output}` : item.summary ? `$ ${command}\n${item.summary}` : `$ ${command}`;
+  const results = item.results ?? [];
+  const fetched = item.body[0] ?? "";
+  const source = item.body[1] ?? "";
+  return (
+    <div className={cx("codeblock tool-term", item.ok === false && "failed")}>
+      <div className="bar">
+        <i />
+        <i />
+        <span className="file">{item.name}</span>
+        {status && <span className={cx("term-status", item.ok === true && "ok", item.ok === false && "failed")}>{status}</span>}
+        <button type="button" title="Copy command and output" aria-label="Copy command and output" onClick={() => void copy(transcript)}>
+          {label}
+        </button>
+      </div>
+      <pre><code>
+        <span className="term-cmd"><span className="term-prompt">$</span> {command}</span>
+        {item.kind === "search" ? (
+          results.length > 0 ? (
+            <>
+              {results.map((result, i) => (
+                <span className="term-result" key={i}>
+                  <span className="term-result-head">
+                    <span className="term-index">{i + 1}.</span> {result.title}
+                  </span>
+                  <span className="term-result-url">{result.url}</span>
+                  <span className="term-result-snippet">{result.snippet}</span>
+                </span>
+              ))}
+              {running && <span className="term-cursor" aria-hidden="true" />}
+            </>
+          ) : running ? (
+            <span className="term-cursor" aria-hidden="true" />
+          ) : (
+            <span className="term-muted">{item.summary || "no results"}</span>
+          )
+        ) : item.kind === "fetch" ? (
+          <>
+            {fetched && <span className="term-note"># extracted text · untrusted content</span>}
+            {fetched && <span className="term-output">{fetched}</span>}
+            {source && <span className="term-source">source: {source}</span>}
+            {running && <span className="term-cursor" aria-hidden="true" />}
+            {!fetched && !running && <span className="term-muted">{item.summary || "(no text)"}</span>}
+          </>
+        ) : (
+          <>
+            {output && <span className="term-output">{output}</span>}
+            {running && <span className="term-cursor" aria-hidden="true" />}
+            {!output && !running && <span className="term-muted">(no output)</span>}
+          </>
+        )}
+      </code></pre>
     </div>
   );
 }

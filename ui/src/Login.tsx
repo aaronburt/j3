@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, login } from "./api";
-import { Icon, Logo } from "./icons";
-import { cx, inputClass } from "./ui";
+import { Jar } from "./icons";
 
 export function Login({ onLogin }: { onLogin: () => void }) {
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    document.body.classList.add("login-page");
+    return () => document.body.classList.remove("login-page");
+  }, []);
 
   const submit = async () => {
     const value = token.trim();
@@ -24,44 +28,48 @@ export function Login({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <div className="flex h-full items-center justify-center p-4">
-      <form
-        className="flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-line bg-surface p-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <div className="flex items-center gap-2.5">
-          <Logo size={40} />
-          <h1 className="text-xl font-bold">Jammy</h1>
+    <>
+      <div className="aura" aria-hidden="true">
+        <i />
+        <i />
+      </div>
+      <main className="login">
+        <div className="login-jar">
+          <Jar />
         </div>
-        <label htmlFor="token" className="text-[11px] font-bold uppercase tracking-wider text-muted">
-          Access token
-        </label>
-        <input
-          id="token"
-          type="password"
-          autoFocus
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          className={cx(inputClass, "font-mono")}
-        />
-        {error && (
-          <div role="alert" className="text-[13px] text-err">
-            {error}
-          </div>
-        )}
-        <button
-          type="submit"
-          disabled={pending}
-          aria-label="Log in"
-          title="Log in"
-          className="flex h-11 items-center justify-center rounded-[10px] bg-accent font-semibold text-on"
+        <h1 className="login-title">
+          Hi, I'm <span className="grad-text">Jammy</span>.
+        </h1>
+        <form
+          className="login-card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
         >
-          <Icon name="logout" />
-        </button>
-      </form>
-    </div>
+          <p className="login-lead">Enter your access token to pick up where you left off.</p>
+          <div className="field">
+            <label htmlFor="token">Access token</label>
+            <input
+              id="token"
+              type="password"
+              autoFocus
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              autoComplete="current-password"
+              aria-describedby="loginError"
+            />
+          </div>
+          {error && (
+            <p className="login-error" id="loginError" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn primary" type="submit" disabled={pending}>
+            Sign in
+          </button>
+        </form>
+      </main>
+    </>
   );
 }

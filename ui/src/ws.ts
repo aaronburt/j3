@@ -1,6 +1,7 @@
 type EventFields = {
   session_id?: string;
   text?: string;
+  reason?: string;
   tool_call_id?: string;
   id?: string;
   data?: string;
@@ -53,7 +54,7 @@ const eventTypes = new Set<string>([
   "pty_exit",
 ]);
 
-const stringFields = ["session_id", "text", "tool_call_id", "id", "data", "name", "arguments"];
+const stringFields = ["session_id", "text", "reason", "tool_call_id", "id", "data", "name", "arguments"];
 const numberFields = ["tokens_in", "tokens_out", "cost_usd"];
 
 function isServerEvent(value: unknown): value is ServerEvent {

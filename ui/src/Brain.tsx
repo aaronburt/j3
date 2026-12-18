@@ -213,10 +213,10 @@ export function Brain() {
   const bar = over ? "bg-err" : near ? "bg-warn" : "bg-ok";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-4 md:p-6">
+    <div className="flex min-h-0 flex-1 flex-wrap content-start gap-5 overflow-auto p-3 sm:p-4 md:p-6">
       {error && !editor && <div className="basis-full text-[13px] text-err">{error}</div>}
-      <Card className="flex flex-1 basis-[340px] flex-col gap-2.5 p-4">
-        <div className="flex items-center gap-2.5">
+      <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[340px]">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="font-bold">SOUL.md</div>
           <Pill>read-only to the agent</Pill>
         </div>
@@ -227,8 +227,8 @@ export function Brain() {
           {saved === "soul" && <Pill>Saved</Pill>}
         </div>
       </Card>
-      <Card className="flex flex-1 basis-[340px] flex-col gap-2.5 p-4">
-        <div className="flex items-center gap-2.5">
+      <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[340px]">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="font-bold">MEMORY.md</div>
           <Pill className={cx("ml-auto bg-line", tone)}>{(bytes / 1024).toFixed(1)} KB of {cap / 1024} KB</Pill>
         </div>

@@ -8,7 +8,7 @@ export type SearchResult = { title: string; url: string; snippet: string };
 
 export type ChatItem =
   | { type: "user"; text: string }
-  | { type: "assistant"; text: string }
+  | { type: "assistant"; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
   | {
       type: "tool";
       kind: ToolKind;
@@ -19,7 +19,15 @@ export type ChatItem =
       results?: SearchResult[];
       ok?: boolean;
     }
-  | { type: "approval"; tool: string; note: string; diff: string; state: "pending" | "approved" | "denied" | "cancelled"; toolCallId: string };
+  | {
+      type: "approval";
+      tool: string;
+      note: string;
+      diff: string;
+      reason?: string;
+      state: "pending" | "approved" | "denied" | "cancelled";
+      toolCallId: string;
+    };
 
 export type AllowEntry = { domain: string; added_by: string };
 export type AuditEntry = { id: number; method: string; domain: string; allowed: boolean; source: string; created_at: string };
@@ -47,7 +55,7 @@ export type CronInput = {
   max_steps: number;
   enabled: boolean;
 };
-export type Policy = "auto" | "ask" | "deny";
+export type Policy = "auto" | "smart" | "ask" | "deny";
 export type Provider = { name: string; key: string; state: string };
 export type Container = { name: string; role: string; mem: string };
 export type Skill = { name: string; description: string };
@@ -83,6 +91,8 @@ export type SearchHitJSON = {
   snippet: string;
 };
 
+export type ProviderPreset = { id: string; label: string; base_url?: string };
+
 export type ProviderJSON = {
   name: string;
   configured: boolean;
@@ -96,6 +106,7 @@ export type SettingsJSON = {
   default_model: string;
   fallbacks: string[];
   max_steps: number;
+  custom_introductions: boolean;
   approvals: Record<string, Policy>;
   providers: ProviderJSON[];
 };
@@ -105,7 +116,14 @@ export type SettingsUpdate = {
   default_model?: string;
   fallbacks?: string[];
   max_steps?: number;
+  custom_introductions?: boolean;
   approvals?: Record<string, Policy>;
+};
+
+export type IntroJSON = {
+  enabled: boolean;
+  title?: string;
+  highlight?: string;
 };
 
 export type ProviderUpdate = {
@@ -189,8 +207,14 @@ export async function createSession(): Promise<SessionJSON> {
   return request<SessionJSON>("POST", "/api/sessions");
 }
 
+export type SessionUpdate = { title?: string; provider?: string; model?: string };
+
 export async function renameSession(id: string, title: string): Promise<SessionJSON> {
   return request<SessionJSON>("PATCH", `/api/sessions/${encodeURIComponent(id)}`, { title });
+}
+
+export async function updateSession(id: string, patch: SessionUpdate): Promise<SessionJSON> {
+  return request<SessionJSON>("PATCH", `/api/sessions/${encodeURIComponent(id)}`, patch);
 }
 
 export async function deleteSession(id: string): Promise<void> {
@@ -207,6 +231,14 @@ export async function search(q: string): Promise<SearchHitJSON[]> {
 
 export async function getSettings(): Promise<SettingsJSON> {
   return request<SettingsJSON>("GET", "/api/settings");
+}
+
+export async function getIntro(): Promise<IntroJSON> {
+  return request<IntroJSON>("GET", "/api/intro");
+}
+
+export async function listProviderPresets(): Promise<ProviderPreset[]> {
+  return request<ProviderPreset[]>("GET", "/api/provider-presets");
 }
 
 export async function putSettings(partial: SettingsUpdate): Promise<SettingsJSON> {
@@ -239,6 +271,30 @@ export async function removeAllow(domain: string): Promise<void> {
 
 export async function listAudit(limit = 100): Promise<AuditEntry[]> {
   return request<AuditEntry[]>("GET", `/api/egress/audit?limit=${limit}`);
+}
+
+export type UploadJSON = {
+  name: string;
+  path: string;
+  size: number;
+  content_type?: string;
+};
+
+export async function uploadFile(file: File): Promise<UploadJSON> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const res = await fetch("/api/uploads", {
+    method: "POST",
+    credentials: "same-origin",
+    body: form,
+  });
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("jammy:unauthorized"));
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, await errorMessage(res));
+  }
+  return (await res.json()) as UploadJSON;
 }
 
 export async function getSoul(): Promise<{ content: string }> {

@@ -84,7 +84,7 @@ export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: 
     let lastRows = 0;
 
     const sendResize = (force: boolean) => {
-      if (!socket || term.cols < 1 || term.rows < 1) return;
+      if (!active || !socket || socket.status !== "open" || term.cols < 1 || term.rows < 1) return;
       if (!force && term.cols === lastCols && term.rows === lastRows) return;
       lastCols = term.cols;
       lastRows = term.rows;
@@ -165,7 +165,7 @@ export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: 
 
   return (
     <section aria-label="Terminal" className="border-t border-line bg-[var(--dock)] text-[var(--dock-fg)]">
-      <div className="flex items-center gap-2.5 px-4 py-1.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-1.5 text-xs">
         <span className="font-mono">/pty/main</span>
         <span className={cx(status === "error" ? "text-err" : "opacity-70")}>{statusLabels[status]}</span>
         {error && <span className="min-w-0 truncate text-err">{error}</span>}
@@ -182,7 +182,7 @@ export function Terminal({ socket, onClose }: { socket: Socket | null; onClose: 
           <IconButton icon="x" label="Close terminal" className="border-transparent bg-transparent" onClick={onClose} />
         </div>
       </div>
-      <div ref={host} className="h-64 px-4 pb-3.5 pt-1" />
+      <div ref={host} className="h-48 px-4 pb-3.5 pt-1 sm:h-64" />
     </section>
   );
 }
