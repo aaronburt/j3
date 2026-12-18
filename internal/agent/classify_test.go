@@ -213,3 +213,37 @@ func TestParseClassifierReply(t *testing.T) {
 		}
 	}
 }
+
+func TestSafeShellCommandRejectsLSBypass(t *testing.T) {
+	if !safeShellCommand("ls -la src") {
+		t.Fatal("expected relative ls to be safe")
+	}
+	for _, cmd := range []string{`ls "/etc"`, `ls '/root'`, `ls symlink/..`, `ls /etc`, `ls ../secret`} {
+		if safeShellCommand(cmd) {
+			t.Errorf("expected %q to be rejected by safeShellCommand", cmd)
+		}
+	}
+}
+
+func TestModelClassifyRejectsOversizedArgs(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{
+		{Text: `{"decision":"approve","reason":"should not be called"}`},
+	}}
+	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"file_write": "smart"}}
+	a, _ := approvalAgent(t, script, rc)
+	sess, err := a.Store.GetSession(context.Background(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := `{"path":"/workspace/a.txt","content":"` + strings.Repeat("x", classifierMaxArgs+100) + `"}`
+	decision, _, err := a.modelClassify(context.Background(), sess, nil, llm.ToolCall{Name: "file_write", Arguments: big})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision != "ask" {
+		t.Fatalf("got decision %q want ask", decision)
+	}
+	if len(script.calls) != 0 {
+		t.Fatalf("classifier LLM should not be called for oversized args, got %d calls", len(script.calls))
+	}
+}

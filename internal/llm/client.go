@@ -237,7 +237,9 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 		return Turn{}, err
 	}
 	defer release()
-	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	bctx := schemas.NewBifrostContext(streamCtx, schemas.NoDeadline)
 	stream, berr := b.ChatCompletionStreamRequest(bctx, req)
 	if berr != nil {
 		return Turn{}, bifrostError(berr)
@@ -250,7 +252,11 @@ func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []
 	calls := map[uint16]*ToolCall{}
 	for chunk := range stream {
 		if chunk.BifrostError != nil {
-			return Turn{}, bifrostError(chunk.BifrostError)
+			err := bifrostError(chunk.BifrostError)
+			cancelStream()
+			for range stream {
+			}
+			return Turn{}, err
 		}
 		resp := chunk.BifrostChatResponse
 		if resp == nil {

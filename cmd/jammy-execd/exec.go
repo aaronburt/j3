@@ -23,6 +23,7 @@ import (
 const (
 	outputDir      = "/tmp/jammy-outputs"
 	maxStreamBytes = 1 << 20
+	maxLogBytes    = 32 << 20
 	readBufBytes   = 32 << 10
 	defaultCwd     = "/workspace"
 )
@@ -32,6 +33,7 @@ type execStream struct {
 	enc     *json.Encoder
 	flusher http.Flusher
 	log     *os.File
+	logged  int64
 	sent    int
 	dropped bool
 }
@@ -39,7 +41,12 @@ type execStream struct {
 func (s *execStream) emit(stream string, p []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.log.Write(p)
+	if s.logged < maxLogBytes {
+		roomLog := int(min(int64(len(p)), maxLogBytes-s.logged))
+		if n, _ := s.log.Write(p[:roomLog]); n > 0 {
+			s.logged += int64(n)
+		}
+	}
 	if s.sent >= maxStreamBytes {
 		s.dropped = true
 		return
@@ -88,12 +95,12 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 		cwd = defaultCwd
 	}
 
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+	if err := os.MkdirAll(outputDir, 0o700); err != nil {
 		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
 		return
 	}
 	id := newExecID()
-	logFile, err := os.Create(filepath.Join(outputDir, id+".log"))
+	logFile, err := os.OpenFile(filepath.Join(outputDir, id+".log"), os.O_CREATE|os.O_WRONLY|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
 		return
@@ -114,10 +121,14 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 
 	cmd := exec.Command("bash", "-lc", req.Command)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), "JAMMY_EXEC_ID="+id)
+	env := os.Environ()
 	for k, v := range req.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+		if k == "JAMMY_EXEC_ID" {
+			continue
+		}
+		env = append(env, k+"="+v)
 	}
+	cmd.Env = append(env, "JAMMY_EXEC_ID="+id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -155,17 +166,28 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 	go pump(ipc.StreamStdout, stdout)
 	go pump(ipc.StreamStderr, stderr)
 
-	done := make(chan struct{})
+	var (
+		reapMu sync.Mutex
+		reaped bool
+		done   = make(chan struct{})
+	)
 	go func() {
 		select {
 		case <-ctx.Done():
-			killExec(pgid, id)
+			reapMu.Lock()
+			if !reaped {
+				killExec(pgid, id)
+			}
+			reapMu.Unlock()
 		case <-done:
 		}
 	}()
 
 	readers.Wait()
+	reapMu.Lock()
 	waitErr := cmd.Wait()
+	reaped = true
+	reapMu.Unlock()
 	close(done)
 
 	if ctx.Err() != nil {

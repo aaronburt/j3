@@ -101,6 +101,8 @@ func TestDefaultInternalCIDR(t *testing.T) {
 		{"172.31.0.9:54321", http.StatusForbidden},
 		{"172.32.0.2:1234", http.StatusNoContent},
 		{"10.0.0.5:1234", http.StatusNoContent},
+		{"invalid", http.StatusForbidden},
+		{"", http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
@@ -110,5 +112,16 @@ func TestDefaultInternalCIDR(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("%s: got %d want %d", tc.remote, rec.Code, tc.want)
 		}
+	}
+}
+
+func TestValidateProxyAddr(t *testing.T) {
+	t.Setenv("JAMMY_PROXY_ADDR", ":3128")
+	if _, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128"); err == nil {
+		t.Fatal("expected error for empty host")
+	}
+	t.Setenv("JAMMY_PROXY_ADDR", "0.0.0.0:3128")
+	if _, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128"); err == nil {
+		t.Fatal("expected error for unspecified host")
 	}
 }

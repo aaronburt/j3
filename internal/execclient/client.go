@@ -126,6 +126,9 @@ func (c *Client) DialPTY(ctx context.Context, id string) (*websocket.Conn, error
 	}
 	conn, resp, err := websocket.Dial(ctx, "http://execd/pty/"+id, &websocket.DialOptions{HTTPClient: c.http})
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			defer resp.Body.Close()
+		}
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 			return nil, statusError(resp)
 		}

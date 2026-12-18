@@ -273,6 +273,7 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
 	delete(next.Providers, name)
 	if next.DefaultProvider == name {
 		next.DefaultProvider = ""
+		next.DefaultModel = ""
 	}
 	kept := make([]string, 0, len(next.Fallbacks))
 	for _, f := range next.Fallbacks {
@@ -299,7 +300,7 @@ func (s *Server) commitSettings(w http.ResponseWriter, r *http.Request, old, nex
 		if err := s.SyncProviders(next); err != nil {
 			s.Config.Store(old)
 			syncErr := s.SyncProviders(old)
-			saveErr := config.Save(r.Context(), s.Store, s.Cipher, old)
+			saveErr := config.Save(context.WithoutCancel(r.Context()), s.Store, s.Cipher, old)
 			if syncErr != nil || saveErr != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": errors.Join(err, syncErr, saveErr).Error()})
 				return
