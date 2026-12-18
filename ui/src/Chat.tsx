@@ -6,6 +6,7 @@ import {
   getSettings,
   isAudioAttachment,
   isImageAttachment,
+  isPDFAttachment,
   listMessages,
   synthesizeSpeech,
   updateSession,
@@ -486,6 +487,7 @@ export function Chat({
   ];
   const audioOutEnabled = Boolean(settings?.media?.audio_out);
   const missingVision = attachments.some(isImageAttachment) && !settings?.media?.vision;
+  const missingOCR = attachments.some(isPDFAttachment) && !settings?.media?.ocr;
   const missingAudioIn = attachments.some(isAudioAttachment) && !settings?.media?.audio_in;
   const rendered: ReactNode[] = [];
   for (let i = 0; i < items.length; ) {
@@ -734,13 +736,16 @@ export function Chat({
                 )}
               </div>
             )}
-            {(missingVision || missingAudioIn) && (
+            {(missingVision || missingOCR || missingAudioIn) && (
               <div className="file-status text-xs text-muted">
-                {missingVision && missingAudioIn
-                  ? "No vision or audio input model configured — files will be attached by path only (configure in Settings → Media models)."
-                  : missingVision
-                    ? "No vision model configured — image will be attached by path only (configure in Settings → Media models)."
-                    : "No audio input model configured — audio will be attached by path only (configure in Settings → Media models)."}
+                {[
+                  missingVision ? "vision model" : "",
+                  missingOCR ? "OCR model" : "",
+                  missingAudioIn ? "audio input model" : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ")}{" "}
+                not configured — file(s) will be attached by path only (configure in Settings → Media models).
               </div>
             )}
             {uploadError && (

@@ -36,6 +36,10 @@ type mediaLLM interface {
 	SynthesizeSpeech(ctx context.Context, provider, model, voice, text string) (llm.SpeechResult, error)
 }
 
+type ocrLLM interface {
+	ExtractOCR(ctx context.Context, provider, model string, data []byte, mimeType string) (llm.Turn, error)
+}
+
 type screenshotter interface {
 	Screenshot(ctx context.Context, rawURL string) (web.Screenshot, error)
 }
@@ -83,6 +87,11 @@ func (a *Agent) hasVision() bool {
 	return ok
 }
 
+func (a *Agent) hasOCR() bool {
+	_, _, ok := config.ParseModelRef(a.mediaConfig().OCR)
+	return ok
+}
+
 func (a *Agent) hasAudioIn() bool {
 	_, _, ok := config.ParseModelRef(a.mediaConfig().AudioIn)
 	return ok
@@ -106,6 +115,28 @@ func detectImageMIME(filePath string, data []byte) string {
 	}
 	if mt == "application/octet-stream" && strings.EqualFold(path.Ext(filePath), ".webp") {
 		return "image/webp"
+	}
+	return ""
+}
+
+func detectOCRMIME(filePath string, data []byte) string {
+	detected := http.DetectContentType(data)
+	mt, _, err := mime.ParseMediaType(detected)
+	if err == nil {
+		mt = strings.ToLower(mt)
+	} else {
+		mt = ""
+	}
+	if llm.IsAllowedOCRMIME(mt) {
+		return mt
+	}
+	if mt == "application/octet-stream" {
+		switch strings.ToLower(path.Ext(filePath)) {
+		case ".pdf":
+			return "application/pdf"
+		case ".webp":
+			return "image/webp"
+		}
 	}
 	return ""
 }
@@ -134,11 +165,52 @@ func isImageAttachment(att Attachment) bool {
 	return false
 }
 
+func isPDFAttachment(att Attachment) bool {
+	if strings.EqualFold(strings.TrimSpace(att.ContentType), "application/pdf") {
+		return true
+	}
+	return strings.EqualFold(path.Ext(att.Path), ".pdf")
+}
+
 func isAudioAttachment(att Attachment) bool {
 	if llm.AudioFormatFromFile(att.Path, att.ContentType) != "" {
 		return true
 	}
 	return false
+}
+
+func ocrExtract(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
+	ol, ok := a.LLM.(ocrLLM)
+	if !ok {
+		return "", errors.New("OCR is not available")
+	}
+	provider, model, ok := config.ParseModelRef(a.mediaConfig().OCR)
+	if !ok {
+		return "", errors.New("OCR model is not configured in settings")
+	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return "", errors.New("path is required")
+	}
+	data, err := a.Workspace.FileReadBytes(ctx, ipc.FileReadBytesRequest{Path: args.Path, MaxBytes: llm.MaxMediaBytes})
+	if err != nil {
+		return "", err
+	}
+	mimeType := detectOCRMIME(args.Path, data)
+	if mimeType == "" {
+		return "", fmt.Errorf("unsupported OCR file %q (allowed: pdf, png, jpeg, webp, gif)", args.Path)
+	}
+	turn, err := ol.ExtractOCR(ctx, provider, model, data, mimeType)
+	if err != nil {
+		return "", err
+	}
+	emitMediaCost(ctx, turn.TokensIn, turn.TokensOut, turn.CostUSD)
+	return wrapUntrustedMedia(args.Path, "ocr", turn.Text), nil
 }
 
 func visionAnalyze(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -339,6 +411,28 @@ func (a *Agent) preprocessAttachments(ctx context.Context, sessionID string, att
 				emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: turn.TokensIn, TokensOut: turn.TokensOut, CostUSD: turn.CostUSD})
 			}
 			fmt.Fprintf(&b, "\n%s\n", wrapUntrustedMedia(att.Path, "image", turn.Text))
+
+		case isPDFAttachment(att):
+			ol, hasOL := a.LLM.(ocrLLM)
+			provider, model, ok := config.ParseModelRef(mc.OCR)
+			if !ok || !hasOL {
+				fmt.Fprintf(&b, "\n[PDF attached at %s — OCR model not configured]\n", att.Path)
+				continue
+			}
+			data, err := a.Workspace.FileReadBytes(ctx, ipc.FileReadBytesRequest{Path: att.Path, MaxBytes: llm.MaxMediaBytes})
+			if err != nil {
+				fmt.Fprintf(&b, "\n[PDF attached at %s — OCR failed: %s]\n", att.Path, err.Error())
+				continue
+			}
+			turn, err := ol.ExtractOCR(ctx, provider, model, data, "application/pdf")
+			if err != nil {
+				fmt.Fprintf(&b, "\n[PDF attached at %s — OCR failed: %s]\n", att.Path, err.Error())
+				continue
+			}
+			if emit != nil && (turn.TokensIn > 0 || turn.TokensOut > 0 || turn.CostUSD > 0) {
+				emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: turn.TokensIn, TokensOut: turn.TokensOut, CostUSD: turn.CostUSD})
+			}
+			fmt.Fprintf(&b, "\n%s\n", wrapUntrustedMedia(att.Path, "ocr", turn.Text))
 
 		case isAudioAttachment(att):
 			provider, model, ok := config.ParseModelRef(mc.AudioIn)

@@ -240,6 +240,10 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 		if err != nil {
 			return err
 		}
+		ocr, err := validateMediaModel(rc, "ocr", req.Media.OCR)
+		if err != nil {
+			return err
+		}
 		audioIn, err := validateMediaModel(rc, "audio_in", req.Media.AudioIn)
 		if err != nil {
 			return err
@@ -258,6 +262,7 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 		}
 		rc.Media = config.MediaConfig{
 			Vision:        vision,
+			OCR:           ocr,
 			AudioIn:       audioIn,
 			AudioInMode:   audioInMode,
 			AudioOut:      audioOut,
@@ -388,6 +393,7 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		return ref
 	}
 	next.Media.Vision = clearIfProvider(next.Media.Vision)
+	next.Media.OCR = clearIfProvider(next.Media.OCR)
 	next.Media.AudioIn = clearIfProvider(next.Media.AudioIn)
 	next.Media.AudioOut = clearIfProvider(next.Media.AudioOut)
 	s.commitSettings(w, r, old, next)
