@@ -72,8 +72,9 @@ type Client struct {
 	closed   bool
 	syncMu   sync.Mutex
 	applied  map[string]config.Provider
-	limitMu  sync.Mutex
-	limits   map[string]contextLimitEntry
+	limitMu    sync.Mutex
+	limits     map[string]contextLimitEntry
+	countCache map[string]tokenCountErrEntry
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
@@ -151,6 +152,7 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 	if changed {
 		c.limitMu.Lock()
 		c.limits = nil
+		c.countCache = nil
 		c.limitMu.Unlock()
 	}
 	return nil

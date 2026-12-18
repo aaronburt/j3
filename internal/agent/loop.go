@@ -40,6 +40,19 @@ type contextLimitLLM interface {
 	ModelContextLimit(ctx context.Context, provider, model string) (int, error)
 }
 
+type tokenCounterLLM interface {
+	CountTokens(ctx context.Context, provider, model string, msgs []schemas.ChatMessage) (int, error)
+}
+
+func (a *Agent) countTokens(ctx context.Context, sess store.Session, msgs []schemas.ChatMessage) int {
+	if tc, ok := a.LLM.(tokenCounterLLM); ok {
+		if n, err := tc.CountTokens(ctx, sess.Provider, sess.Model, msgs); err == nil && n > 0 {
+			return n
+		}
+	}
+	return estimateTokens(msgs)
+}
+
 func streamTurn(ctx context.Context, l LLM, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
 	if reasoning != "" {
 		if rl, ok := l.(reasoningLLM); ok {
@@ -405,7 +418,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		if err != nil {
 			return err
 		}
-		if estimateTokens(hist.msgs) > compactLimit {
+		if a.countTokens(ctx, sess, hist.msgs) > compactLimit {
 			if sess, err = a.compact(ctx, sess, hist); err != nil {
 				return fmt.Errorf("compaction: %w", err)
 			}
