@@ -682,20 +682,51 @@ export function Chat({
                 {modelOptions.length > 0 && filteredModels.length === 0 && <p className="model-note">No matching models.</p>}
                 {filteredModels.map((model) => {
                   const meta = modelMeta.get(model);
+                  const badges: string[] = [];
+                  if (meta?.context_length && meta.context_length > 0) {
+                    badges.push(meta.context_length >= 1000 ? `${Math.round(meta.context_length / 1000)}k` : String(meta.context_length));
+                  }
+                  if (meta?.input_modalities?.includes("image")) badges.push("vision");
+                  if (meta?.input_modalities?.includes("audio") || meta?.output_modalities?.includes("audio")) badges.push("audio");
+                  if (meta?.supports_reasoning) badges.push("reasoning");
+                  if (meta?.deprecated) badges.push("deprecated");
+                  const tipParts: string[] = [];
+                  if (meta?.name && meta.name !== model) tipParts.push(meta.name);
+                  if (meta && ((meta.in_usd_per_mtok ?? 0) > 0 || (meta.out_usd_per_mtok ?? 0) > 0)) {
+                    tipParts.push(`$${(meta.in_usd_per_mtok ?? 0).toFixed(2)}/$${(meta.out_usd_per_mtok ?? 0).toFixed(2)} per M tok`);
+                  }
+                  if (meta?.deprecated && meta.shutdown_date) tipParts.push(`Retires ${meta.shutdown_date}`);
                   return (
                     <button
                       key={model}
                       type="button"
                       role="radio"
                       aria-checked={pickModel === model}
-                      title={meta?.name && meta.name !== model ? meta.name : undefined}
+                      title={tipParts.length > 0 ? tipParts.join(" · ") : undefined}
                       className="model-opt"
                       onClick={() => {
                         setPickModel(model);
                         setPickError("");
                       }}
                     >
-                      <span className={cx("n", meta?.deprecated && "line-through opacity-60")}>{model}</span>
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className={cx("n truncate", meta?.deprecated && "line-through opacity-60")}>{model}</span>
+                        {badges.length > 0 && (
+                          <span className="flex shrink-0 items-center gap-1">
+                            {badges.map((b) => (
+                              <span
+                                key={b}
+                                className={cx(
+                                  "rounded px-1 py-px font-mono text-[9px] uppercase tracking-wide",
+                                  b === "deprecated" ? "bg-err/15 text-err" : "bg-black/10 text-muted",
+                                )}
+                              >
+                                {b}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </span>
                       {pickModel === model && <Icon name="check" size={14} />}
                     </button>
                   );

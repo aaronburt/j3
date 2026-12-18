@@ -418,8 +418,16 @@ export type ProviderModelJSON = {
   id: string;
   name?: string;
   context_length?: number;
+  max_output_tokens?: number;
   owned_by?: string;
   deprecated?: boolean;
+  shutdown_date?: string;
+  input_modalities?: string[];
+  output_modalities?: string[];
+  supports_reasoning?: boolean;
+  reasoning_efforts?: string[];
+  in_usd_per_mtok?: number;
+  out_usd_per_mtok?: number;
 };
 
 export async function listProviderModels(provider: string, refresh = false): Promise<ProviderModelJSON[]> {
