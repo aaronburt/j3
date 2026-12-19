@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "identity": {
+    "appId": "dev.aaronburt.jammy",
+    "appName": "Jammy",
+    "versionName": "1.0.0",
+    "versionCode": 1,
+    "primaryColor": "#C4085B",
+    "surfaceLight": "#FDF1F3",
+    "surfaceDark": "#15080B",
+    "enableDynamicColor": false
+  },
+  "chrome": {
+    "enabled": true,
+    "showLogo": true,
+    "showAppName": true,
+    "showHost": true,
+    "showMtlsBadge": true,
+    "showReloadButton": true,
+    "showSettingsButton": true,
+    "showProgressBar": true,
+    "pullToRefresh": false,
+    "showFloatingGearWhenHidden": false
+  },
+  "distribution": {
+    "profile": "selfHostedFlexible",
+    "allowUserLanCleartext": true,
+    "allowUserCaImport": true,
+    "githubRepo": ""
+  },
+  "endpoint": {
+    "policy": "USER_EDITABLE",
+    "defaultUrl": "",
+    "multiInstancePolicy": "USER_EDITABLE",
+    "externalAuthHosts": []
+  },
+  "headers": {
+    "policy": "USER_EDITABLE",
+    "defaults": [],
+    "originScopedOnly": true
+  },
+  "mtls": {
+    "policy": "USER_EDITABLE",
+    "allowKeyChain": true,
+    "allowPkcs12Import": true,
+    "bundledCaFile": null
+  },
+  "features": {
+    "connectionProbe": true,
+    "biometricLockPolicy": "USER_EDITABLE",
+    "fileUpload": true,
+    "downloads": true,
+    "diagnosticsPolicy": "USER_EDITABLE",
+    "javaScriptEnabled": true,
+    "domStorageEnabled": true
+  },
+  "performance": {
+    "downloadFavicons": false,
+    "maxHttpCacheBytes": 52428800
+  }
+}

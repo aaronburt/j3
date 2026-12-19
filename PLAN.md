@@ -80,6 +80,7 @@ jammy/
 │   ├── agent/{loop.go,prompt.go,memory.go,tools.go,approval.go}
 │   ├── cron/scheduler.go
 │   └── server/{server.go,ws.go,api.go,embed.go}
+├── android/                  # Android app config + icons for the universal-webview shell
 └── ui/                       # Vite + TS + Tailwind SPA
 ```
 
@@ -223,6 +224,7 @@ CREATE TABLE settings (
 - **REST:** CRUD for sessions, `SOUL.md`/`MEMORY.md`/skills, egress allowlist + audit, provider keys/routing, crons.
 - **SPA:** `embed.go` serves `dist/` with fallback to `index.html`.
 - **UI (no component libraries):** Chat & sessions (streaming Markdown, collapsible tool cards, inline Approve/Deny, cost pill, Stop, FTS search); Brain (SOUL/MEMORY with 8 KB meter/skills); Network (allowlist editor, audit feed, 1-click allow); Settings & Crons; optional xterm drawer on `/pty/main`.
+- **Android app (`android/`):** a branded build of the separate `aaronburt/universal-webview` WebView shell, which loads this same SPA and uses the same session cookie. Only Jammy's `app-config.json` and icons live here; app-specific config never goes into the shell repo. `.github/workflows/android.yml` builds the APK. No server-side code or API differs for the app.
 
 ### 8. Containers (`docker/`, `docker-compose.yml`)
 - `Dockerfile.core`: `node:22-alpine` → `golang:1.27-bookworm` → distroless static; `ui/dist` embedded.
