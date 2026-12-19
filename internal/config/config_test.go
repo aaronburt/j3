@@ -29,6 +29,29 @@ func TestParseMasterKey(t *testing.T) {
 	}
 }
 
+func TestParseModelRef(t *testing.T) {
+	cases := []struct {
+		raw      string
+		provider string
+		model    string
+		ok       bool
+	}{
+		{"openai/gpt-4o", "openai", "gpt-4o", true},
+		{"openrouter/openai/gpt-4o", "openrouter", "openai/gpt-4o", true},
+		{"opencode-go/opencode-go/glm-5.3", "opencode-go", "glm-5.3", true},
+		{"OpenCode-Go/opencode-go/glm-5.3", "OpenCode-Go", "glm-5.3", true},
+		{"openai/", "", "", false},
+		{"openai/openai/", "", "", false},
+		{"bad", "", "", false},
+	}
+	for _, tc := range cases {
+		provider, model, ok := ParseModelRef(tc.raw)
+		if provider != tc.provider || model != tc.model || ok != tc.ok {
+			t.Errorf("%q: got (%q, %q, %v) want (%q, %q, %v)", tc.raw, provider, model, ok, tc.provider, tc.model, tc.ok)
+		}
+	}
+}
+
 func TestCipherRoundTrip(t *testing.T) {
 	c, err := NewCipher(bytes.Repeat([]byte{1}, 32))
 	if err != nil {
@@ -128,6 +151,22 @@ func TestSeedAndHolder(t *testing.T) {
 	h.Store(next)
 	if h.Load() != next {
 		t.Error("holder did not swap")
+	}
+}
+
+func TestSeedRuntimeNormalizesDefaultModel(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("OPENCODE_API_KEY", "oc-key")
+	t.Setenv("JAMMY_MODEL_PRICES", "")
+	t.Setenv("JAMMY_DEFAULT_MODEL", "opencode-go/opencode-go/glm-5.3")
+	rc, err := SeedRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.DefaultProvider != "opencode-go" || rc.DefaultModel != "glm-5.3" {
+		t.Fatalf("default provider/model = %q/%q", rc.DefaultProvider, rc.DefaultModel)
 	}
 }
 

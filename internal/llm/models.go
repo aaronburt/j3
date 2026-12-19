@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -82,6 +83,25 @@ func parsePricePerMTok(raw *string) (float64, bool) {
 	return v * 1e6, true
 }
 
+func normalizeModality(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return ""
+	}
+	if kind, _, ok := strings.Cut(v, "/"); ok {
+		switch kind {
+		case "image", "audio", "video", "text":
+			return kind
+		case "application":
+			if strings.HasPrefix(v, "application/pdf") {
+				return "pdf"
+			}
+			return "file"
+		}
+	}
+	return v
+}
+
 func normalizeModalities(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -89,7 +109,7 @@ func normalizeModalities(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, m := range in {
-		v := strings.ToLower(strings.TrimSpace(m))
+		v := normalizeModality(m)
 		if v == "" {
 			continue
 		}
@@ -105,12 +125,150 @@ func normalizeModalities(in []string) []string {
 	return out
 }
 
-func mergeProviderModels(dst map[string]ProviderModel, resp *schemas.BifrostListModelsResponse) {
+type rawModelMetadata struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	OwnedBy         string `json:"owned_by"`
+	ContextLength   int    `json:"context_length"`
+	MaxOutputTokens int    `json:"max_output_tokens"`
+	Modalities      *struct {
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
+	} `json:"modalities"`
+	Capabilities *struct {
+		Reasoning *struct {
+			Supported bool     `json:"supported"`
+			Effort    []string `json:"effort"`
+		} `json:"reasoning"`
+	} `json:"capabilities"`
+	Limit *struct {
+		Context int `json:"context"`
+		Output  int `json:"output"`
+	} `json:"limit"`
+	Cost *struct {
+		Text *struct {
+			Input *struct {
+				Price float64 `json:"price"`
+			} `json:"input"`
+			Output *struct {
+				Price float64 `json:"price"`
+			} `json:"output"`
+		} `json:"text"`
+	} `json:"cost"`
+}
+
+func collectRawModelMetadata(value any, out map[string]rawModelMetadata) {
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			collectRawModelMetadata(item, out)
+		}
+	case map[string]any:
+		for _, key := range []string{"data", "models"} {
+			if nested, ok := v[key]; ok {
+				collectRawModelMetadata(nested, out)
+			}
+		}
+		id, ok := v["id"].(string)
+		if !ok || strings.TrimSpace(id) == "" {
+			return
+		}
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return
+		}
+		var meta rawModelMetadata
+		if json.Unmarshal(encoded, &meta) == nil && strings.TrimSpace(meta.ID) != "" {
+			out[strings.ToLower(strings.TrimSpace(meta.ID))] = meta
+		}
+	}
+}
+
+func decodeRawModelMetadata(raw any, provider string) map[string]rawModelMetadata {
+	out := map[string]rawModelMetadata{}
+	if raw == nil {
+		return out
+	}
+	var data []byte
+	switch value := raw.(type) {
+	case string:
+		data = []byte(value)
+	case []byte:
+		data = value
+	default:
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return out
+		}
+		data = encoded
+	}
+	if len(data) == 0 {
+		return out
+	}
+	var root any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return out
+	}
+	collected := map[string]rawModelMetadata{}
+	collectRawModelMetadata(root, collected)
+	for _, meta := range collected {
+		id := config.NormalizeModelID(provider, meta.ID)
+		if id == "" {
+			continue
+		}
+		out[strings.ToLower(id)] = meta
+	}
+	return out
+}
+
+func applyRawModelMetadata(pm *ProviderModel, meta rawModelMetadata) {
+	if pm.Name == "" {
+		pm.Name = strings.TrimSpace(meta.Name)
+	}
+	if pm.OwnedBy == "" {
+		pm.OwnedBy = strings.TrimSpace(meta.OwnedBy)
+	}
+	if pm.ContextLength <= 0 {
+		if meta.Limit != nil && meta.Limit.Context > 0 {
+			pm.ContextLength = meta.Limit.Context
+		} else if meta.ContextLength > 0 {
+			pm.ContextLength = meta.ContextLength
+		}
+	}
+	if pm.MaxOutputTokens <= 0 {
+		if meta.Limit != nil && meta.Limit.Output > 0 {
+			pm.MaxOutputTokens = meta.Limit.Output
+		} else if meta.MaxOutputTokens > 0 {
+			pm.MaxOutputTokens = meta.MaxOutputTokens
+		}
+	}
+	if len(pm.InputModalities) == 0 && meta.Modalities != nil {
+		pm.InputModalities = normalizeModalities(meta.Modalities.Input)
+	}
+	if len(pm.OutputModalities) == 0 && meta.Modalities != nil {
+		pm.OutputModalities = normalizeModalities(meta.Modalities.Output)
+	}
+	if !pm.SupportsReasoning && meta.Capabilities != nil && meta.Capabilities.Reasoning != nil && meta.Capabilities.Reasoning.Supported {
+		pm.SupportsReasoning = true
+		pm.ReasoningEfforts = normalizeModalities(meta.Capabilities.Reasoning.Effort)
+	}
+	if meta.Cost != nil && meta.Cost.Text != nil {
+		if pm.InUSDPerMTok <= 0 && meta.Cost.Text.Input != nil && meta.Cost.Text.Input.Price > 0 {
+			pm.InUSDPerMTok = meta.Cost.Text.Input.Price
+		}
+		if pm.OutUSDPerMTok <= 0 && meta.Cost.Text.Output != nil && meta.Cost.Text.Output.Price > 0 {
+			pm.OutUSDPerMTok = meta.Cost.Text.Output.Price
+		}
+	}
+}
+
+func mergeProviderModels(provider string, dst map[string]ProviderModel, resp *schemas.BifrostListModelsResponse) {
 	if resp == nil {
 		return
 	}
+	rawMeta := decodeRawModelMetadata(resp.ExtraFields.RawResponse, provider)
 	for _, entry := range resp.Data {
-		id := strings.TrimSpace(entry.ID)
+		id := config.NormalizeModelID(provider, entry.ID)
 		if id == "" {
 			continue
 		}
@@ -157,6 +315,9 @@ func mergeProviderModels(dst map[string]ProviderModel, resp *schemas.BifrostList
 			if out, ok := parsePricePerMTok(entry.Pricing.Completion); ok {
 				pm.OutUSDPerMTok = out
 			}
+		}
+		if meta, ok := rawMeta[strings.ToLower(id)]; ok {
+			applyRawModelMetadata(&pm, meta)
 		}
 		dst[id] = pm
 	}
@@ -227,6 +388,8 @@ func (c *Client) ListProviderModels(ctx context.Context, provider string, refres
 	lctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
 	bctx := schemas.NewBifrostContext(lctx, schemas.NoDeadline)
+	bctx.SetValue(schemas.BifrostContextKeyAllowPerRequestRawOverride, true)
+	bctx.SetValue(schemas.BifrostContextKeySendBackRawResponse, true)
 
 	seen := make(map[string]ProviderModel)
 	seenTokens := make(map[string]struct{})
@@ -243,7 +406,7 @@ func (c *Client) ListProviderModels(ctx context.Context, provider string, refres
 			c.rememberModels(provider, nil, err, listModelsFailureTTL)
 			return nil, err
 		}
-		mergeProviderModels(seen, resp)
+		mergeProviderModels(provider, seen, resp)
 		if resp == nil || resp.NextPageToken == "" {
 			break
 		}

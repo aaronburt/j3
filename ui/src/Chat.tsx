@@ -65,6 +65,10 @@ function cancelPending(items: ChatItem[]): ChatItem[] {
       changed = true;
       return { ...item, state: "cancelled" as const };
     }
+    if (item.type === "user" && item.steering) {
+      changed = true;
+      return { ...item, steering: false };
+    }
     return item;
   });
   return changed ? next : items;
@@ -298,6 +302,19 @@ export function Chat({
             if (last && last.type === "assistant") {
               return [...xs.slice(0, -1), { ...last, text: last.text + delta }];
             }
+            if (last && last.type === "user" && last.steering) {
+              let i = xs.length - 1;
+              while (i >= 0) {
+                const prev = xs[i];
+                if (prev.type !== "user" || !prev.steering) break;
+                i--;
+              }
+              const prev = i >= 0 ? xs[i] : null;
+              if (prev && prev.type === "assistant") {
+                return [...xs.slice(0, i), { ...prev, text: prev.text + delta }, ...xs.slice(i + 1)];
+              }
+              return [...xs.slice(0, i + 1), { type: "assistant", text: delta }, ...xs.slice(i + 1)];
+            }
             return [...xs, { type: "assistant", text: delta }];
           });
           break;
@@ -351,14 +368,20 @@ export function Chat({
           });
           break;
         }
+        case "steer_applied": {
+          setItems(sessionId, (xs) => {
+            const idx = xs.findIndex((x) => x.type === "user" && x.steering);
+            if (idx < 0) return xs;
+            return xs.map((x, i) => (i === idx && x.type === "user" ? { ...x, steering: false } : x));
+          });
+          break;
+        }
         case "turn_done":
           setRunning(false);
           setItems(sessionId, cancelPending);
           break;
         case "error":
           setError(event.text || "Something went wrong.");
-          setRunning(false);
-          setItems(sessionId, cancelPending);
           break;
       }
     });
@@ -366,20 +389,29 @@ export function Chat({
 
   const send = () => {
     const text = draft.trim();
-    if ((!text && attachments.length === 0) || !sessionId || running || uploading > 0 || !socket || !connected) return;
+    if ((!text && attachments.length === 0) || !sessionId || uploading > 0 || !socket || !connected) return;
+    const steering = running;
     const sentAttachments: AttachmentJSON[] = attachments.map((f) => ({
       name: f.name,
       path: f.path,
       content_type: f.content_type,
     }));
-    const prompt = text || "Please review the uploaded files.";
+    const prompt = text || "Review only the file(s) attached to this message. Do not inspect or modify other workspace files unless I ask.";
     setDraft("");
     setAttachments([]);
     setUploadError("");
     setError("");
     setRunning(true);
     liveEventEpoch.current += 1;
-    setItems(sessionId, (xs) => [...xs, { type: "user", text: prompt, attachments: sentAttachments.length > 0 ? sentAttachments : undefined }]);
+    setItems(sessionId, (xs) => [
+      ...xs,
+      {
+        type: "user",
+        text: prompt,
+        attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
+        ...(steering ? { steering: true } : {}),
+      },
+    ]);
     socket.send({
       type: "prompt_send",
       session_id: sessionId,
@@ -867,7 +899,7 @@ export function Chat({
                   void uploadFiles(files);
                 }
               }}
-              placeholder="Ask Jammy anything, or type / for commands"
+              placeholder={running ? "Steer the running turn, or type / for commands" : "Ask Jammy anything, or type / for commands"}
               aria-label="Message Jammy"
             />
             <div className="bar">
@@ -876,7 +908,7 @@ export function Chat({
                 className="icon-btn attach-file"
                 aria-label="Attach files"
                 title="Attach files"
-                disabled={uploading > 0 || running || !sessionId}
+                disabled={uploading > 0 || !sessionId}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Icon name="attach" size={20} />
@@ -908,28 +940,26 @@ export function Chat({
                   </button>
                 </div>
               </div>
-              {running ? (
-                <button
-                  type="button"
-                  className="icon-btn stop-reply"
-                  aria-label="Stop"
-                  title="Stop"
-                  onClick={() => socket?.send({ type: "turn_cancel" })}
-                >
-                  <Icon name="stop" size={16} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="send"
-                  aria-label="Send"
-                  title="Send"
-                  disabled={(!draft.trim() && attachments.length === 0) || uploading > 0 || !sessionId || !socket || !connected}
-                  onClick={send}
-                >
-                  <Icon name="arrowUp" size={20} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="icon-btn stop-reply"
+                aria-label="Stop"
+                title="Stop"
+                hidden={!running}
+                onClick={() => socket?.send({ type: "turn_cancel", session_id: sessionId })}
+              >
+                <Icon name="stop" size={16} />
+              </button>
+              <button
+                type="button"
+                className="send"
+                aria-label={running ? "Steer" : "Send"}
+                title={running ? "Steer" : "Send"}
+                disabled={(!draft.trim() && attachments.length === 0) || uploading > 0 || !sessionId || !socket || !connected}
+                onClick={send}
+              >
+                <Icon name="arrowUp" size={20} />
+              </button>
             </div>
           </div>
         </div>
@@ -1252,7 +1282,7 @@ function SpeakButton({ text }: { text: string }) {
     <>
       <button
         type="button"
-        className="meta-toggle inline-flex items-center gap-1"
+        className="inline-flex items-center gap-1"
         aria-label={state === "playing" ? "Stop audio" : "Listen to reply"}
         title={error || (state === "playing" ? "Stop" : "Listen")}
         disabled={state === "loading"}

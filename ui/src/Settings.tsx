@@ -100,7 +100,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [mediaAudioOutVoiceDraft, setMediaAudioOutVoiceDraft] = useState("");
   const [availableModels, setAvailableModels] = useState<Record<string, ProviderModelJSON[]>>({});
   const [modelsLoading, setModelsLoading] = useState(false);
-  const [filterByModality, setFilterByModality] = useState(false);
+  const [filterByModality, setFilterByModality] = useState(true);
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
