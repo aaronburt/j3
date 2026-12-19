@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/store"
 )
@@ -254,4 +255,29 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		out[i] = searchHitJSON{MessageID: h.MessageID, SessionID: h.SessionID, Snippet: h.Snippet}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteMessage(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	mid, err := strconv.ParseInt(r.PathValue("mid"), 10, 64)
+	if err != nil || mid <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid message id"})
+		return
+	}
+	if s.live.running(sessionID) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stop the running reply before deleting messages"})
+		return
+	}
+	if err := s.Store.DeleteMessage(r.Context(), sessionID, mid); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if s.Hub != nil {
+		s.Hub.Publish(agent.Event{Type: "messages_deleted", SessionID: sessionID, Text: strconv.FormatInt(mid, 10)})
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

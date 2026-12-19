@@ -22,10 +22,11 @@ export type MediaConfig = {
 };
 
 export type ChatItem =
-  | { type: "user"; text: string; attachments?: AttachmentJSON[]; steering?: boolean }
-  | { type: "assistant"; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
+  | { type: "user"; id?: number; text: string; attachments?: AttachmentJSON[]; steering?: boolean }
+  | { type: "assistant"; id?: number; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
   | {
       type: "tool";
+      id?: number;
       kind: ToolKind;
       name: string;
       arg: string;
@@ -253,6 +254,10 @@ export async function deleteSession(id: string): Promise<void> {
 
 export async function listMessages(id: string): Promise<MessageJSON[]> {
   return request<MessageJSON[]>("GET", `/api/sessions/${encodeURIComponent(id)}/messages`);
+}
+
+export async function deleteMessage(sessionId: string, messageId: number): Promise<void> {
+  await request<void>("DELETE", `/api/sessions/${encodeURIComponent(sessionId)}/messages/${messageId}`);
 }
 
 export async function search(q: string): Promise<SearchHitJSON[]> {
