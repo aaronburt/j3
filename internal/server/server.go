@@ -32,6 +32,7 @@ type Server struct {
 	BrowserCDP      string
 	Allow           *proxy.Allowlist
 	Hub             *Hub
+	live            liveRegistry
 	Cron            CronControl
 	SyncProviders   func(rc *config.RuntimeConfig) error
 	settingsMu      sync.Mutex
@@ -156,8 +157,10 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		return wsjson.Write(wctx, conn, v)
 	}
+	var mine <-chan agent.Event
 	if s.Hub != nil {
 		events, unsubscribe := s.Hub.Subscribe()
+		mine = events
 		doneForward := make(chan struct{})
 		go func() {
 			defer close(doneForward)
@@ -178,6 +181,15 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			cancelWS()
 			<-doneForward
 		}()
+	}
+	// emit writes a turn event to this connection and mirrors it to the
+	// user's other connected devices so a streaming chat stays in sync.
+	emit := func(e agent.Event) {
+		s.live.observe(e)
+		send(e)
+		if s.Hub != nil {
+			s.Hub.PublishExcept(mine, e)
+		}
 	}
 	pty := newPTYHub(ctx, s.PTY, send)
 	defer pty.closeAll()
@@ -229,10 +241,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		turnCtx, cancel := context.WithCancel(ctx)
 		active := &wsTurn{cancel: cancel, done: make(chan struct{})}
 		turns[m.SessionID] = active
+		s.live.begin(m.SessionID, cancel)
 		turnsMu.Unlock()
 		go func() {
+			emit(agent.Event{Type: "turn_started", SessionID: m.SessionID})
 			defer func() {
 				active.cancel()
+				s.live.end(m.SessionID)
 				turnsMu.Lock()
 				if turns[m.SessionID] == active {
 					delete(turns, m.SessionID)
@@ -240,13 +255,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				close(active.done)
 				turnsMu.Unlock()
 			}()
-			err := s.Agent.RunTurn(turnCtx, handle, m.Prompt, m.Attachments, func(e agent.Event) { send(e) })
+			err := s.Agent.RunTurn(turnCtx, handle, m.Prompt, m.Attachments, emit)
 			switch {
 			case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
-				send(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
+				emit(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
 			case err != nil:
-				send(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
-				send(agent.Event{Type: "turn_done", SessionID: m.SessionID})
+				emit(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
+				emit(agent.Event{Type: "turn_done", SessionID: m.SessionID})
 			}
 		}()
 		return nil
@@ -276,10 +291,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})
 				continue
 			}
-			turnsMu.Lock()
-			existing := turns[msg.SessionID]
-			turnsMu.Unlock()
-			if existing != nil && s.Agent.Steer(msg.SessionID, agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}) {
+			// A turn started from another device is steered the same way.
+			if s.Agent.Steer(msg.SessionID, agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}) {
 				continue
 			}
 			wait := tryStartTurn(msg)
@@ -302,6 +315,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			if msg.SessionID != "" {
 				if turn := turns[msg.SessionID]; turn != nil {
 					turn.cancel()
+				} else {
+					s.live.cancel(msg.SessionID)
 				}
 			} else {
 				for _, turn := range turns {
@@ -309,6 +324,10 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			turnsMu.Unlock()
+		case "session_watch":
+			for _, e := range s.live.snapshot(msg.SessionID) {
+				send(e)
+			}
 		case "approval_reply":
 			if s.Agent != nil && s.Agent.Approvals != nil {
 				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)

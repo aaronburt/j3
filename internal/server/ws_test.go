@@ -416,7 +416,7 @@ func TestWebSocketMatchingOriginWithCookieTurn(t *testing.T) {
 			break
 		}
 	}
-	if strings.Join(types, ",") != "token_delta,cost_update,turn_done" {
+	if strings.Join(types, ",") != "turn_started,user_message,token_delta,cost_update,turn_done" {
 		t.Fatalf("%v", types)
 	}
 }
@@ -509,8 +509,10 @@ func TestWebSocketAcceptsMessageUnderReadLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e agent.Event
-	if err := wsjson.Read(ctx, conn, &e); err != nil {
-		t.Fatal(err)
+	for e.Type == "" || e.Type == "turn_started" {
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if e.Type != "error" {
 		t.Fatalf("event %+v", e)
