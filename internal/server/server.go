@@ -138,6 +138,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	var (
 		turnsMu sync.Mutex
 		turns   = map[string]*wsTurn{}
+		closing bool
+		waiters sync.WaitGroup
 		writeMu sync.Mutex
 	)
 	send := func(v any) error {
@@ -174,10 +176,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer pty.closeAll()
 	defer func() {
 		turnsMu.Lock()
+		closing = true
 		for _, turn := range turns {
 			turn.cancel()
 		}
 		turnsMu.Unlock()
+		waiters.Wait()
 		for {
 			turnsMu.Lock()
 			if len(turns) == 0 {
@@ -193,6 +197,53 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			<-done
 		}
 	}()
+
+	// tryStartTurn begins a turn for m unless one is already running in the
+	// same session, in which case it returns that turn's done channel so the
+	// caller can wait and try again. It never blocks, and it gives up without
+	// starting a turn once the connection is closing.
+	tryStartTurn := func(m clientMessage) <-chan struct{} {
+		turnsMu.Lock()
+		if closing {
+			turnsMu.Unlock()
+			return nil
+		}
+		if existing := turns[m.SessionID]; existing != nil {
+			turnsMu.Unlock()
+			return existing.done
+		}
+		handle, herr := s.Agent.BeginTurn(m.SessionID)
+		if herr != nil {
+			turnsMu.Unlock()
+			send(agent.Event{Type: "error", SessionID: m.SessionID, Text: herr.Error()})
+			send(agent.Event{Type: "turn_done", SessionID: m.SessionID})
+			return nil
+		}
+		turnCtx, cancel := context.WithCancel(ctx)
+		active := &wsTurn{cancel: cancel, done: make(chan struct{})}
+		turns[m.SessionID] = active
+		turnsMu.Unlock()
+		go func() {
+			defer func() {
+				active.cancel()
+				turnsMu.Lock()
+				if turns[m.SessionID] == active {
+					delete(turns, m.SessionID)
+				}
+				close(active.done)
+				turnsMu.Unlock()
+			}()
+			err := s.Agent.RunTurn(turnCtx, handle, m.Prompt, m.Attachments, func(e agent.Event) { send(e) })
+			switch {
+			case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
+				send(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
+			case err != nil:
+				send(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
+				send(agent.Event{Type: "turn_done", SessionID: m.SessionID})
+			}
+		}()
+		return nil
+	}
 
 	for {
 		var msg clientMessage
@@ -221,49 +272,24 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			turnsMu.Lock()
 			existing := turns[msg.SessionID]
 			turnsMu.Unlock()
-			if existing != nil && s.Agent != nil && s.Agent.Steer(msg.SessionID, agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}) {
+			if existing != nil && s.Agent.Steer(msg.SessionID, agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}) {
 				continue
 			}
-			turnsMu.Lock()
-			for {
-				existing = turns[msg.SessionID]
-				if existing == nil {
-					break
-				}
-				turnsMu.Unlock()
-				<-existing.done
-				turnsMu.Lock()
-			}
-			handle, herr := s.Agent.BeginTurn(msg.SessionID)
-			if herr != nil {
-				turnsMu.Unlock()
-				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: herr.Error()})
-				send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})
+			wait := tryStartTurn(msg)
+			if wait == nil {
 				continue
 			}
-			turnCtx, cancel := context.WithCancel(ctx)
-			turn := &wsTurn{cancel: cancel, done: make(chan struct{})}
-			turns[msg.SessionID] = turn
-			turnsMu.Unlock()
-			go func(turnCtx context.Context, m clientMessage, active *wsTurn, prepared *agent.TurnHandle) {
-				defer func() {
-					active.cancel()
-					turnsMu.Lock()
-					if turns[m.SessionID] == active {
-						delete(turns, m.SessionID)
-					}
-					close(active.done)
-					turnsMu.Unlock()
-				}()
-				err := s.Agent.RunTurn(turnCtx, prepared, m.Prompt, m.Attachments, func(e agent.Event) { send(e) })
-				switch {
-				case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
-					send(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
-				case err != nil:
-					send(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
-					send(agent.Event{Type: "turn_done", SessionID: m.SessionID})
+			// The previous turn is finishing and no longer accepts steering.
+			// Wait for it off the read loop so turn_cancel and approval_reply
+			// messages are still read in the meantime.
+			waiters.Add(1)
+			go func(m clientMessage, wait <-chan struct{}) {
+				defer waiters.Done()
+				for wait != nil {
+					<-wait
+					wait = tryStartTurn(m)
 				}
-			}(turnCtx, msg, turn, handle)
+			}(msg, wait)
 		case "turn_cancel":
 			turnsMu.Lock()
 			if msg.SessionID != "" {
@@ -277,7 +303,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			}
 			turnsMu.Unlock()
 		case "approval_reply":
-			if s.Agent.Approvals != nil {
+			if s.Agent != nil && s.Agent.Approvals != nil {
 				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
 			}
 		case "pty_attach":
