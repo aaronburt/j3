@@ -62,5 +62,17 @@ npm run build   # type check + production build into dist/
 npm run dev     # dev server
 ```
 
+### Stack smoke test
+
+`scripts/smoke-test.sh` checks the security gates from PLAN.md against a
+running stack: API auth, workspace egress and SSRF blocking, network
+isolation, exec cleanup and container hardening. CI runs it on every PR.
+
+```sh
+docker compose up -d --build
+set -a; . ./.env; set +a
+scripts/smoke-test.sh          # SKIP_NETWORK_CHECKS=1 to skip the pypi.org check
+```
+
 `internal/web/fetch_live_test.go` needs network access and only runs with
 `go test -tags live ./internal/web`.
