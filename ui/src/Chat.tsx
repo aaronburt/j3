@@ -3,6 +3,7 @@ import {
   ApiError,
   getContextInfo,
   getIntro,
+  type Starter,
   getSettings,
   isAudioAttachment,
   isHTMLAttachment,
@@ -121,6 +122,7 @@ export function Chat({
   const remoteTurn = useRef(false);
   const [loadedSession, setLoadedSession] = useState("");
   const [customIntro, setCustomIntro] = useState<IntroCopy | null>(null);
+  const [aiStarters, setAiStarters] = useState<Starter[] | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
   const [pickModel, setPickModel] = useState("");
@@ -284,6 +286,7 @@ export function Chat({
         if (cancel) return;
         if (intro.enabled && intro.title) setCustomIntro({ title: intro.title, highlight: intro.highlight });
         else setCustomIntro(null);
+        setAiStarters(intro.enabled && intro.starters && intro.starters.length > 0 ? intro.starters : null);
       },
       () => {},
     );
@@ -594,7 +597,7 @@ export function Chat({
     highlight: greeting.accent,
   };
   const introHighlight = intro.highlight && intro.highlight.length > 0 ? intro.title.indexOf(intro.highlight) : -1;
-  const starters = [
+  const starters: Starter[] = aiStarters ?? [
     { icon: "💻", title: "Check my system", prompt: "What's using the most disk space in this workspace?" },
     { icon: "😴", title: "Quiet tidy-up", prompt: "Help me pick one small thing to finish tonight, and leave the rest for tomorrow." },
   ];

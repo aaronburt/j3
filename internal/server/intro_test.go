@@ -16,6 +16,7 @@ import (
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
+	"github.com/aaronburt/j3/internal/store"
 )
 
 type introCall struct {
@@ -305,5 +306,52 @@ func TestIntroConcurrentRequestsGenerateOnce(t *testing.T) {
 		if title != "Back to building, Aaron?" {
 			t.Fatalf("title %q", title)
 		}
+	}
+}
+
+func TestParseIntroStarters(t *testing.T) {
+	good := `{"title":"Hi","starters":[{"icon":"🚀","title":"Ship it","prompt":"Help me finish the release."},{"icon":"🧹","title":"Tidy up","prompt":"Pick one small cleanup."},{"icon":"x","title":"Third","prompt":"ignored"}]}`
+	got := parseIntroStarters(good)
+	if len(got) != 2 || got[0].Title != "Ship it" || got[1].Icon != "🧹" {
+		t.Fatalf("got %+v", got)
+	}
+	for name, raw := range map[string]string{
+		"none":      `{"title":"Hi"}`,
+		"one":       `{"starters":[{"icon":"a","title":"A","prompt":"p"}]}`,
+		"empty":     `{"starters":[{"icon":"","title":"A","prompt":"p"},{"icon":"b","title":"B","prompt":""}]}`,
+		"duplicate": `{"starters":[{"icon":"a","title":"A","prompt":"p"},{"icon":"b","title":"A","prompt":"q"}]}`,
+		"too long":  `{"starters":[{"icon":"a","title":"A","prompt":"` + strings.Repeat("x", introMaxStarterText+1) + `"},{"icon":"b","title":"B","prompt":"q"}]}`,
+		"invalid":   `nope`,
+	} {
+		if got := parseIntroStarters(raw); got != nil {
+			t.Fatalf("%s: got %+v", name, got)
+		}
+	}
+}
+
+func TestIntroReturnsStartersWithRecentChats(t *testing.T) {
+	l := &introLLM{replies: []string{`{"title":"Back to shipping, Aaron?","highlight":"shipping","starters":[{"icon":"🚀","title":"Ship it","prompt":"Help me finish the release."},{"icon":"🧹","title":"Tidy up","prompt":"Pick one small cleanup."}]}`}}
+	ts, srv := newIntroServer(t, true, l)
+	srv.introNow = func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) }
+	if err := srv.Store.CreateSession(context.Background(), store.Session{ID: "s1", Title: "Fix the login bug", Provider: "openai", Model: "gpt-4o"}); err != nil {
+		t.Fatal(err)
+	}
+	client := loginClient(t, ts)
+	for i := 0; i < 2; i++ {
+		status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/intro", "")
+		if status != http.StatusOK {
+			t.Fatalf("status %d %s", status, body)
+		}
+		var got introJSON
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Starters) != 2 || got.Starters[0].Title != "Ship it" || l.count() != 1 {
+			t.Fatalf("got %+v calls %d", got, l.count())
+		}
+	}
+	prompt := l.call(0).msgs[1].Content.ContentStr
+	if prompt == nil || !strings.Contains(*prompt, "Fix the login bug") {
+		t.Fatalf("prompt missing recent chat: %v", prompt)
 	}
 }

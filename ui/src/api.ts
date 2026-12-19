@@ -150,10 +150,13 @@ export type ContextInfoJSON = {
   compact_limit: number;
 };
 
+export type Starter = { icon: string; title: string; prompt: string };
+
 export type IntroJSON = {
   enabled: boolean;
   title?: string;
   highlight?: string;
+  starters?: Starter[];
 };
 
 export type ProviderUpdate = {
