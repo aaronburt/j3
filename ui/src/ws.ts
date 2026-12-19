@@ -26,6 +26,7 @@ export type ServerEvent =
   | (EventFields & { type: "steer_applied" })
   | (EventFields & { type: "error" })
   | (EventFields & { type: "session_updated" })
+  | (EventFields & { type: "messages_deleted" })
   | (EventFields & { type: "egress_blocked" })
   | (EventFields & { type: "approval_required" })
   | (EventFields & { type: "cron_completed" })

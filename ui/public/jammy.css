@@ -476,8 +476,6 @@ button { cursor: pointer; }
 .effort[aria-checked="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 3px oklch(0.2 0.05 var(--h) / .15); }
 .send { width: 40px; height: 40px; border-radius: 50%; border: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--on-accent); display: inline-flex; align-items: center; justify-content: center; flex: none; transition: opacity .15s, transform .12s; box-shadow: 0 4px 12px oklch(0.55 0.2 var(--h) / .35); }
 .composer .send { margin-inline-start: auto; }
-.composer .stop-reply { width: 40px; height: 40px; margin-inline-start: auto; }
-.composer .stop-reply:not([hidden]) + .send { margin-inline-start: 0; }
 .send:disabled { opacity: .3; cursor: default; box-shadow: none; }
 .send:not(:disabled):hover { transform: scale(1.07); }
 
@@ -949,3 +947,10 @@ mark.shielded.as-placeholder { font-family: var(--f-mono); font-size: .9em; text
 .soul-diff-key { display: flex; gap: 14px; font-size: 12px; }
 .soul-diff-key span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
 .soul-diff-key .add::before { background: var(--ok); } .soul-diff-key .del::before { background: var(--err); }
+
+.msg .del { border: 0; background: none; color: var(--muted); padding: 0 8px; min-width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.msg:hover .del, .msg .del:focus-visible, .msg .del.confirm { opacity: 1; }
+.msg .del:hover, .msg .del.confirm { color: var(--fg); background: var(--accent-soft); }
+.msg.user { flex-wrap: wrap; }
+.msg.user .user-actions { flex-basis: 100%; display: flex; justify-content: flex-end; }
+@media (hover: none) { .msg .del { opacity: .7; } }

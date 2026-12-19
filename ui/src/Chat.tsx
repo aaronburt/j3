@@ -7,6 +7,7 @@ import {
   isAudioAttachment,
   isImageAttachment,
   isPDFAttachment,
+  deleteMessage,
   listMessages,
   listProviderModels,
   synthesizeSpeechResponse,
@@ -398,15 +399,17 @@ export function Chat({
           });
           break;
         }
+        case "messages_deleted":
+          setReloadKey((k) => k + 1);
+          break;
         case "turn_done":
           setRunning(false);
           setItems(sessionId, cancelPending);
           localPrompts.current = 0;
-          if (remoteTurn.current) {
-            // Another device drove this turn; reload so history is exact.
-            remoteTurn.current = false;
-            setReloadKey((k) => k + 1);
-          }
+          // Reload so history is exact and every message carries its id
+          // (needed to delete it), including turns another device drove.
+          remoteTurn.current = false;
+          setReloadKey((k) => k + 1);
           break;
         case "error":
           setError(event.text || "Something went wrong.");
@@ -414,6 +417,18 @@ export function Chat({
       }
     });
   }, [socket, sessionId, setItems]);
+
+  const removeMessages = (ids: number[]) => {
+    if (!sessionId || ids.length === 0) return;
+    const target = sessionId;
+    Promise.all(ids.map((id) => deleteMessage(target, id))).then(
+      () => setReloadKey((k) => k + 1),
+      (err) => {
+        setError(err instanceof ApiError ? err.message : "Could not delete the message.");
+        setReloadKey((k) => k + 1);
+      },
+    );
+  };
 
   const send = () => {
     const text = draft.trim();
@@ -478,6 +493,7 @@ export function Chat({
     tokensOut: historyTotals.tokensOut + liveTotals.tokensOut,
     cost: historyTotals.cost + liveTotals.cost,
   };
+  const stopMode = running && !draft.trim() && attachments.length === 0;
   const waiting = running && (items.length === 0 || items[items.length - 1].type === "user");
 
   const decide = (item: ChatItem, state: "approved" | "denied") => {
@@ -589,7 +605,12 @@ export function Chat({
   for (let i = 0; i < items.length; ) {
     const item = items[i];
     if (item.type === "user") {
-      rendered.push(<UserBubble key={`user-${i}`} text={item.text} attachments={item.attachments} />);
+      rendered.push(<UserBubble
+          key={`user-${i}`}
+          text={item.text}
+          attachments={item.attachments}
+          onDelete={!running && item.id !== undefined ? () => removeMessages([item.id as number]) : undefined}
+        />);
       i++;
       continue;
     }
@@ -609,6 +630,7 @@ export function Chat({
         toolVisibility={toolVisibility}
         audioOutEnabled={audioOutEnabled}
         onDecide={decide}
+        onDelete={!running ? () => removeMessages(Array.from(new Set(turn.flatMap((x) => (x.type !== "approval" && x.id !== undefined ? [x.id] : [])))) ) : undefined}
       />,
     );
     i = j;
@@ -971,23 +993,13 @@ export function Chat({
               </div>
               <button
                 type="button"
-                className="icon-btn stop-reply"
-                aria-label="Stop"
-                title="Stop"
-                hidden={!running}
-                onClick={() => socket?.send({ type: "turn_cancel", session_id: sessionId })}
-              >
-                <Icon name="stop" size={16} />
-              </button>
-              <button
-                type="button"
                 className="send"
-                aria-label={running ? "Steer" : "Send"}
-                title={running ? "Steer" : "Send"}
-                disabled={(!draft.trim() && attachments.length === 0) || uploading > 0 || !sessionId || !socket || !connected}
-                onClick={send}
+                aria-label={stopMode ? "Stop" : running ? "Steer" : "Send"}
+                title={stopMode ? "Stop" : running ? "Steer" : "Send"}
+                disabled={stopMode ? !socket : (!draft.trim() && attachments.length === 0) || uploading > 0 || !sessionId || !socket || !connected}
+                onClick={stopMode ? () => socket?.send({ type: "turn_cancel", session_id: sessionId }) : send}
               >
-                <Icon name="arrowUp" size={20} />
+                <Icon name={stopMode ? "stop" : "arrowUp"} size={stopMode ? 16 : 20} />
               </button>
             </div>
           </div>
@@ -1118,7 +1130,7 @@ function ToolGroup({
   );
 }
 
-function UserBubble({ text, attachments }: { text: string; attachments?: AttachmentJSON[] }) {
+function UserBubble({ text, attachments, onDelete }: { text: string; attachments?: AttachmentJSON[]; onDelete?: () => void }) {
   const { display, notes } = splitUserMessage(text);
   const shownText = display || (notes.length > 0 || (attachments?.length ?? 0) > 0 ? "" : text);
   return (
@@ -1176,7 +1188,37 @@ function UserBubble({ text, attachments }: { text: string; attachments?: Attachm
           </details>
         )}
       </div>
+      {onDelete && (
+        <div className="user-actions">
+          <DeleteButton onConfirm={onDelete} />
+        </div>
+      )}
     </div>
+  );
+}
+
+// Two-step delete: the first click arms the button, the second confirms.
+function DeleteButton({ onConfirm }: { onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 3000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      type="button"
+      className={cx("del", armed && "confirm")}
+      aria-label={armed ? "Confirm delete" : "Delete message"}
+      title={armed ? "Click again to delete" : "Delete message"}
+      onClick={() => {
+        if (armed) onConfirm();
+        else setArmed(true);
+      }}
+    >
+      <Icon name="trash" size={14} />
+      {armed && <span>Delete?</span>}
+    </button>
   );
 }
 
@@ -1333,6 +1375,7 @@ function BotTurn({
   toolVisibility,
   audioOutEnabled,
   onDecide,
+  onDelete,
 }: {
   items: ChatItem[];
   active: boolean;
@@ -1341,6 +1384,7 @@ function BotTurn({
   toolVisibility: ToolVisibility;
   audioOutEnabled: boolean;
   onDecide: (item: ChatItem, s: "approved" | "denied") => void;
+  onDelete?: () => void;
 }) {
   const [showMeta, setShowMeta] = useState(false);
   const lastItem = items[items.length - 1];
@@ -1413,6 +1457,7 @@ function BotTurn({
       <div className={cx("foot", showMeta && "show-meta")} key="foot">
         <CopyButton text={copyValue} />
         {audioOutEnabled && !active && copyValue && <SpeakButton text={copyValue} />}
+        {onDelete && !active && <DeleteButton onConfirm={onDelete} />}
         {model && <span className="by">{model}</span>}
         {hasStats && (
           <>

@@ -39,6 +39,12 @@ func (r *liveRegistry) end(sessionID string) {
 	r.mu.Unlock()
 }
 
+func (r *liveRegistry) running(sessionID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.turns[sessionID] != nil
+}
+
 func (r *liveRegistry) cancel(sessionID string) {
 	r.mu.Lock()
 	t := r.turns[sessionID]
