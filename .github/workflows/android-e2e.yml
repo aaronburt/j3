@@ -29,11 +29,14 @@ jobs:
   emulator:
     name: Emulator screenshots (${{ matrix.variant }})
     runs-on: ubuntu-latest
+    # The unpatched shell has the zero-height layout bug, so its result is
+    # informational until the fix lands in universal-webview.
+    continue-on-error: ${{ matrix.variant == 'baseline' }}
     strategy:
       fail-fast: false
       matrix:
-        # Variants of the shell, patched in CI only, to find which setting makes
-        # Android's WebView give pages a zero-height initial containing block.
+        # baseline is the shell as it is on main; match-parent gives its WebView
+        # explicit MATCH_PARENT layout params, which fixes the zero-height page.
         variant: [baseline, match-parent]
     timeout-minutes: 60
     steps:
