@@ -115,6 +115,8 @@ export function Chat({
   const [liveTotals, setLiveTotals] = useState<Totals>(noTotals);
   const [lastTokensIn, setLastTokensIn] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const localPrompts = useRef(0);
+  const remoteTurn = useRef(false);
   const [loadedSession, setLoadedSession] = useState("");
   const [customIntro, setCustomIntro] = useState<IntroCopy | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -288,12 +290,32 @@ export function Chat({
     };
   }, [introReady, sessionId]);
 
+  // Ask the server to replay a turn that is already streaming, e.g. one
+  // started from another device, whenever this session or the link changes.
+  useEffect(() => {
+    if (!socket || !connected || !sessionId || loadedSession !== sessionId) return;
+    socket.send({ type: "session_watch", session_id: sessionId });
+  }, [socket, connected, sessionId, loadedSession]);
+
   useEffect(() => {
     if (!socket) return;
     return socket.onEvent((event) => {
       if (!event.session_id || event.session_id !== sessionId) return;
       liveEventEpoch.current += 1;
       switch (event.type) {
+        case "turn_started":
+          setRunning(true);
+          break;
+        case "user_message": {
+          if (localPrompts.current > 0) {
+            localPrompts.current -= 1;
+            break;
+          }
+          remoteTurn.current = true;
+          const text = event.text ?? "";
+          setItems(sessionId, (xs) => [...xs, { type: "user", text }]);
+          break;
+        }
         case "token_delta": {
           const delta = event.text ?? "";
           if (!delta) break;
@@ -379,6 +401,12 @@ export function Chat({
         case "turn_done":
           setRunning(false);
           setItems(sessionId, cancelPending);
+          localPrompts.current = 0;
+          if (remoteTurn.current) {
+            // Another device drove this turn; reload so history is exact.
+            remoteTurn.current = false;
+            setReloadKey((k) => k + 1);
+          }
           break;
         case "error":
           setError(event.text || "Something went wrong.");
@@ -402,6 +430,7 @@ export function Chat({
     setUploadError("");
     setError("");
     setRunning(true);
+    localPrompts.current += 1;
     liveEventEpoch.current += 1;
     setItems(sessionId, (xs) => [
       ...xs,
