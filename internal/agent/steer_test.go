@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/maximhq/bifrost/core/schemas"
 
@@ -210,5 +211,43 @@ func TestRunRejectsDuplicateSession(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// selfSteeringLLM steers its own session on every call, simulating a user who
+// keeps sending messages faster than the model can answer.
+type selfSteeringLLM struct {
+	a     *Agent
+	mu    sync.Mutex
+	calls int
+}
+
+func (l *selfSteeringLLM) StreamTurn(context.Context, string, string, []schemas.ChatMessage, []schemas.ChatTool, func(string)) (llm.Turn, error) {
+	l.mu.Lock()
+	l.calls++
+	l.mu.Unlock()
+	l.a.Steer("s", SteerInput{Prompt: "one more thing"})
+	return llm.Turn{Text: "ok"}, nil
+}
+
+func TestSteerRestartsAreCapped(t *testing.T) {
+	l := &selfSteeringLLM{}
+	a, _ := setup(t, l)
+	l.a = a
+	done := make(chan error, 1)
+	go func() { done <- a.Run(context.Background(), "s", "start", func(Event) {}) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("turn never ended under continuous steering")
+	}
+	maxSteps := a.Config.Load().MaxSteps
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if want := maxSteps + maxSteerRestarts; l.calls != want {
+		t.Fatalf("LLM calls = %d, want %d", l.calls, want)
 	}
 }

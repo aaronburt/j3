@@ -24,8 +24,12 @@ const (
 	compactThreshold     = 0.75
 	fallbackContextToks  = 128000
 	autoTitleRunes       = 60
-	defaultSessionTitle  = "New session"
-	systemPrompt         = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
+	// maxSteerRestarts caps how many times steering may restart a step
+	// without counting it against maxSteps. Past the cap, restarts use up
+	// steps, so a stream of steers cannot keep a turn running forever.
+	maxSteerRestarts    = 20
+	defaultSessionTitle = "New session"
+	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
 		"Use tools only when needed to fulfil the user's request, and verify any work you perform before answering. " +
 		"Be concise and answer directly. Do not mention tools, tool calls, memory notes, or internal context unless the user explicitly asks about them."
 )
@@ -571,6 +575,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	tools := a.toolDefs(ctx)
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
+	steerRestarts := 0
 	for step := 0; step < maxSteps; step++ {
 		if err := a.applySteer(ctx, sessionID, run, emit); err != nil {
 			return err
@@ -609,7 +614,10 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 						return perr
 					}
 				}
-				step--
+				if steerRestarts < maxSteerRestarts {
+					steerRestarts++
+					step--
+				}
 				continue
 			}
 			return err
@@ -626,7 +634,10 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 
 		if len(turn.ToolCalls) == 0 {
 			if !a.finishRun(sessionID, run) {
-				step--
+				if steerRestarts < maxSteerRestarts {
+					steerRestarts++
+					step--
+				}
 				continue
 			}
 			emit(Event{Type: "turn_done", SessionID: sessionID})
