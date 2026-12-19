@@ -6,7 +6,9 @@ import {
   getSettings,
   isAudioAttachment,
   isImageAttachment,
+  isPDFAttachment,
   listMessages,
+  listProviderModels,
   synthesizeSpeechResponse,
   updateSession,
   uploadFile,
@@ -14,6 +16,7 @@ import {
   type AttachmentJSON,
   type ChatItem,
   type MessageJSON,
+  type ProviderModelJSON,
   type SessionJSON,
   type SettingsJSON,
   type UploadJSON,
@@ -115,6 +118,9 @@ export function Chat({
   const [pickModel, setPickModel] = useState("");
   const [pickError, setPickError] = useState("");
   const [picking, setPicking] = useState(false);
+  const [liveModels, setLiveModels] = useState<ProviderModelJSON[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelFilter, setModelFilter] = useState("");
   const [attachments, setAttachments] = useState<UploadJSON[]>([]);
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState("");
@@ -166,6 +172,10 @@ export function Chat({
       cancel = true;
     };
   }, [sessionId]);
+
+  useEffect(() => {
+    setLiveModels([]);
+  }, [session?.provider]);
 
   useEffect(() => {
     sessionRef.current = sessionId;
@@ -435,17 +445,33 @@ export function Chat({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [hasPendingApproval]);
 
+  const fetchModels = (provider: string, refresh = false) => {
+    if (!provider) return;
+    setModelsLoading(true);
+    listProviderModels(provider, refresh).then(
+      (list) => {
+        if (sessionRef.current !== sessionId) return;
+        setLiveModels(list);
+      },
+      () => {},
+    ).finally(() => setModelsLoading(false));
+  };
+
   const togglePicker = () => {
     if (pickerOpen) {
       setPickerOpen(false);
       return;
     }
     setPickModel(session?.model ?? "");
+    setModelFilter("");
     setPickError("");
     setPickerOpen(true);
     getSettings().then(setSettings, (err: unknown) => {
       setPickError(err instanceof ApiError ? err.message : "Could not load providers.");
     });
+    if (session?.provider) {
+      fetchModels(session.provider, false);
+    }
   };
 
   const applySessionModel = async () => {
@@ -465,7 +491,17 @@ export function Chat({
   };
 
   const selectedProvider = settings?.providers.find((p) => p.name === session?.provider);
-  const modelOptions = Array.from(new Set([...(selectedProvider?.models ?? []), ...(session?.model ? [session.model] : [])]));
+  const modelMeta = new Map(liveModels.map((m) => [m.id, m]));
+  const modelOptions = Array.from(
+    new Set([...(selectedProvider?.models ?? []), ...liveModels.map((m) => m.id), ...(session?.model ? [session.model] : [])]),
+  );
+  const filteredModels = modelFilter.trim()
+    ? modelOptions.filter((id) => {
+        const q = modelFilter.trim().toLowerCase();
+        const name = modelMeta.get(id)?.name?.toLowerCase() ?? "";
+        return id.toLowerCase().includes(q) || name.includes(q);
+      })
+    : modelOptions;
   const hour = new Date().getHours();
   const greeting =
     hour >= 23 || hour < 5
@@ -486,6 +522,7 @@ export function Chat({
   ];
   const audioOutEnabled = Boolean(settings?.media?.audio_out);
   const missingVision = attachments.some(isImageAttachment) && !settings?.media?.vision;
+  const missingOCR = attachments.some(isPDFAttachment) && !settings?.media?.ocr;
   const missingAudioIn = attachments.some(isAudioAttachment) && !settings?.media?.audio_in;
   const rendered: ReactNode[] = [];
   for (let i = 0; i < items.length; ) {
@@ -617,25 +654,85 @@ export function Chat({
         >
           {pickerOpen && (
             <div ref={modelMenuRef} className="model-menu" role="dialog" aria-label="Model and usage">
-              <div className="eyebrow">Model</div>
-              <div className="model-list" role="radiogroup" aria-label="Model">
-                {modelOptions.length === 0 && <p className="model-note">No models configured. Add models in Settings.</p>}
-                {modelOptions.map((model) => (
+              <div className="flex items-center justify-between gap-2">
+                <div className="eyebrow">Model</div>
+                {session?.provider && (
                   <button
-                    key={model}
                     type="button"
-                    role="radio"
-                    aria-checked={pickModel === model}
-                    className="model-opt"
-                    onClick={() => {
-                      setPickModel(model);
-                      setPickError("");
-                    }}
+                    className="text-[11px] font-semibold text-muted hover:text-ink disabled:opacity-50"
+                    disabled={modelsLoading}
+                    onClick={() => fetchModels(session.provider, true)}
                   >
-                    <span className="n">{model}</span>
-                    {pickModel === model && <Icon name="check" size={14} />}
+                    {modelsLoading ? "Loading…" : "Refresh"}
                   </button>
-                ))}
+                )}
+              </div>
+              {modelOptions.length > 8 && (
+                <input
+                  type="search"
+                  value={modelFilter}
+                  onChange={(e) => setModelFilter(e.target.value)}
+                  placeholder={`Filter ${modelOptions.length} models…`}
+                  className="mb-1.5 w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
+                />
+              )}
+              <div className="model-list" role="radiogroup" aria-label="Model">
+                {modelOptions.length === 0 && !modelsLoading && (
+                  <p className="model-note">No models available. Add models in Settings or check your provider key.</p>
+                )}
+                {modelOptions.length === 0 && modelsLoading && <p className="model-note">Loading models from provider…</p>}
+                {modelOptions.length > 0 && filteredModels.length === 0 && <p className="model-note">No matching models.</p>}
+                {filteredModels.map((model) => {
+                  const meta = modelMeta.get(model);
+                  const badges: string[] = [];
+                  if (meta?.context_length && meta.context_length > 0) {
+                    badges.push(meta.context_length >= 1000 ? `${Math.round(meta.context_length / 1000)}k` : String(meta.context_length));
+                  }
+                  if (meta?.input_modalities?.includes("image")) badges.push("vision");
+                  if (meta?.input_modalities?.includes("audio") || meta?.output_modalities?.includes("audio")) badges.push("audio");
+                  if (meta?.supports_reasoning) badges.push("reasoning");
+                  if (meta?.deprecated) badges.push("deprecated");
+                  const tipParts: string[] = [];
+                  if (meta?.name && meta.name !== model) tipParts.push(meta.name);
+                  if (meta && ((meta.in_usd_per_mtok ?? 0) > 0 || (meta.out_usd_per_mtok ?? 0) > 0)) {
+                    tipParts.push(`$${(meta.in_usd_per_mtok ?? 0).toFixed(2)}/$${(meta.out_usd_per_mtok ?? 0).toFixed(2)} per M tok`);
+                  }
+                  if (meta?.deprecated && meta.shutdown_date) tipParts.push(`Retires ${meta.shutdown_date}`);
+                  return (
+                    <button
+                      key={model}
+                      type="button"
+                      role="radio"
+                      aria-checked={pickModel === model}
+                      title={tipParts.length > 0 ? tipParts.join(" · ") : undefined}
+                      className="model-opt"
+                      onClick={() => {
+                        setPickModel(model);
+                        setPickError("");
+                      }}
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className={cx("n truncate", meta?.deprecated && "line-through opacity-60")}>{model}</span>
+                        {badges.length > 0 && (
+                          <span className="flex shrink-0 items-center gap-1">
+                            {badges.map((b) => (
+                              <span
+                                key={b}
+                                className={cx(
+                                  "rounded px-1 py-px font-mono text-[9px] uppercase tracking-wide",
+                                  b === "deprecated" ? "bg-err/15 text-err" : "bg-black/10 text-muted",
+                                )}
+                              >
+                                {b}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                      {pickModel === model && <Icon name="check" size={14} />}
+                    </button>
+                  );
+                })}
               </div>
               {pickError && (
                 <p role="alert" className="model-note err">
@@ -734,13 +831,16 @@ export function Chat({
                 )}
               </div>
             )}
-            {(missingVision || missingAudioIn) && (
+            {(missingVision || missingOCR || missingAudioIn) && (
               <div className="file-status text-xs text-muted">
-                {missingVision && missingAudioIn
-                  ? "No vision or audio input model configured — files will be attached by path only (configure in Settings → Media models)."
-                  : missingVision
-                    ? "No vision model configured — image will be attached by path only (configure in Settings → Media models)."
-                    : "No audio input model configured — audio will be attached by path only (configure in Settings → Media models)."}
+                {[
+                  missingVision ? "vision model" : "",
+                  missingOCR ? "OCR model" : "",
+                  missingAudioIn ? "audio input model" : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ")}{" "}
+                not configured — file(s) will be attached by path only (configure in Settings → Media models).
               </div>
             )}
             {uploadError && (
