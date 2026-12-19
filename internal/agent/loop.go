@@ -446,6 +446,9 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 	if tc.Name == "web_fetch" || tc.Name == "web_screenshot" {
 		policy = a.webFetchPolicy(sess.ID, tc)
 	}
+	if tc.Name == "ssh_exec" {
+		policy = a.sshExecPolicy(tc)
+	}
 	switch policy {
 	case "auto":
 		return "", true, nil
