@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -225,5 +226,35 @@ func TestCrons(t *testing.T) {
 	s.DeleteCron(ctx, "1")
 	if jobs, _ := s.ListCrons(ctx); len(jobs) != 0 {
 		t.Error("delete")
+	}
+}
+
+func TestDeleteMessageCascadesToolResults(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	s.CreateSession(ctx, Session{ID: "a", Title: "A", Provider: "p", Model: "m"})
+	s.CreateSession(ctx, Session{ID: "b", Title: "B", Provider: "p", Model: "m"})
+	u, _ := s.AddMessage(ctx, Message{SessionID: "a", Role: "user", Text: "run it"})
+	as, _ := s.AddMessage(ctx, Message{SessionID: "a", Role: "assistant", PayloadJSON: `{"tool_calls":[{"id":"c1"}]}`})
+	s.AddMessage(ctx, Message{SessionID: "a", Role: "tool", Text: "out", ToolCallID: "c1"})
+	s.AddMessage(ctx, Message{SessionID: "b", Role: "tool", Text: "other", ToolCallID: "c1"})
+	if err := s.DeleteMessage(ctx, "b", as); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-session delete: %v", err)
+	}
+	if err := s.DeleteMessage(ctx, "a", as); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := s.Messages(ctx, "a", 0)
+	if len(msgs) != 1 || msgs[0].ID != u {
+		t.Fatalf("%+v", msgs)
+	}
+	if other, _ := s.Messages(ctx, "b", 0); len(other) != 1 {
+		t.Fatal("other session touched")
+	}
+	if err := s.DeleteMessage(ctx, "a", u); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMessage(ctx, "a", u); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want not found, got %v", err)
 	}
 }
