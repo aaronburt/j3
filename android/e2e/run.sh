@@ -163,6 +163,8 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
 adb shell am wait-for-broadcast-idle 2>/dev/null || true
 sleep 10 # let a restored snapshot settle
 adb shell wm user-rotation lock 0
+# Each CI run signs with a fresh debug key, so drop any copy left in the AVD.
+adb uninstall "$PKG" >/dev/null 2>&1 || true
 adb install -r -g "$APK" || { echo "install failed"; exit 1; }
 adb shell getprop ro.build.version.release | sed 's/^/android /'
 adb shell wm size; adb shell wm density
