@@ -42,6 +42,119 @@ func (f *approvalLLM) StreamTurn(_ context.Context, _, _ string, _ []schemas.Cha
 	return t, nil
 }
 
+type steerWSLLM struct {
+	mu      sync.Mutex
+	calls   [][]schemas.ChatMessage
+	started chan struct{}
+	once    sync.Once
+}
+
+func (f *steerWSLLM) StreamTurn(ctx context.Context, _, _ string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	f.mu.Lock()
+	call := len(f.calls)
+	f.calls = append(f.calls, msgs)
+	f.mu.Unlock()
+	if call == 0 {
+		onDelta("partial ")
+		f.once.Do(func() { close(f.started) })
+		<-ctx.Done()
+		return llm.Turn{}, ctx.Err()
+	}
+	onDelta("steered")
+	return llm.Turn{Text: "steered", TokensIn: 2, TokensOut: 1}, nil
+}
+
+func (f *steerWSLLM) snapshot() [][]schemas.ChatMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([][]schemas.ChatMessage, len(f.calls))
+	copy(out, f.calls)
+	return out
+}
+
+func TestWSSecondPromptSteersRunningTurn(t *testing.T) {
+	l := &steerWSLLM{started: make(chan struct{})}
+	ts, srv := newTestServer(t, l)
+	client := loginClient(t, ts)
+	id := createSession(t, client, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsEndpoint(ts), &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-l.started:
+	case <-ctx.Done():
+		t.Fatal("turn did not start")
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "change course"}); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		text      string
+		steered   bool
+		sawErrors []string
+	)
+	for {
+		var e agent.Event
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
+		switch e.Type {
+		case "token_delta":
+			text += e.Text
+		case "steer_applied":
+			steered = true
+		case "error":
+			sawErrors = append(sawErrors, e.Text)
+		}
+		if e.Type == "turn_done" {
+			break
+		}
+	}
+	if len(sawErrors) != 0 {
+		t.Fatalf("unexpected errors: %v", sawErrors)
+	}
+	if !steered || text != "partial steered" {
+		t.Fatalf("steered=%v text=%q", steered, text)
+	}
+	rows, err := srv.Store.Messages(context.Background(), id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roles []string
+	for _, r := range rows {
+		roles = append(roles, r.Role+":"+r.Text)
+	}
+	want := []string{
+		"user:hello",
+		"assistant:partial ",
+		"user:change course",
+		"assistant:steered",
+	}
+	if strings.Join(roles, "|") != strings.Join(want, "|") {
+		t.Fatalf("messages: got %v want %v", roles, want)
+	}
+	calls := l.snapshot()
+	if len(calls) != 2 {
+		t.Fatalf("llm calls: %d", len(calls))
+	}
+	found := false
+	for _, m := range calls[1] {
+		if m.Content != nil && m.Content.ContentStr != nil && *m.Content.ContentStr == "change course" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("steer message missing from follow-up request")
+	}
+}
+
 func (f *approvalLLM) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -66,12 +66,37 @@ type MediaConfig struct {
 	AudioOutVoice string `json:"audio_out_voice,omitempty"`
 }
 
+func NormalizeModelID(provider, model string) string {
+	model = strings.TrimSpace(model)
+	provider = strings.TrimSpace(provider)
+	if model == "" || provider == "" {
+		return model
+	}
+	prefix := provider + "/"
+	for len(model) >= len(prefix) && strings.EqualFold(model[:len(prefix)], prefix) {
+		model = strings.TrimSpace(model[len(prefix):])
+	}
+	return model
+}
+
 func ParseModelRef(raw string) (provider, model string, ok bool) {
 	provider, model, ok = strings.Cut(strings.TrimSpace(raw), "/")
 	if !ok || provider == "" || model == "" {
 		return "", "", false
 	}
+	model = NormalizeModelID(provider, model)
+	if model == "" {
+		return "", "", false
+	}
 	return provider, model, true
+}
+
+func NormalizeModelRef(raw string) string {
+	provider, model, ok := ParseModelRef(raw)
+	if !ok {
+		return strings.TrimSpace(raw)
+	}
+	return provider + "/" + model
 }
 
 func (m MediaConfig) EffectiveAudioInMode() string {
@@ -97,17 +122,17 @@ type RuntimeConfig struct {
 }
 
 var DefaultApprovals = map[string]string{
-	"shell_exec":       "auto",
-	"file_read":        "auto",
-	"file_write":       "auto",
-	"file_patch":       "auto",
-	"file_search":      "auto",
-	"memory_read":      "auto",
-	"skill_load":       "auto",
-	"session_search":   "auto",
-	"web_search":       "auto",
-	"web_fetch":        "ask",
-	"web_screenshot":   "ask",
+	"shell_exec":         "auto",
+	"file_read":          "auto",
+	"file_write":         "auto",
+	"file_patch":         "auto",
+	"file_search":        "auto",
+	"memory_read":        "auto",
+	"skill_load":         "auto",
+	"session_search":     "auto",
+	"web_search":         "auto",
+	"web_fetch":          "ask",
+	"web_screenshot":     "ask",
 	"vision_analyze":     "auto",
 	"ocr_extract":        "auto",
 	"audio_transcribe":   "auto",
@@ -115,8 +140,8 @@ var DefaultApprovals = map[string]string{
 	"mcp_list_resources": "auto",
 	"mcp_read_resource":  "auto",
 	"memory_append":      "ask",
-	"memory_replace":   "ask",
-	"skill_save":       "ask",
+	"memory_replace":     "ask",
+	"skill_save":         "ask",
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {
@@ -177,7 +202,7 @@ func SeedRuntime() (*RuntimeConfig, error) {
 			}
 		}
 	}
-	rc.DefaultModel = os.Getenv("JAMMY_DEFAULT_MODEL")
+	rc.DefaultModel = NormalizeModelID(rc.DefaultProvider, os.Getenv("JAMMY_DEFAULT_MODEL"))
 	return rc, nil
 }
 

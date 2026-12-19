@@ -73,6 +73,16 @@ func newFakeLLMServer(t *testing.T, hits *atomic.Int32) *httptest.Server {
 	return ts
 }
 
+func TestMCPStatusesEmpty(t *testing.T) {
+	c := newClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("unexpected LLM request")
+	}, baseConfig())
+	statuses, err := c.MCPStatuses(context.Background())
+	if err != nil || len(statuses) != 0 {
+		t.Fatalf("statuses=%+v err=%v", statuses, err)
+	}
+}
+
 func TestMCPToolsAndExecute(t *testing.T) {
 	allowPrivateMCPForTest(t)
 	t.Setenv("OPENAI_API_KEY", "resolved-secret")

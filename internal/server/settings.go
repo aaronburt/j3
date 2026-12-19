@@ -107,14 +107,14 @@ func validateMediaModel(rc *config.RuntimeConfig, field, raw string) (string, er
 	if v == "" {
 		return "", nil
 	}
-	provider, _, ok := config.ParseModelRef(v)
+	provider, model, ok := config.ParseModelRef(v)
 	if !ok {
 		return "", fmt.Errorf("invalid media.%s %q: expected provider/model", field, v)
 	}
 	if _, exists := rc.Providers[provider]; !exists {
 		return "", fmt.Errorf("unknown media.%s provider %q", field, provider)
 	}
-	return v, nil
+	return provider + "/" + model, nil
 }
 
 func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
@@ -196,19 +196,19 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 		rc.DefaultProvider = *req.DefaultProvider
 	}
 	if req.DefaultModel != nil {
-		rc.DefaultModel = *req.DefaultModel
+		rc.DefaultModel = config.NormalizeModelID(rc.DefaultProvider, *req.DefaultModel)
 	}
 	if req.Fallbacks != nil {
 		out := make([]string, 0, len(*req.Fallbacks))
 		for _, f := range *req.Fallbacks {
-			provider, _, ok := config.ParseModelRef(f)
+			provider, model, ok := config.ParseModelRef(f)
 			if !ok {
 				return fmt.Errorf("invalid fallback %q", f)
 			}
 			if _, exists := rc.Providers[provider]; !exists {
 				return fmt.Errorf("unknown fallback provider %q", provider)
 			}
-			out = append(out, strings.TrimSpace(f))
+			out = append(out, provider+"/"+model)
 		}
 		rc.Fallbacks = out
 	}
