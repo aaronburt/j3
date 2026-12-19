@@ -1,96 +1,95 @@
 package server
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/json"
-	"encoding/pem"
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/aaronburt/j3/internal/sshgw"
 )
 
-func sshKeys(t *testing.T) (priv, pub string) {
-	t.Helper()
-	p, k, _ := ed25519.GenerateKey(rand.Reader)
-	block, err := ssh.MarshalPrivateKey(k, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp, _ := ssh.NewPublicKey(p)
-	return string(pem.EncodeToMemory(block)), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sp)))
+type stubGateway struct {
+	logins []sshgw.Login
+	err    error
 }
 
-func TestSSHHostsAPI(t *testing.T) {
-	ts, srv := newTestServerWith(t, nil, nil)
-	client := loginClient(t, ts)
-	priv, pub := sshKeys(t)
-	put := func(hosts any) (int, []byte) {
-		b, _ := json.Marshal(map[string]any{"hosts": hosts})
-		return doJSON(t, client, http.MethodPut, ts.URL+"/api/ssh/hosts", string(b))
-	}
-	host := map[string]any{"name": "web1", "host": "10.0.0.5", "user": "deploy", "private_key": priv, "host_key": pub}
+func (g stubGateway) Logins(context.Context) ([]sshgw.Login, error)  { return g.logins, g.err }
+func (g stubGateway) HasLogin(context.Context, string) (bool, error) { return true, g.err }
+func (g stubGateway) Exec(context.Context, string, string, int) (sshgw.Result, error) {
+	return sshgw.Result{}, errors.New("not used")
+}
 
-	status, body := put([]any{host})
-	if status != http.StatusOK {
-		t.Fatalf("put status=%d body=%s", status, body)
+func TestSSHHostsDisabledWithoutGateway(t *testing.T) {
+	ts, _ := newTestServerWith(t, nil, nil)
+	client := loginClient(t, ts)
+	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/ssh/hosts", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"enabled":false`) {
+		t.Fatalf("status=%d body=%s", status, body)
 	}
-	if strings.Contains(string(body), "PRIVATE KEY") {
-		t.Fatalf("PUT leaked the private key: %s", body)
-	}
-	if got := srv.Config.Load().SSHHosts; len(got) != 1 || got[0].PrivateKey != priv {
-		t.Fatalf("key not stored: %+v", got)
-	}
-	status, body = doJSON(t, client, http.MethodGet, ts.URL+"/api/ssh/hosts", "")
-	if status != http.StatusOK || strings.Contains(string(body), "PRIVATE KEY") || !strings.Contains(string(body), `"has_key":true`) || !strings.Contains(string(body), "SHA256:") {
+}
+
+func TestSSHHostsAndApprovals(t *testing.T) {
+	ts, srv := newTestServerWith(t, nil, nil)
+	srv.Agent.SSH = stubGateway{logins: []sshgw.Login{{Name: "web1", Description: "Web"}, {Name: "db1"}}}
+	client := loginClient(t, ts)
+
+	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/ssh/hosts", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"enabled":true`) || !strings.Contains(string(body), `"web1"`) {
 		t.Fatalf("list status=%d body=%s", status, body)
 	}
 
-	// Saving again without a key keeps the stored one; approval can change.
-	edit := map[string]any{"name": "web1", "host": "10.0.0.5", "user": "deploy", "host_key": pub, "approval": "auto"}
-	if status, body = put([]any{edit}); status != http.StatusOK {
-		t.Fatalf("edit status=%d body=%s", status, body)
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/ssh/approvals", `{"approvals":{"web1":"auto","db1":"ask","old":""}}`)
+	if status != http.StatusOK {
+		t.Fatalf("put status=%d body=%s", status, body)
 	}
-	if got := srv.Config.Load().SSHHosts[0]; got.PrivateKey != priv || got.Approval != "auto" {
-		t.Fatalf("edit lost key or approval: %+v", got)
+	got := srv.Config.Load().SSHApprovals
+	if len(got) != 2 || got["web1"] != "auto" || got["db1"] != "ask" {
+		t.Fatalf("stored approvals %v", got)
+	}
+	status, body = doJSON(t, client, http.MethodGet, ts.URL+"/api/ssh/hosts", "")
+	if !strings.Contains(string(body), `"approval":"auto"`) {
+		t.Fatalf("list lost approvals: %d %s", status, body)
 	}
 
-	bad := []map[string]any{
-		{"name": "Bad Name", "host": "h", "user": "u", "private_key": priv, "host_key": pub},
-		{"name": "new", "host": "h", "user": "u", "host_key": pub},
-		{"name": "x", "host": "h", "user": "u", "private_key": "junk", "host_key": pub},
-		{"name": "x", "host": "h", "user": "u", "private_key": priv, "host_key": "junk"},
-		{"name": "x", "host": "h", "user": "u", "private_key": priv, "host_key": pub, "approval": "smart"},
-	}
-	for i, b := range bad {
-		if status, body := put([]any{b}); status != http.StatusBadRequest {
-			t.Errorf("case %d: status=%d body=%s", i, status, body)
+	for _, bad := range []string{`{}`, `{"approvals":{"web1":"smart"}}`, `{"approvals":{"":"ask"}}`, `nope`} {
+		if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/ssh/approvals", bad); status != http.StatusBadRequest {
+			t.Errorf("%s: status=%d", bad, status)
 		}
 	}
-	if status, _ := put([]any{host, host}); status != http.StatusBadRequest {
-		t.Error("duplicate names accepted")
-	}
-
-	if status, body = put([]any{}); status != http.StatusOK || len(srv.Config.Load().SSHHosts) != 0 {
-		t.Fatalf("clear status=%d body=%s", status, body)
-	}
-	if status, _ := doJSON(t, client, http.MethodPost, ts.URL+"/api/ssh/scan", `{"host":""}`); status != http.StatusBadRequest {
-		t.Errorf("scan with no host: status=%d", status)
+	if status, _ = doJSON(t, client, http.MethodPut, ts.URL+"/api/ssh/approvals", `{"approvals":{}}`); status != http.StatusOK || srv.Config.Load().SSHApprovals != nil {
+		t.Fatalf("clear: status=%d approvals=%v", status, srv.Config.Load().SSHApprovals)
 	}
 }
 
-func TestSSHHostsRequireLogin(t *testing.T) {
+func TestSSHHostsReportGatewayError(t *testing.T) {
+	ts, srv := newTestServerWith(t, nil, nil)
+	srv.Agent.SSH = stubGateway{err: errors.New("ssh gateway unreachable")}
+	client := loginClient(t, ts)
+	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/ssh/hosts", "")
+	if status != http.StatusOK || !strings.Contains(string(body), "unreachable") || !strings.Contains(string(body), `"enabled":true`) {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+}
+
+func TestSSHEndpointsRequireLogin(t *testing.T) {
 	ts, _ := newTestServerWith(t, nil, nil)
-	for _, path := range []string{"/api/ssh/hosts", "/api/ssh/scan"} {
-		resp, err := http.Get(ts.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusMethodNotAllowed {
-			t.Errorf("%s: unauthenticated status=%d", path, resp.StatusCode)
-		}
+	resp, err := http.Get(ts.URL + "/api/ssh/hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated status=%d", resp.StatusCode)
+	}
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/ssh/approvals", strings.NewReader(`{"approvals":{}}`))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated put status=%d", resp.StatusCode)
 	}
 }

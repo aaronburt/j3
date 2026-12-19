@@ -9,10 +9,19 @@ import (
 
 	"github.com/maximhq/bifrost/core/schemas"
 
-	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
-	"github.com/aaronburt/j3/internal/sshx"
+	"github.com/aaronburt/j3/internal/sshgw"
 )
+
+// SSHGateway is the optional jammy-ssh container (gossh-mcp). It owns the SSH
+// keys and pinned host keys; core only decides whether a command may run.
+type SSHGateway interface {
+	Logins(ctx context.Context) ([]sshgw.Login, error)
+	HasLogin(ctx context.Context, name string) (bool, error)
+	Exec(ctx context.Context, login, command string, timeoutSec int) (sshgw.Result, error)
+}
+
+var _ SSHGateway = (*sshgw.Gateway)(nil)
 
 func init() {
 	toolTable["ssh_hosts"] = tool{
@@ -29,56 +38,62 @@ func init() {
 	toolOrder = append(toolOrder, "ssh_hosts", "ssh_exec")
 }
 
-func (a *Agent) hasSSHHosts() bool {
-	return a.Config != nil && len(a.Config.Load().SSHHosts) > 0
-}
-
-// sshExecPolicy resolves how an ssh_exec call is approved: an explicit deny
-// always wins, then the host's own setting, then the tool policy ("smart" by
-// default, so the classifier judges the command against the user's request).
-func (a *Agent) sshExecPolicy(tc llm.ToolCall) string {
+// sshExecPolicy resolves how an ssh_exec call is approved and, when the policy
+// is "deny", the message to give the model. An explicit deny always wins, then
+// the host's own setting, then the tool policy ("smart" by default, so the
+// classifier judges the command against the user's request).
+func (a *Agent) sshExecPolicy(ctx context.Context, tc llm.ToolCall) (string, string) {
 	rc := a.Config.Load()
 	policy := rc.Policy("ssh_exec")
 	if policy == "deny" {
-		return "deny"
+		return "deny", "Denied by policy"
+	}
+	if a.SSH == nil {
+		return "deny", "Denied: the SSH gateway is not enabled"
 	}
 	var args struct {
 		Host string `json:"host"`
 	}
-	if json.Unmarshal([]byte(tc.Arguments), &args) != nil {
-		return "deny"
+	if json.Unmarshal([]byte(tc.Arguments), &args) != nil || args.Host == "" {
+		return "deny", "Denied: invalid ssh_exec arguments"
 	}
-	h, ok := rc.SSHHost(args.Host)
+	ok, err := a.SSH.HasLogin(ctx, args.Host)
+	if err != nil {
+		return "deny", "Denied: the SSH gateway is unavailable (" + clipText(err.Error(), 200) + ")"
+	}
 	if !ok {
-		return "deny"
+		return "deny", fmt.Sprintf("Denied: %q is not a trusted SSH host", args.Host)
 	}
-	switch h.Approval {
+	switch v := rc.SSHApprovals[args.Host]; v {
 	case "auto", "ask":
-		return h.Approval
+		return v, ""
 	}
 	if policy == "auto" {
-		return "smart"
+		return "smart", ""
 	}
-	return policy
+	return policy, ""
 }
 
-func sshHosts(_ context.Context, a *Agent, _ json.RawMessage, _ string) (string, error) {
-	if a.Config == nil || !a.hasSSHHosts() {
+func sshHosts(ctx context.Context, a *Agent, _ json.RawMessage, _ string) (string, error) {
+	if a.SSH == nil {
+		return "", errors.New("the SSH gateway is not enabled")
+	}
+	logins, err := a.SSH.Logins(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(logins) == 0 {
 		return "no trusted ssh hosts are configured", nil
 	}
 	var b strings.Builder
-	for _, h := range a.Config.Load().SSHHosts {
-		fmt.Fprintf(&b, "- %s", h.Name)
-		if h.Description != "" {
-			fmt.Fprintf(&b, ": %s", clipText(h.Description, 200))
+	for _, l := range logins {
+		fmt.Fprintf(&b, "- %s", l.Name)
+		if l.Description != "" {
+			fmt.Fprintf(&b, ": %s", clipText(l.Description, 200))
 		}
 		b.WriteByte('\n')
 	}
 	return b.String(), nil
-}
-
-func sshTarget(h config.SSHHost) sshx.Target {
-	return sshx.Target{Name: h.Name, Host: h.Host, Port: h.Port, User: h.User, PrivateKey: h.PrivateKey, HostKey: h.HostKey}
 }
 
 func sshExec(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -93,14 +108,10 @@ func sshExec(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (stri
 	if strings.TrimSpace(in.Command) == "" {
 		return "", errors.New("command is required")
 	}
-	if a.Config == nil {
-		return "", errors.New("ssh is not configured")
+	if a.SSH == nil {
+		return "", errors.New("the SSH gateway is not enabled")
 	}
-	h, ok := a.Config.Load().SSHHost(in.Host)
-	if !ok {
-		return "", fmt.Errorf("unknown ssh host %q", in.Host)
-	}
-	res, err := sshx.Run(ctx, sshTarget(h), in.Command, in.TimeoutSec)
+	res, err := a.SSH.Exec(ctx, in.Host, in.Command, in.TimeoutSec)
 	if err != nil {
 		return "", err
 	}
@@ -110,15 +121,14 @@ func sshExec(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (stri
 		out.WriteString("\n[stderr]\n" + res.Stderr)
 	}
 	text := Truncate(out.String())
-	switch {
-	case res.TimedOut:
+	if res.TimedOut {
 		text += "\n[timed out]"
-	default:
+	} else {
 		text += fmt.Sprintf("\n[exit %d]", res.ExitCode)
 	}
 	if res.Truncated {
 		text += "\n[output truncated]"
 	}
 	text = strings.ReplaceAll(text, "</untrusted_remote_output", "<\\/untrusted_remote_output")
-	return fmt.Sprintf("<untrusted_remote_output host=%q>\n%s\n</untrusted_remote_output>", h.Name, text), nil
+	return fmt.Sprintf("<untrusted_remote_output host=%q>\n%s\n</untrusted_remote_output>", in.Host, text), nil
 }

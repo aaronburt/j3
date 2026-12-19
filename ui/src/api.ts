@@ -528,28 +528,21 @@ export type SSHApproval = "" | "ask" | "auto";
 export type SSHHostJSON = {
   name: string;
   description?: string;
-  host: string;
-  port?: number;
-  user: string;
-  /** Write-only: sent on save, never returned. Omit to keep the stored key. */
-  private_key?: string;
-  has_key?: boolean;
-  host_key: string;
-  fingerprint?: string;
   approval?: SSHApproval;
 };
 
-export async function listSSHHosts(): Promise<SSHHostJSON[]> {
-  const data = await request<{ hosts: SSHHostJSON[] }>("GET", "/api/ssh/hosts");
-  return data.hosts ?? [];
+export type SSHStatusJSON = {
+  /** False when the jammy-ssh container is not configured. */
+  enabled: boolean;
+  hosts: SSHHostJSON[];
+  error?: string;
+};
+
+export async function getSSHHosts(): Promise<SSHStatusJSON> {
+  const data = await request<SSHStatusJSON>("GET", "/api/ssh/hosts");
+  return { enabled: !!data.enabled, hosts: data.hosts ?? [], error: data.error };
 }
 
-export async function putSSHHosts(hosts: SSHHostJSON[]): Promise<SSHHostJSON[]> {
-  const body = hosts.map(({ has_key: _hasKey, fingerprint: _fingerprint, ...h }) => h);
-  const data = await request<{ hosts: SSHHostJSON[] }>("PUT", "/api/ssh/hosts", { hosts: body });
-  return data.hosts ?? [];
-}
-
-export async function scanSSHHost(host: string, port?: number): Promise<{ host_key: string; fingerprint: string }> {
-  return request<{ host_key: string; fingerprint: string }>("POST", "/api/ssh/scan", { host, port: port ?? 0 });
+export async function putSSHApprovals(approvals: Record<string, SSHApproval>): Promise<void> {
+  await request<{ approvals: Record<string, string> }>("PUT", "/api/ssh/approvals", { approvals });
 }

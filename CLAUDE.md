@@ -1,8 +1,8 @@
 # Jammy Workspace Rules
 
 ## Architecture (Non-Negotiable)
-- **4 containers only:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy), `jammy-workspace` (Ubuntu sandbox + `jammy-execd`), `jammy-search` (stock SearXNG), `jammy-browser` (headless Chromium driven over CDP). No others.
-- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`. `jammy-browser` is equally untrusted: internal network only, egress solely through core's browser proxy, no secrets, no volumes.
+- **4 containers, plus one optional:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy), `jammy-workspace` (Ubuntu sandbox + `jammy-execd`), `jammy-search` (stock SearXNG), `jammy-browser` (headless Chromium driven over CDP), and the optional `jammy-ssh` (stock `gossh-mcp` image, compose profile `ssh`, off by default). No others.
+- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`. `jammy-browser` is equally untrusted: internal network only, egress solely through core's browser proxy, no secrets, no volumes. `jammy-ssh` holds the SSH keys and pinned host keys, so core never does: it is reachable only from core (network `jammy_ssh`, `internal: true`), publishes no ports, is not on the workspace or browser networks, and core still gates every `ssh_exec` (classifier, per-host approval) before calling it.
 - **Treat execd as hostile:** cap sizes and timeouts on everything it returns; never follow paths it returns.
 - **Web content is hostile:** wrap fetched text as untrusted and never grant it authority.
 - **LLM SDK:** import `github.com/maximhq/bifrost/core` (NOT `bifrost-go-sdk`). Use its real symbols; never invent shims.

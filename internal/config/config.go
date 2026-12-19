@@ -15,6 +15,10 @@ type Env struct {
 	DataDir     string
 	SearxngURL  string
 	BrowserCDP  string
+	// SSHURL and SSHSecret point at the optional jammy-ssh container
+	// (gossh-mcp). Both empty means SSH is off.
+	SSHURL    string
+	SSHSecret string
 }
 
 func LoadEnv() (Env, error) {
@@ -30,7 +34,13 @@ func LoadEnv() (Env, error) {
 	if dir == "" {
 		dir = "/data"
 	}
+	sshURL, sshSecret := strings.TrimSpace(os.Getenv("JAMMY_SSH_URL")), os.Getenv("JAMMY_SSH_SECRET")
+	if (sshURL == "") != (sshSecret == "") {
+		return Env{}, errors.New("JAMMY_SSH_URL and JAMMY_SSH_SECRET must be set together")
+	}
 	return Env{
+		SSHURL:      sshURL,
+		SSHSecret:   sshSecret,
 		MasterKey:   key,
 		AccessToken: token,
 		DataDir:     dir,
@@ -55,36 +65,6 @@ type MCPServer struct {
 	Name    string            `json:"name"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`
-}
-
-// SSHHost is a trusted SSH endpoint. PrivateKey is stored only inside the
-// encrypted runtime config and is never sent to the model, the workspace or
-// the UI. Approval is "" (follow the ssh_exec tool policy, "smart" by default,
-// so the classifier checks each command against the user's request), "ask"
-// (always prompt) or "auto" (never prompt).
-type SSHHost struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Host        string `json:"host"`
-	Port        int    `json:"port,omitempty"`
-	User        string `json:"user"`
-	PrivateKey  string `json:"private_key"`
-	HostKey     string `json:"host_key"`
-	Approval    string `json:"approval,omitempty"`
-}
-
-func (h SSHHost) Auto() bool { return h.Approval == "auto" }
-
-func (rc *RuntimeConfig) SSHHost(name string) (SSHHost, bool) {
-	if rc == nil {
-		return SSHHost{}, false
-	}
-	for _, h := range rc.SSHHosts {
-		if h.Name == name {
-			return h, true
-		}
-	}
-	return SSHHost{}, false
 }
 
 type MediaConfig struct {
@@ -150,7 +130,10 @@ type RuntimeConfig struct {
 	Approvals           map[string]string   `json:"approvals,omitempty"`
 	Prices              map[string]Price    `json:"prices,omitempty"`
 	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`
-	SSHHosts            []SSHHost           `json:"ssh_hosts,omitempty"`
+	// SSHApprovals sets how ssh_exec is approved per gateway login: "ask"
+	// (always prompt) or "auto" (never prompt). A login with no entry follows
+	// the ssh_exec tool policy, which defaults to "smart" (the classifier).
+	SSHApprovals map[string]string `json:"ssh_approvals,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{

@@ -175,6 +175,7 @@ type Agent struct {
 	Approvals     *Approvals
 	Search        *web.Searcher
 	Fetch         fetcher
+	SSH           SSHGateway
 	ContextTokens int
 	sourceMu      sync.Mutex
 	sourced       map[string]map[string]struct{}
@@ -449,7 +450,10 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 		policy = a.webFetchPolicy(sess.ID, tc)
 	}
 	if tc.Name == "ssh_exec" {
-		policy = a.sshExecPolicy(tc)
+		var denied string
+		if policy, denied = a.sshExecPolicy(ctx, tc); policy == "deny" {
+			return denied, false, nil
+		}
 	}
 	switch policy {
 	case "auto":

@@ -105,6 +105,30 @@ func TestLoadEnv(t *testing.T) {
 	}
 }
 
+func TestLoadEnvSSHGateway(t *testing.T) {
+	t.Setenv("JAMMY_MASTER_KEY", strings.Repeat("ab", 32))
+	t.Setenv("JAMMY_ACCESS_TOKEN", "tok")
+	t.Setenv("JAMMY_SSH_URL", "")
+	t.Setenv("JAMMY_SSH_SECRET", "")
+	if e, err := LoadEnv(); err != nil || e.SSHURL != "" || e.SSHSecret != "" {
+		t.Fatalf("ssh should be off by default: %+v %v", e, err)
+	}
+	t.Setenv("JAMMY_SSH_URL", "http://jammy-ssh:8080/")
+	if _, err := LoadEnv(); err == nil {
+		t.Error("url without secret accepted")
+	}
+	t.Setenv("JAMMY_SSH_URL", "")
+	t.Setenv("JAMMY_SSH_SECRET", "s")
+	if _, err := LoadEnv(); err == nil {
+		t.Error("secret without url accepted")
+	}
+	t.Setenv("JAMMY_SSH_URL", " http://jammy-ssh:8080/ ")
+	e, err := LoadEnv()
+	if err != nil || e.SSHURL != "http://jammy-ssh:8080/" || e.SSHSecret != "s" {
+		t.Fatalf("%+v %v", e, err)
+	}
+}
+
 func TestExplicitPolicy(t *testing.T) {
 	var nilRC *RuntimeConfig
 	if _, ok := nilRC.ExplicitPolicy("web_fetch"); ok {

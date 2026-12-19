@@ -43,7 +43,7 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 **Do NOT build**
 - Stealth or fingerprint spoofing in the browser, CAPTCHA or bot-challenge solving, or proxy rotation to get past bot protection
 - Custom Dockerfiles, forks or patches for `jammy-search` / `jammy-browser`: use the upstream images with config only
-- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search` and `jammy-browser`.
+- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search`, `jammy-browser` and the optional `jammy-ssh` (§5.9).
 - Postgres, Redis, vector DBs or embeddings (SQLite FTS5 + Markdown only)
 - gRPC, Protobuf, SSH (use JSON/NDJSON HTTP + WS over the Unix socket)
 - Docker socket mounts
@@ -241,14 +241,16 @@ CREATE TABLE settings (
 - `jammy_browser`: bridge, `internal: true`, subnet `172.31.0.0/24`; core joins it at `172.31.0.2`. `JAMMY_INTERNAL_CIDR` covers both `172.30.0.0/24` and `172.31.0.0/24`.
 - `jammy_ipc`: `tmpfs` (`size=1m,noexec,nosuid,nodev`). `jammy_internal`: bridge, `internal: true`, subnet `172.30.0.0/24`.
 
-### 9. Trusted SSH hosts (`internal/sshx/`, `internal/agent/tools_ssh.go`, `internal/server/ssh.go`)
-Side feature: the agent can run commands on machines the user has explicitly trusted. Adapted from `aaronburt/gossh-mcp` as built-in code (no fifth container, no separate MCP server) so the approval gate and trust boundary stay in one place.
-- **Core dials, never the workspace.** `jammy-core` opens the SSH connection directly to the configured `host:port`, bypassing the egress proxy (trusted hosts are often on a LAN or tailnet, which the SSRF guard blocks). Only hosts in the trusted list are reachable; the workspace gets no route, key or credential.
-- **Config:** `RuntimeConfig.SSHHosts` (name, description, host, port, user, private key, pinned host key, per-host approval). Stored inside the AES-GCM encrypted runtime config. The private key is write-only through the API: `GET /api/ssh/hosts` returns only `has_key` and the host-key fingerprint. `POST /api/ssh/scan` reads a server's host key so the user can confirm the fingerprint before pinning it.
-- **Tools:** `ssh_hosts` (names and descriptions only) and `ssh_exec(host, command, timeout_sec)`. Neither is offered when no hosts are configured.
-- **Approval:** `ssh_exec` defaults to `smart`. Deterministic rules deny unknown hosts, empty commands and the destructive-command pattern. Otherwise the classifier judges whether the command matches the user's request and asks the user when it strays (modifies state, broader than asked). A host can be set to `ask` (always prompt) or `auto` (never prompt); an explicit `deny` tool policy beats both. Headless runs cannot prompt, so `ask` outcomes are denied.
-- **Hostile output:** remote output is capped (1 MiB per stream, then 16 KB to the model), timed out (60 s default, 600 s max), wrapped in `<untrusted_remote_output>` and never granted authority. A timeout kills the remote process group.
-- **Non-goals (v1):** interactive PTY, SFTP, jump hosts, password auth.
+### 9. Trusted SSH hosts (optional `jammy-ssh` container; `internal/sshgw/`, `internal/agent/tools_ssh.go`, `internal/server/ssh.go`)
+Side feature: the agent can run commands on machines the user has explicitly trusted. It runs as a separate, optional container so the SSH keys never live in `jammy-core`. Decision (Dec 2026, Aaron): more containers in exchange for compartmentalisation, and the user can turn it off.
+- **Container:** the unmodified `ghcr.io/aaronburt/gossh-mcp` image (pinned tag, `JAMMY_SSH_VERSION`), compose profile `ssh` (off unless `COMPOSE_PROFILES=ssh`). Its config (`gossh/gossh.json`, `:ro`) lists the logins, each with a key file (`gossh/keys/`, `:ro`) and a pinned host key; gossh-mcp refuses a server whose key changes. `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, 128 MB, no published ports.
+- **Networks:** `jammy_ssh` (`internal: true`, 172.33.0.0/24, core 172.33.0.2, jammy-ssh 172.33.0.3) and `jammy_ssh_out` (plain bridge, so it can reach the trusted hosts, LAN or tailnet). Not on the workspace or browser networks. 172.33.0.0/24 is in core's internal CIDR list, so the egress proxy refuses to dial it.
+- **Auth:** gossh-mcp's single bearer secret. The same value is `secret` in `gossh.json` and `JAMMY_SSH_SECRET` for core; core also needs `JAMMY_SSH_URL`. Both empty means the feature is off and the tools are not offered. Setting only one is a startup error.
+- **Core is the policy point.** `internal/sshgw` is a small MCP client (streamable HTTP, classic 2025-06-18 handshake, fresh session per call). Core exposes `ssh_hosts` (names and descriptions from `list_logins`) and `ssh_exec(host, command, timeout_sec)`, which calls gossh-mcp's `exec` only after approval. The model never sees the gateway directly, and the gateway is not registered as a general MCP server (which would skip these checks).
+- **Approval:** `ssh_exec` defaults to `smart`. Core first checks the host is a current login (unknown host or unreachable gateway is denied with a clear message). Deterministic rules deny empty commands and the destructive-command pattern. Otherwise the classifier judges whether the command matches the user's request and asks the user when it strays (modifies state, broader than asked). Per-host override in Settings: `ask` (always prompt) or `auto` (never prompt), stored as `ssh_approvals` in the encrypted runtime config. An explicit `deny` tool policy beats both. Headless runs cannot prompt, so `ask` outcomes are denied.
+- **Hostile output:** gateway replies are untrusted. Login lists are sanitised and capped; command output is capped (1 MiB per stream from gossh-mcp, then 16 KB to the model), wrapped in `<untrusted_remote_output>` and never granted authority. gossh-mcp enforces the command timeout (60 s default, 600 s max) and kills the remote process group.
+- **UI:** Settings → Trusted SSH hosts shows each login and its approval setting, or how to turn the feature on when it is off. Keys, host keys and the host list are managed in `gossh/gossh.json`, not in Jammy.
+- **Non-goals (v1):** interactive PTY, SFTP, jump hosts, password auth, editing logins from the UI.
 
 ## 6. Phased Checklist
 
@@ -400,8 +402,8 @@ Keep under 60 lines.
 # Jammy Workspace Rules
 
 ## Architecture (Non-Negotiable)
-- **4 containers only:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy), `jammy-workspace` (Ubuntu sandbox + `jammy-execd`), `jammy-search` (stock SearXNG), `jammy-browser` (headless Chromium driven over CDP). No others.
-- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`. `jammy-browser` is equally untrusted: internal network only, egress solely through core's browser proxy, no secrets, no volumes.
+- **4 containers, plus one optional:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy), `jammy-workspace` (Ubuntu sandbox + `jammy-execd`), `jammy-search` (stock SearXNG), `jammy-browser` (headless Chromium driven over CDP), and the optional `jammy-ssh` (stock `gossh-mcp` image, compose profile `ssh`, off by default). No others.
+- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`. `jammy-browser` is equally untrusted: internal network only, egress solely through core's browser proxy, no secrets, no volumes. `jammy-ssh` holds the SSH keys and pinned host keys, so core never does: it is reachable only from core (network `jammy_ssh`, `internal: true`), publishes no ports, is not on the workspace or browser networks, and core still gates every `ssh_exec` (classifier, per-host approval) before calling it.
 - **Treat execd as hostile:** cap sizes and timeouts on everything it returns; never follow paths it returns.
 - **LLM SDK:** import `github.com/maximhq/bifrost/core` (NOT `bifrost-go-sdk`). Use symbol names from `docs/bifrost-notes.md`; never invent shims.
 - **No bloat:** no Postgres, Redis, vector DBs, gRPC, or sidecar containers.
