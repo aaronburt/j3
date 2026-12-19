@@ -809,7 +809,7 @@ func TestMediaSettings(t *testing.T) {
 	}
 
 	// Valid media settings persist
-	payload := `{"media":{"vision":"openai/gpt-4o","audio_in":"anthropic/claude","audio_in_mode":"chat_audio","audio_out":"openai/tts-1","audio_out_voice":"alloy"}}`
+	payload := `{"media":{"vision":"openai/gpt-4o","ocr":"openai/ocr-1","audio_in":"anthropic/claude","audio_in_mode":"chat_audio","audio_out":"openai/tts-1","audio_out_voice":"alloy"}}`
 	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", payload)
 	if status != http.StatusOK {
 		t.Fatalf("save media status %d body %s", status, body)
@@ -820,6 +820,7 @@ func TestMediaSettings(t *testing.T) {
 	}
 	want := config.MediaConfig{
 		Vision:        "openai/gpt-4o",
+		OCR:           "openai/ocr-1",
 		AudioIn:       "anthropic/claude",
 		AudioInMode:   "chat_audio",
 		AudioOut:      "openai/tts-1",
@@ -836,7 +837,7 @@ func TestMediaSettings(t *testing.T) {
 		t.Fatalf("loaded media %+v want %+v", loaded.Media, want)
 	}
 
-	// Deleting openai clears Vision and AudioOut but keeps AudioIn (anthropic)
+	// Deleting openai clears Vision, OCR, and AudioOut but keeps AudioIn (anthropic)
 	status, body = doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/openai", "")
 	if status != http.StatusOK {
 		t.Fatalf("delete provider status %d body %s", status, body)
@@ -845,7 +846,7 @@ func TestMediaSettings(t *testing.T) {
 	if err := json.Unmarshal(body, &after); err != nil {
 		t.Fatal(err)
 	}
-	if after.Media.Vision != "" || after.Media.AudioOut != "" || after.Media.AudioIn != "anthropic/claude" {
+	if after.Media.Vision != "" || after.Media.OCR != "" || after.Media.AudioOut != "" || after.Media.AudioIn != "anthropic/claude" {
 		t.Fatalf("unexpected media after delete openai: %+v", after.Media)
 	}
 }

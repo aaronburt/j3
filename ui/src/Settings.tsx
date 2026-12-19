@@ -45,6 +45,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "web_fetch", fallback: "ask" },
   { name: "web_screenshot", fallback: "ask" },
   { name: "vision_analyze", fallback: "auto" },
+  { name: "ocr_extract", fallback: "auto" },
   { name: "audio_transcribe", fallback: "auto" },
   { name: "audio_speak", fallback: "auto" },
 ];
@@ -89,6 +90,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [reasoningDraft, setReasoningDraft] = useState("");
   const [compactLimitDraft, setCompactLimitDraft] = useState("");
   const [mediaVisionDraft, setMediaVisionDraft] = useState("");
+  const [mediaOCRDraft, setMediaOCRDraft] = useState("");
   const [mediaAudioInDraft, setMediaAudioInDraft] = useState("");
   const [mediaAudioInModeDraft, setMediaAudioInModeDraft] = useState<"transcription" | "chat_audio">("transcription");
   const [mediaAudioOutDraft, setMediaAudioOutDraft] = useState("");
@@ -136,6 +138,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setReasoningDraft(s.reasoning_effort || "auto");
         setCompactLimitDraft(s.compact_limit > 0 ? String(s.compact_limit) : "");
         setMediaVisionDraft(s.media?.vision ?? "");
+        setMediaOCRDraft(s.media?.ocr ?? "");
         setMediaAudioInDraft(s.media?.audio_in ?? "");
         setMediaAudioInModeDraft(s.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
         setMediaAudioOutDraft(s.media?.audio_out ?? "");
@@ -311,6 +314,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const saveMedia = (override?: Partial<MediaConfig>) => {
     const nextMedia: MediaConfig = {
       vision: (override?.vision ?? mediaVisionDraft).trim(),
+      ocr: (override?.ocr ?? mediaOCRDraft).trim(),
       audio_in: (override?.audio_in ?? mediaAudioInDraft).trim(),
       audio_in_mode: (override?.audio_in_mode ?? mediaAudioInModeDraft) === "chat_audio" ? "chat_audio" : "transcription",
       audio_out: (override?.audio_out ?? mediaAudioOutDraft).trim(),
@@ -319,6 +323,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
     const cur = settings.media ?? {};
     if (
       nextMedia.vision === (cur.vision ?? "") &&
+      nextMedia.ocr === (cur.ocr ?? "") &&
       nextMedia.audio_in === (cur.audio_in ?? "") &&
       nextMedia.audio_in_mode === (cur.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription") &&
       nextMedia.audio_out === (cur.audio_out ?? "") &&
@@ -330,6 +335,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       () => putSettings({ media: nextMedia }),
       (next) => {
         setMediaVisionDraft(next.media?.vision ?? "");
+        setMediaOCRDraft(next.media?.ocr ?? "");
         setMediaAudioInDraft(next.media?.audio_in ?? "");
         setMediaAudioInModeDraft(next.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
         setMediaAudioOutDraft(next.media?.audio_out ?? "");
@@ -337,6 +343,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       },
       (prev) => {
         setMediaVisionDraft(prev?.media?.vision ?? "");
+        setMediaOCRDraft(prev?.media?.ocr ?? "");
         setMediaAudioInDraft(prev?.media?.audio_in ?? "");
         setMediaAudioInModeDraft(prev?.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
         setMediaAudioOutDraft(prev?.media?.audio_out ?? "");
@@ -387,6 +394,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setDefaultProviderDraft((cur) => (cur === prev?.default_provider ? next.default_provider : cur));
         setFallbacksDraft((cur) => (cur === (prev?.fallbacks.join(", ") ?? "") ? next.fallbacks.join(", ") : cur));
         setMediaVisionDraft((cur) => (cur === (prev?.media?.vision ?? "") ? (next.media?.vision ?? "") : cur));
+        setMediaOCRDraft((cur) => (cur === (prev?.media?.ocr ?? "") ? (next.media?.ocr ?? "") : cur));
         setMediaAudioInDraft((cur) => (cur === (prev?.media?.audio_in ?? "") ? (next.media?.audio_in ?? "") : cur));
         setMediaAudioOutDraft((cur) => (cur === (prev?.media?.audio_out ?? "") ? (next.media?.audio_out ?? "") : cur));
         setAvailableModels((cur) => {
@@ -662,6 +670,19 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
             onBlur={() => saveMedia()}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             placeholder="provider/model (e.g. openai/gpt-4o)"
+            className={cx(inputClass, "font-mono")}
+          />
+          <label htmlFor="media-ocr" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            OCR model (PDFs &amp; scanned docs)
+          </label>
+          <input
+            id="media-ocr"
+            list="media-vision-models"
+            value={mediaOCRDraft}
+            onChange={(e) => setMediaOCRDraft(e.target.value)}
+            onBlur={() => saveMedia()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="provider/model (e.g. mistral/mistral-ocr-latest)"
             className={cx(inputClass, "font-mono")}
           />
           <label htmlFor="media-audio-in" className="text-[11px] font-bold uppercase tracking-wider text-muted">

@@ -59,6 +59,7 @@ type MCPServer struct {
 
 type MediaConfig struct {
 	Vision        string `json:"vision,omitempty"`
+	OCR           string `json:"ocr,omitempty"`
 	AudioIn       string `json:"audio_in,omitempty"`
 	AudioInMode   string `json:"audio_in_mode,omitempty"`
 	AudioOut      string `json:"audio_out,omitempty"`
@@ -108,6 +109,7 @@ var DefaultApprovals = map[string]string{
 	"web_fetch":        "ask",
 	"web_screenshot":   "ask",
 	"vision_analyze":   "auto",
+	"ocr_extract":      "auto",
 	"audio_transcribe": "auto",
 	"audio_speak":      "auto",
 	"memory_append":    "ask",
