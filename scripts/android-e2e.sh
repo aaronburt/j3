@@ -120,6 +120,10 @@ fill_field() {
 	return 1
 }
 
+# foreground: bring the app to the front, keeping its process (and its
+# in-memory session cookie) alive.
+foreground() { adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
+
 launch() {
 	adb shell am force-stop "$PKG"
 	adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
@@ -178,7 +182,8 @@ fi
 pass() {
 	local name=$1
 	log "$name"
-	launch
+	foreground
+	sleep 3
 	wait_chat 60 || echo "chat view not found at $name"
 	sleep 2
 	shot "$name-chat"
@@ -207,6 +212,12 @@ sleep 2
 adb shell dumpsys window | grep -m1 -E 'mCurrentRotation|rotation=' || true
 pass phone-landscape
 adb shell wm user-rotation lock 0
+
+log "restart: is the session still there after the process is killed?"
+launch
+if wait_chat 30; then logged_in=true; else logged_in=false; fi
+shot after-restart
+printf '{"label":"restart after force-stop","logged_in":%s}\n' "$logged_in" | tee -a "$OUT/metrics.jsonl"
 
 adb shell dumpsys window windows 2>/dev/null | grep -E 'mFrame|Window #' | head -20 > "$OUT/windows.txt" || true
 adb logcat -d -t 300 > "$OUT/logcat.txt" 2>&1 || true

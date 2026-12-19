@@ -28,7 +28,7 @@ def main():
     if not pages:
         print(json.dumps({"error": "no page"}))
         return 1
-    ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=10)
+    ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
     ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": EXPR}}))
     while True:
         msg = json.loads(ws.recv())
