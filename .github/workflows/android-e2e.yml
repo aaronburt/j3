@@ -7,11 +7,10 @@ name: Android emulator test
 
 on:
   pull_request:
-    paths:
-      - "android/**"
-      - "ui/**"
-      - "scripts/android-e2e*"
-      - ".github/workflows/android-e2e.yml"
+    paths: ["android/**"]
+  push:
+    branches: [main]
+    paths: ["android/**"]
   workflow_dispatch:
     inputs:
       shell_ref:
@@ -67,6 +66,25 @@ jobs:
         working-directory: shell
         run: ./gradlew assembleJammyDebug
 
+      - uses: docker/setup-buildx-action@v4
+
+      # The server images only change when the Go code, the UI, the assets or
+      # the Docker setup change, so save them under a hash of exactly those and
+      # skip the build entirely when nothing relevant moved.
+      - name: Restore built server images
+        id: images-cache
+        uses: actions/cache@v5
+        with:
+          path: /tmp/jammy-images
+          key: jammy-images-${{ hashFiles('j3/cmd/**', 'j3/internal/**', 'j3/ui/**', 'j3/assets/**', 'j3/docker/**', 'j3/go.mod', 'j3/go.sum', 'j3/docker-compose.yml') }}
+
+      - name: Restore Docker layer cache
+        uses: actions/cache@v5
+        with:
+          path: /tmp/buildx-cache
+          key: buildx-${{ hashFiles('j3/docker/Dockerfile.*', 'j3/go.sum', 'j3/ui/package-lock.json') }}
+          restore-keys: buildx-
+
       - name: Start the Jammy stack
         working-directory: j3
         run: |
@@ -75,7 +93,35 @@ jobs:
             echo "JAMMY_ACCESS_TOKEN=$(openssl rand -hex 24)"
             echo "SEARXNG_SECRET=$(openssl rand -hex 32)"
           } > .env
-          docker compose up -d --build
+          # Layer-cache settings for the build below.
+          cat > "$RUNNER_TEMP/compose-cache.yml" <<'YAML'
+          services:
+            jammy-core:
+              build:
+                cache_from: ["type=local,src=/tmp/buildx-cache/core"]
+                cache_to: ["type=local,dest=/tmp/buildx-cache-new/core,mode=max"]
+            jammy-workspace:
+              build:
+                cache_from: ["type=local,src=/tmp/buildx-cache/workspace"]
+                cache_to: ["type=local,dest=/tmp/buildx-cache-new/workspace,mode=max"]
+          YAML
+          if [ "${{ steps.images-cache.outputs.cache-hit }}" = true ]; then
+            echo "Server images unchanged: loading them instead of building"
+            docker load -i /tmp/jammy-images/images.tar
+            docker compose up -d --no-build
+          else
+            # Build with a layer cache kept between runs; fall back to a plain
+            # build if the cache setup misbehaves.
+            docker compose -f docker-compose.yml -f "$RUNNER_TEMP/compose-cache.yml" up -d --build \
+              || docker compose up -d --build
+            if [ -d /tmp/buildx-cache-new ]; then
+              rm -rf /tmp/buildx-cache
+              mv /tmp/buildx-cache-new /tmp/buildx-cache
+            fi
+            mkdir -p /tmp/jammy-images
+            docker save -o /tmp/jammy-images/images.tar \
+              $(docker compose config --images | grep -E 'jammy-(core|workspace)')
+          fi
           for _ in $(seq 1 60); do
             [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/health)" = 200 ] && break
             sleep 2
@@ -84,7 +130,7 @@ jobs:
           token=$(sed -n 's/^JAMMY_ACCESS_TOKEN=//p' .env)
           echo "::add-mask::$token"
           echo "JAMMY_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
-          docker builder prune -af >/dev/null
+          docker builder prune -af >/dev/null || true
           df -h /
 
       - name: Install script dependencies
@@ -96,6 +142,42 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # Cache the AVD, its snapshot and the system image so later runs boot in
+      # seconds instead of downloading and cold-booting Android.
+      - name: Restore AVD cache
+        uses: actions/cache/restore@v5
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images
+          key: avd-api35-google_apis-x86_64-pixel_6-v2
+
+      - name: Create AVD and boot snapshot (cache miss only)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
+      # Save the AVD now, before the test dirties it with an installed app.
+      - name: Save AVD cache
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images
+          key: avd-api35-google_apis-x86_64-pixel_6-v2
+
       - name: Run the app in an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -103,8 +185,10 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash j3/scripts/android-e2e.sh
+          script: bash j3/android/e2e/run.sh
         env:
           APK: ${{ github.workspace }}/shell/app/build/outputs/apk/jammy/debug/app-jammy-debug.apk
           OUT: ${{ github.workspace }}/android-e2e-out

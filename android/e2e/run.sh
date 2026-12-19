@@ -4,10 +4,10 @@
 # at several screen sizes with the keyboard open and closed. Run by
 # .github/workflows/android-e2e.yml inside reactivecircus/android-emulator-runner.
 #
-#   APK=app-jammy-debug.apk JAMMY_ACCESS_TOKEN=... scripts/android-e2e.sh
+#   APK=app-jammy-debug.apk JAMMY_ACCESS_TOKEN=... android/e2e/run.sh
 #
-# Always exits after taking whatever screenshots it can; it fails only if the
-# app never reached Jammy's chat view.
+# Always takes whatever screenshots it can. It fails if the app never reached
+# Jammy's chat view, or if the page layout is wrong at any screen size.
 set -uo pipefail
 
 PKG=dev.aaronburt.jammy.debug
@@ -15,7 +15,7 @@ APK=${APK:?set APK}
 TOKEN=${JAMMY_ACCESS_TOKEN:?set JAMMY_ACCESS_TOKEN}
 SERVER_URL=${SERVER_URL:-http://10.0.2.2:8080}
 OUT=${OUT:-android-e2e-out}
-HERE=$(cd "$(dirname "$0")/android-e2e" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd)
 DUMP="$OUT/ui.xml"
 mkdir -p "$OUT/dumps"
 : > "$OUT/metrics.jsonl"
@@ -61,11 +61,25 @@ metrics() {
 		"$label" "$size" "$wv" "$(ime_shown && echo true || echo false)" "$page" | tee -a "$OUT/metrics.jsonl"
 }
 
+# dismiss_anr: a freshly restored emulator snapshot is slow for a while, and
+# Android may put a "... isn't responding" dialog over the app. Tap Wait.
+dismiss_anr() {
+	if python3 -I "$HERE/ui.py" has "$DUMP" "isn't responding"; then
+		echo "dismissing an ANR dialog"
+		local xy
+		xy=$(python3 -I "$HERE/ui.py" center "$DUMP" --text "Wait") && adb shell input tap $xy
+		sleep 2
+	fi
+}
+
 # wait_for SUBSTRING SECONDS: wait until some node's text or description has it.
 wait_for() {
 	local deadline=$((SECONDS + $2))
 	while [ $SECONDS -lt $deadline ]; do
-		dump && python3 -I "$HERE/ui.py" has "$DUMP" "$1" && return 0
+		if dump; then
+			python3 -I "$HERE/ui.py" has "$DUMP" "$1" && return 0
+			dismiss_anr
+		fi
 		sleep 2
 	done
 	return 1
@@ -76,9 +90,12 @@ wait_for() {
 wait_chat() {
 	local deadline=$((SECONDS + $1))
 	while [ $SECONDS -lt $deadline ]; do
-		if dump && ! python3 -I "$HERE/ui.py" has "$DUMP" "Access token" &&
-			python3 -I "$HERE/ui.py" center "$DUMP" --class android.widget.EditText >/dev/null; then
-			return 0
+		if dump; then
+			if ! python3 -I "$HERE/ui.py" has "$DUMP" "Access token" &&
+				python3 -I "$HERE/ui.py" center "$DUMP" --class android.widget.EditText >/dev/null; then
+				return 0
+			fi
+			dismiss_anr
 		fi
 		sleep 2
 	done
@@ -141,7 +158,13 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
+adb shell am wait-for-broadcast-idle 2>/dev/null || true
+sleep 10 # let a restored snapshot settle
 adb shell wm user-rotation lock 0
+# Each CI run signs with a fresh debug key, so drop any copy left in the AVD.
+adb uninstall "$PKG" >/dev/null 2>&1 || true
 adb install -r -g "$APK" || { echo "install failed"; exit 1; }
 adb shell getprop ro.build.version.release | sed 's/^/android /'
 adb shell wm size; adb shell wm density
@@ -179,6 +202,33 @@ else
 	echo "chat view not found"
 fi
 
+layout_ok=true
+
+# check_layout NAME: the page's .app container must fill the viewport and the
+# composer must sit at its bottom. This is what broke when the WebView had no
+# layout size and the page got a zero-height initial containing block.
+check_layout() {
+	local result
+	result=$(tail -n 1 "$OUT/metrics.jsonl" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+p = d.get("page", {})
+app, comp, ih = p.get("app"), p.get("composer"), p.get("innerHeight")
+if not (app and comp and ih):
+    print("no page metrics")
+elif app["height"] < 0.9 * ih:
+    print("app container is %dpx tall in a %dpx viewport" % (app["height"], ih))
+elif comp["top"] + comp["height"] > ih + 2 or comp["top"] < ih / 2:
+    print("composer at %dpx is not at the bottom of the %dpx viewport" % (comp["top"], ih))
+')
+	if [ -n "$result" ]; then
+		echo "LAYOUT FAIL ($1): $result"
+		layout_ok=false
+	else
+		echo "layout ok ($1)"
+	fi
+}
+
 # pass SIZE_LABEL: chat, keyboard open, keyboard closed again.
 pass() {
 	local name=$1
@@ -188,8 +238,9 @@ pass() {
 	wait_chat 60 || echo "chat view not found at $name"
 	sleep 2
 	shot "$name-chat"
-	CDP_MODE=probe metrics "$name chat"
-	tap_node --class android.widget.EditText --index 0 || echo "no composer"
+	metrics "$name chat"
+	check_layout "$name"
+	tap_node --class android.widget.EditText --index -1 || echo "no composer" # the composer is the last text field
 	for _ in 1 2 3 4 5 6 7 8 9 10; do ime_shown && break; sleep 1; done
 	sleep 1
 	shot "$name-keyboard-open"
@@ -223,4 +274,4 @@ printf '{"label":"restart after force-stop","logged_in":%s}\n' "$logged_in" | te
 adb shell dumpsys window windows 2>/dev/null | grep -E 'mFrame|Window #' | head -20 > "$OUT/windows.txt" || true
 adb logcat -d -t 300 > "$OUT/logcat.txt" 2>&1 || true
 
-$chat_ok
+$chat_ok && $layout_ok
