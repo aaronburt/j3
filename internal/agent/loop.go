@@ -376,7 +376,11 @@ func (a *Agent) persistUserInput(ctx context.Context, sessionID, prompt string, 
 		}
 		userText = prefix + "\n" + userText
 	}
-	return a.persistUserMessage(ctx, sessionID, userText, attachments)
+	if err := a.persistUserMessage(ctx, sessionID, userText, attachments); err != nil {
+		return err
+	}
+	emit(Event{Type: "user_message", SessionID: sessionID, Text: prompt})
+	return nil
 }
 
 func (a *Agent) applySteer(ctx context.Context, sessionID string, run *steerRun, emit func(Event)) error {
