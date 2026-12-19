@@ -9,7 +9,7 @@ import {
   isPDFAttachment,
   listMessages,
   listProviderModels,
-  synthesizeSpeech,
+  synthesizeSpeechResponse,
   updateSession,
   uploadFile,
   uploadPreviewURL,
@@ -1158,24 +1158,90 @@ function SpeakButton({ text }: { text: string }) {
     setError("");
     try {
       let url = cachedTextRef.current === text ? urlRef.current : null;
-      if (!url) {
-        setState("loading");
-        const blob = await synthesizeSpeech(text);
-        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-        url = URL.createObjectURL(blob);
-        urlRef.current = url;
-        cachedTextRef.current = text;
-      }
       const audio = audioRef.current ?? new Audio();
       audioRef.current = audio;
-      audio.src = url;
       audio.onended = () => setState("idle");
       audio.onerror = () => {
         setState("idle");
         setError("Playback failed");
       };
-      await audio.play();
+      if (url) {
+        audio.src = url;
+        await audio.play();
+        setState("playing");
+        return;
+      }
+
+      setState("loading");
+      const res = await synthesizeSpeechResponse(text);
+      const canStream =
+        typeof MediaSource !== "undefined" &&
+        MediaSource.isTypeSupported("audio/mpeg") &&
+        res.body !== null;
+      if (!canStream) {
+        const blob = await res.blob();
+        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+        url = URL.createObjectURL(blob);
+        urlRef.current = url;
+        cachedTextRef.current = text;
+        audio.src = url;
+        await audio.play();
+        setState("playing");
+        return;
+      }
+
+      const ms = new MediaSource();
+      const streamUrl = URL.createObjectURL(ms);
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = streamUrl;
+      cachedTextRef.current = "";
+      audio.src = streamUrl;
       setState("playing");
+      await new Promise<void>((resolve, reject) => {
+        ms.addEventListener("sourceopen", () => resolve(), { once: true });
+        ms.addEventListener("error", () => reject(new Error("MediaSource error")), { once: true });
+      });
+      const sb = ms.addSourceBuffer("audio/mpeg");
+      const reader = res.body!.getReader();
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let startedPlay = false;
+      const waitUpdate = () =>
+        new Promise<void>((resolve, reject) => {
+          if (!sb.updating) {
+            resolve();
+            return;
+          }
+          sb.addEventListener("updateend", () => resolve(), { once: true });
+          sb.addEventListener("error", () => reject(new Error("SourceBuffer error")), { once: true });
+        });
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        parts.push(new Uint8Array(value));
+        await waitUpdate();
+        sb.appendBuffer(value);
+        if (!startedPlay) {
+          startedPlay = true;
+          void audio.play().catch(() => {});
+        }
+      }
+      await waitUpdate();
+      if (ms.readyState === "open") ms.endOfStream();
+      if (parts.length > 0) {
+        const cachedBlob = new Blob(parts, { type: "audio/mpeg" });
+        const replayUrl = URL.createObjectURL(cachedBlob);
+        audio.onended = () => {
+          setState("idle");
+          if (urlRef.current === streamUrl) {
+            urlRef.current = replayUrl;
+            cachedTextRef.current = text;
+            URL.revokeObjectURL(streamUrl);
+          } else {
+            URL.revokeObjectURL(replayUrl);
+          }
+        };
+      }
     } catch (err) {
       setState("idle");
       setError(err instanceof ApiError ? err.message : "Could not synthesize speech");
