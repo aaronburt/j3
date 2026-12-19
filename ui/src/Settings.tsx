@@ -4,11 +4,14 @@ import {
   deleteProvider,
   getSettings,
   getStatus,
+  listProviderModels,
   listProviderPresets,
   putProvider,
   putSettings,
   type MediaConfig,
   type Policy,
+  type ProviderJSON,
+  type ProviderModelJSON,
   type ProviderPreset,
   type ProviderUpdate,
   type SettingsJSON,
@@ -90,12 +93,34 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [mediaAudioInModeDraft, setMediaAudioInModeDraft] = useState<"transcription" | "chat_audio">("transcription");
   const [mediaAudioOutDraft, setMediaAudioOutDraft] = useState("");
   const [mediaAudioOutVoiceDraft, setMediaAudioOutVoiceDraft] = useState("");
+  const [availableModels, setAvailableModels] = useState<Record<string, ProviderModelJSON[]>>({});
+  const [modelsLoading, setModelsLoading] = useState(false);
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
   const [provModels, setProvModels] = useState("");
   const settingsRef = useRef<SettingsJSON | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const loadModels = (providers: ProviderJSON[], refresh = false) => {
+    const configured = providers.filter((p) => p.configured);
+    if (configured.length === 0) return;
+    setModelsLoading(true);
+    void Promise.allSettled(
+      configured.map(async (p) => ({ name: p.name, models: await listProviderModels(p.name, refresh) })),
+    ).then((results) => {
+      setAvailableModels((prev) => {
+        const next = { ...prev };
+        for (const r of results) {
+          if (r.status === "fulfilled") {
+            next[r.value.name] = r.value.models;
+          }
+        }
+        return next;
+      });
+      setModelsLoading(false);
+    });
+  };
 
   useEffect(() => {
     let cancel = false;
@@ -114,6 +139,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setMediaAudioInModeDraft(s.media?.audio_in_mode === "chat_audio" ? "chat_audio" : "transcription");
         setMediaAudioOutDraft(s.media?.audio_out ?? "");
         setMediaAudioOutVoiceDraft(s.media?.audio_out_voice ?? "");
+        loadModels(s.providers, false);
       },
       (err: unknown) => {
         if (!cancel) setLoadError(reason(err, "failed to load settings"));
@@ -183,7 +209,23 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const labelFor = (id: string) => presetLabels.get(id) ?? id;
   const providerNames = Array.from(new Set([...presets.map((p) => p.id), ...settings.providers.map((p) => p.name)]));
   const defaultProvider = settings.providers.find((p) => p.name === defaultProviderDraft);
-  const providerModels = defaultProvider?.models ?? [];
+  const mergedModelsFor = (provider: ProviderJSON | undefined) => {
+    if (!provider) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const id of [...(provider.models ?? []), ...(availableModels[provider.name] ?? []).map((m) => m.id)]) {
+      const trimmed = id.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+    return out;
+  };
+  const providerModels = mergedModelsFor(defaultProvider);
+  const allProviderModelRefs = Array.from(
+    new Set(settings.providers.flatMap((p) => mergedModelsFor(p).map((m) => `${p.name}/${m}`))),
+  );
+  const totalDiscoveredModels = Object.values(availableModels).reduce((sum, list) => sum + list.length, 0);
 
   const saveFallbacks = () => {
     const draft = fallbacksDraft;
@@ -293,7 +335,13 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
     body.base_url = provBase.trim();
     body.models = Array.from(new Set(provModels.split(",").map((v) => v.trim()).filter(Boolean)));
     setBusy(true);
-    const ok = await mutate(() => putProvider(name, body));
+    const ok = await mutate(
+      () => putProvider(name, body),
+      (next) => {
+        const saved = next.providers.find((p) => p.name === name);
+        if (saved?.configured) loadModels([saved], true);
+      },
+    );
     setBusy(false);
     if (ok) setProvKey("");
   };
@@ -322,6 +370,11 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setMediaVisionDraft((cur) => (cur === (prev?.media?.vision ?? "") ? (next.media?.vision ?? "") : cur));
         setMediaAudioInDraft((cur) => (cur === (prev?.media?.audio_in ?? "") ? (next.media?.audio_in ?? "") : cur));
         setMediaAudioOutDraft((cur) => (cur === (prev?.media?.audio_out ?? "") ? (next.media?.audio_out ?? "") : cur));
+        setAvailableModels((cur) => {
+          const copy = { ...cur };
+          delete copy[name];
+          return copy;
+        });
       },
     ).finally(() => setBusy(false));
   };
@@ -459,9 +512,19 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
               <option value={defaultProviderDraft}>{labelFor(defaultProviderDraft)}</option>
             )}
           </select>
-          <label htmlFor="def-model" className="text-[11px] font-bold uppercase tracking-wider text-muted">
-            Default model
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="def-model" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+              Default model
+            </label>
+            <button
+              type="button"
+              className="text-[11px] font-semibold text-muted hover:text-ink disabled:opacity-50"
+              disabled={modelsLoading || !settings.providers.some((p) => p.configured)}
+              onClick={() => loadModels(settings.providers, true)}
+            >
+              {modelsLoading ? "Loading models…" : `Refresh models${providerModels.length > 0 ? ` (${providerModels.length})` : ""}`}
+            </button>
+          </div>
           <input
             id="def-model"
             list="default-provider-models"
@@ -530,13 +593,25 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       </Card>
 
       <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
-        <div className="px-4 py-3.5 font-bold">Media models</div>
+        <div className="flex items-center justify-between gap-2 px-4 py-3.5">
+          <span className="font-bold">Media models</span>
+          <button
+            type="button"
+            className="text-[11px] font-semibold text-muted hover:text-ink disabled:opacity-50"
+            disabled={modelsLoading || !settings.providers.some((p) => p.configured)}
+            onClick={() => loadModels(settings.providers, true)}
+          >
+            {modelsLoading ? "Loading…" : totalDiscoveredModels > 0 ? `${totalDiscoveredModels} fetched · Refresh` : "Refresh"}
+          </button>
+        </div>
         <div className="flex flex-col gap-2.5 px-4 pb-4">
           <div className="text-xs text-muted">
             Assign specialist <span className="font-mono">provider/model</span> slots using any provider configured above (including custom OpenAI-compatible servers).
           </div>
           <datalist id="all-provider-models">
-            {settings.providers.flatMap((p) => (p.models ?? []).map((m) => <option key={`${p.name}/${m}`} value={`${p.name}/${m}`} />))}
+            {allProviderModelRefs.map((ref) => (
+              <option key={ref} value={ref} />
+            ))}
           </datalist>
           <label htmlFor="media-vision" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Vision model (images &amp; screenshots)
