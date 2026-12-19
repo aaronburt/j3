@@ -85,6 +85,9 @@ services:
       - ./docker/searxng/settings.yml:/etc/searxng/settings.yml:ro
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET}
+      # The image listens on [::] by default, which fails on hosts without
+      # IPv6. The Jammy networks are IPv4-only, so bind IPv4.
+      GRANIAN_HOST: 0.0.0.0
 
   jammy-browser:
     container_name: jammy-browser

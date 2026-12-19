@@ -21,6 +21,6 @@
 ## Mandatory Verification Before Claiming Done
 - Go changes: `gofmt -l cmd internal` (must print nothing), `go vet ./...`, `go test -race ./...`
 - UI changes: `cd ui && npm run lint && npm test && npm run build`
-- Container/security changes: run the matching Verification Gate from `PLAN.md` against `docker compose up -d --build`.
-- CI (`.github/workflows/ci.yml`) runs all of the Go and UI checks above on every PR.
+- Container/security changes: `docker compose up -d --build`, then `scripts/smoke-test.sh` (with `.env` loaded), plus any gate in `PLAN.md` the script doesn't cover.
+- CI (`.github/workflows/ci.yml`) runs the Go and UI checks and the stack smoke test on every PR.
 - Never disable or weaken a test or security check to make a build pass.
