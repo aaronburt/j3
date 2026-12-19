@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Jammy jam-jar mascot (from j3 ui/public/favicon.svg), single colour so
+         Compose tinting, the splash screen and Android 13+ themed icons all work.
+         Drawn on a 64-unit grid, scaled 0.9 and centred: spans x 34.9..73.1,
+         y 30.1..77.9, inside the 66dp safe zone. -->
+    <group
+        android:scaleX="0.9"
+        android:scaleY="0.9"
+        android:translateX="25.2"
+        android:translateY="24.75">
+        <!-- Lid -->
+        <path
+            android:fillColor="#000000"
+            android:pathData="M18,6 h28 a3,3 0 0 1 3,3 v1 a3,3 0 0 1 -3,3 h-28 a3,3 0 0 1 -3,-3 v-1 a3,3 0 0 1 3,-3 Z" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M15.5,14.5 h33 a2,2 0 0 1 2,2 v0 a2,2 0 0 1 -2,2 h-33 a2,2 0 0 1 -2,-2 v0 a2,2 0 0 1 2,-2 Z" />
+        <!-- Jar body with eyes and smile cut out -->
+        <path
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M14,20 h36 c2,0 3,1.5 3,3.5 V50 c0,5 -4,9 -9,9 H20 c-5,0 -9,-4 -9,-9 V23.5 c0,-2 1,-3.5 3,-3.5 Z M20.8,39 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z M36.8,39 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z M25.1,46 c3.9,3.4 9.9,3.4 13.8,0 l1.7,2 c-4.9,4.3 -12.3,4.3 -17.2,0 Z" />
+    </group>
+</vector>
