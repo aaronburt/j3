@@ -17,6 +17,7 @@ import {
   type SettingsJSON,
   type StatusJSON,
 } from "./api";
+import { MCPCard } from "./MCPCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
 export type Flavour = "strawberry" | "blueberry" | "apricot" | "kiwi";
@@ -48,6 +49,8 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "ocr_extract", fallback: "auto" },
   { name: "audio_transcribe", fallback: "auto" },
   { name: "audio_speak", fallback: "auto" },
+  { name: "mcp_list_resources", fallback: "auto" },
+  { name: "mcp_read_resource", fallback: "auto" },
 ];
 
 type Props = {
@@ -869,6 +872,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           !statusError && <div className="px-4 pb-3.5 text-[13px] text-muted">Checking status…</div>
         )}
       </Card>
+
+      <MCPCard />
 
       <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
         <div className="font-bold">Access</div>

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,119 @@ import (
 	"regexp"
 
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/llm"
 )
+
+type mcpControl interface {
+	MCPStatuses(ctx context.Context) ([]llm.MCPClientStatus, error)
+	RefreshMCPServer(ctx context.Context, name string) (int, error)
+	ReconnectMCPServer(name string) error
+	TestMCPServer(ctx context.Context, s config.MCPServer) (*llm.MCPTestResult, error)
+}
+
+func (s *Server) mcpControl() (mcpControl, bool) {
+	if s.Agent == nil || s.Agent.LLM == nil {
+		return nil, false
+	}
+	mc, ok := s.Agent.LLM.(mcpControl)
+	return mc, ok
+}
+
+func (s *Server) listMCP(w http.ResponseWriter, _ *http.Request) {
+	servers := s.Config.Load().MCPServers
+	out := make([]mcpServerJSON, len(servers))
+	for i, srv := range servers {
+		out[i] = mcpServerJSON{Name: srv.Name, URL: srv.URL}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"servers": out})
+}
+
+func (s *Server) getMCPStatus(w http.ResponseWriter, r *http.Request) {
+	mc, ok := s.mcpControl()
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"servers": []llm.MCPClientStatus{}})
+		return
+	}
+	statuses, err := mc.MCPStatuses(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	if statuses == nil {
+		statuses = []llm.MCPClientStatus{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"servers": statuses})
+}
+
+func (s *Server) testMCP(w http.ResponseWriter, r *http.Request) {
+	var srv config.MCPServer
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&srv); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if !mcpServerNameRE.MatchString(srv.Name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name must match ^[a-z0-9_]{1,32}$"})
+		return
+	}
+	if err := validateMCPURL(srv.URL); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	for k, v := range srv.Headers {
+		if !validHeaderName(k) || !validHeaderValue(v) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid header"})
+			return
+		}
+	}
+	mc, ok := s.mcpControl()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "MCP testing is not available"})
+		return
+	}
+	res, err := mc.TestMCPServer(r.Context(), srv)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) refreshMCP(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !mcpServerNameRE.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid server name"})
+		return
+	}
+	mc, ok := s.mcpControl()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "MCP refresh is not available"})
+		return
+	}
+	count, err := mc.RefreshMCPServer(r.Context(), name)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "tool_count": count})
+}
+
+func (s *Server) reconnectMCP(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !mcpServerNameRE.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid server name"})
+		return
+	}
+	mc, ok := s.mcpControl()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "MCP reconnect is not available"})
+		return
+	}
+	if err := mc.ReconnectMCPServer(name); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name, "status": "reconnected"})
+}
 
 const maxMCPServers = 8
 
