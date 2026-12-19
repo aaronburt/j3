@@ -95,6 +95,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [mediaAudioOutVoiceDraft, setMediaAudioOutVoiceDraft] = useState("");
   const [availableModels, setAvailableModels] = useState<Record<string, ProviderModelJSON[]>>({});
   const [modelsLoading, setModelsLoading] = useState(false);
+  const [filterByModality, setFilterByModality] = useState(false);
   const [provName, setProvName] = useState("");
   const [provKey, setProvKey] = useState("");
   const [provBase, setProvBase] = useState("");
@@ -225,6 +226,24 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const allProviderModelRefs = Array.from(
     new Set(settings.providers.flatMap((p) => mergedModelsFor(p).map((m) => `${p.name}/${m}`))),
   );
+  const refsForModality = (direction: "input" | "output", modality: string) => {
+    if (!filterByModality) return allProviderModelRefs;
+    const out = new Set<string>();
+    for (const p of settings.providers) {
+      const meta = new Map((availableModels[p.name] ?? []).map((m) => [m.id, m]));
+      for (const id of mergedModelsFor(p)) {
+        const m = meta.get(id);
+        const list = direction === "input" ? m?.input_modalities : m?.output_modalities;
+        if (!list || list.length === 0 || list.includes(modality)) {
+          out.add(`${p.name}/${id}`);
+        }
+      }
+    }
+    return Array.from(out);
+  };
+  const visionModelRefs = refsForModality("input", "image");
+  const audioInModelRefs = refsForModality("input", "audio");
+  const audioOutModelRefs = refsForModality("output", "audio");
   const totalDiscoveredModels = Object.values(availableModels).reduce((sum, list) => sum + list.length, 0);
 
   const saveFallbacks = () => {
@@ -608,8 +627,27 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           <div className="text-xs text-muted">
             Assign specialist <span className="font-mono">provider/model</span> slots using any provider configured above (including custom OpenAI-compatible servers).
           </div>
-          <datalist id="all-provider-models">
-            {allProviderModelRefs.map((ref) => (
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={filterByModality}
+              onChange={(e) => setFilterByModality(e.target.checked)}
+              className="accent-accent"
+            />
+            <span>Filter suggestions by matching modality (keeps models without metadata)</span>
+          </label>
+          <datalist id="media-vision-models">
+            {visionModelRefs.map((ref) => (
+              <option key={ref} value={ref} />
+            ))}
+          </datalist>
+          <datalist id="media-audio-in-models">
+            {audioInModelRefs.map((ref) => (
+              <option key={ref} value={ref} />
+            ))}
+          </datalist>
+          <datalist id="media-audio-out-models">
+            {audioOutModelRefs.map((ref) => (
               <option key={ref} value={ref} />
             ))}
           </datalist>
@@ -618,7 +656,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           </label>
           <input
             id="media-vision"
-            list="all-provider-models"
+            list="media-vision-models"
             value={mediaVisionDraft}
             onChange={(e) => setMediaVisionDraft(e.target.value)}
             onBlur={() => saveMedia()}
@@ -631,7 +669,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           </label>
           <input
             id="media-audio-in"
-            list="all-provider-models"
+            list="media-audio-in-models"
             value={mediaAudioInDraft}
             onChange={(e) => setMediaAudioInDraft(e.target.value)}
             onBlur={() => saveMedia()}
@@ -660,7 +698,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           </label>
           <input
             id="media-audio-out"
-            list="all-provider-models"
+            list="media-audio-out-models"
             value={mediaAudioOutDraft}
             onChange={(e) => setMediaAudioOutDraft(e.target.value)}
             onBlur={() => saveMedia()}
