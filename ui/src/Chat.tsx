@@ -1158,13 +1158,7 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
         if (isHTMLAttachment(att)) {
           return (
             <div key={att.path} className="flex flex-col gap-1">
-              <iframe
-                src={url}
-                title={att.name}
-                sandbox="allow-scripts"
-                referrerPolicy="no-referrer"
-                className="h-96 w-full rounded-lg border border-black/10 bg-white"
-              />
+              <AutoSizeFrame src={url} title={att.name} />
               <div className="flex gap-3 text-xs opacity-75">
                 <button type="button" onClick={() => setExpanded(att)}>
                   Expand
@@ -1180,6 +1174,34 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
       })}
       {expanded && <AttachmentLightbox att={expanded} onClose={() => setExpanded(null)} />}
     </div>
+  );
+}
+
+// AutoSizeFrame shows a sandboxed HTML attachment at its content height (the
+// server appends a script reporting it when ?embed=1), capped at 85% of the
+// viewport so very tall pages scroll inside the frame instead.
+function AutoSizeFrame({ src, title }: { src: string; title: string }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(384);
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== ref.current?.contentWindow) return;
+      const h = (e.data as { jammyFrameHeight?: unknown } | null)?.jammyFrameHeight;
+      if (typeof h === "number" && Number.isFinite(h) && h > 0) setHeight(Math.ceil(h));
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
+  return (
+    <iframe
+      ref={ref}
+      src={`${src}?embed=1`}
+      title={title}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      style={{ height: Math.max(120, height), maxHeight: "85vh" }}
+      className="w-full rounded-lg border border-black/10 bg-white"
+    />
   );
 }
 
@@ -1215,13 +1237,13 @@ function AttachmentLightbox({ att, onClose }: { att: AttachmentJSON; onClose: ()
           <Icon name="x" size={20} />
         </button>
       </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center p-2" onClick={onClose}>
+      <div className="flex min-h-0 flex-1 items-center justify-center p-[2.5vmin]" onClick={onClose}>
         {isImageAttachment(att) ? (
           <img
             src={url}
             alt={att.name}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-full max-w-full object-contain"
+            className="h-full w-full object-contain"
           />
         ) : (
           <iframe
