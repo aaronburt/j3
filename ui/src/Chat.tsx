@@ -5,6 +5,7 @@ import {
   getIntro,
   getSettings,
   isAudioAttachment,
+  isHTMLAttachment,
   isImageAttachment,
   isPDFAttachment,
   deleteMessage,
@@ -1130,6 +1131,41 @@ function ToolGroup({
   );
 }
 
+function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
+  return (
+    <div className="parts flex flex-col gap-2">
+      {attachments.map((att) => {
+        const url = uploadPreviewURL(att.path);
+        if (!url) return null;
+        if (isImageAttachment(att)) {
+          return (
+            <a key={att.path} href={url} target="_blank" rel="noreferrer" title={att.name}>
+              <img src={url} alt={att.name} className="max-h-96 max-w-full rounded-lg border border-black/10" />
+            </a>
+          );
+        }
+        if (isHTMLAttachment(att)) {
+          return (
+            <div key={att.path} className="flex flex-col gap-1">
+              <iframe
+                src={url}
+                title={att.name}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                className="h-96 w-full rounded-lg border border-black/10 bg-white"
+              />
+              <a href={url} target="_blank" rel="noreferrer" className="text-xs opacity-75">
+                Open {att.name} in a new tab
+              </a>
+            </div>
+          );
+        }
+        return null;
+      })}
+    </div>
+  );
+}
+
 function UserBubble({ text, attachments, onDelete }: { text: string; attachments?: AttachmentJSON[]; onDelete?: () => void }) {
   const { display, notes } = splitUserMessage(text);
   const shownText = display || (notes.length > 0 || (attachments?.length ?? 0) > 0 ? "" : text);
@@ -1438,6 +1474,11 @@ function BotTurn({
           />,
         );
       }
+      group.forEach((entry, k) => {
+        if (entry.type === "tool" && entry.attachments?.length) {
+          body.push(<AttachedMedia key={`media-${i + k}`} attachments={entry.attachments} />);
+        }
+      });
       i = j;
       continue;
     }

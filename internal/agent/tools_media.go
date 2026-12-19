@@ -213,6 +213,74 @@ func ocrExtract(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	return wrapUntrustedMedia(args.Path, "ocr", turn.Text), nil
 }
 
+// attachFile copies a workspace file into the uploads folder so the UI can
+// render it inline: images as <img>, HTML as a sandboxed iframe. The stored
+// name is chosen here and never taken from execd.
+func attachFile(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return "", errors.New("path is required")
+	}
+	data, err := a.Workspace.FileReadBytes(ctx, ipc.FileReadBytesRequest{Path: args.Path, MaxBytes: llm.MaxMediaBytes})
+	if err != nil {
+		return "", err
+	}
+	if len(data) == 0 || len(data) > llm.MaxMediaBytes {
+		return "", fmt.Errorf("file must be between 1 and %d bytes", llm.MaxMediaBytes)
+	}
+	mimeType := detectImageMIME(args.Path, data)
+	if mimeType == "" && isHTMLFile(args.Path, data) {
+		mimeType = "text/html"
+	}
+	if mimeType == "" {
+		return "", fmt.Errorf("unsupported file %q (allowed: png, jpeg, webp, gif, html)", args.Path)
+	}
+	base := sanitizeAttachName(path.Base(strings.ReplaceAll(args.Path, "\\", "/")))
+	var b [4]byte
+	rand.Read(b[:])
+	dest := uploadDirPrefix + hex.EncodeToString(b[:]) + "-" + base
+	if err := a.Workspace.FileWrite(ctx, ipc.FileWriteRequest{Path: dest, ContentBytes: data, CreateDirs: true}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("attached %s (%s, %d bytes)", dest, mimeType, len(data)), nil
+}
+
+func isHTMLFile(filePath string, data []byte) bool {
+	switch strings.ToLower(path.Ext(filePath)) {
+	case ".html", ".htm":
+	default:
+		return false
+	}
+	mt := http.DetectContentType(data)
+	return strings.HasPrefix(mt, "text/")
+}
+
+func sanitizeAttachName(name string) string {
+	var sb strings.Builder
+	n := 0
+	for _, r := range name {
+		if n >= 100 {
+			break
+		}
+		if r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteRune('_')
+		}
+		n++
+	}
+	out := strings.Trim(sb.String(), ".")
+	if out == "" {
+		return "file"
+	}
+	return out
+}
+
 func visionAnalyze(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	ml, ok := a.LLM.(mediaLLM)
 	if !ok {

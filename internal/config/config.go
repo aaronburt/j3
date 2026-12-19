@@ -134,6 +134,7 @@ var DefaultApprovals = map[string]string{
 	"web_search":         "auto",
 	"web_fetch":          "ask",
 	"web_screenshot":     "ask",
+	"attach_file":        "auto",
 	"vision_analyze":     "auto",
 	"ocr_extract":        "auto",
 	"audio_transcribe":   "auto",

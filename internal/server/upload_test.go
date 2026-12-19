@@ -224,11 +224,24 @@ func TestGetUploadSecurityAndMIME(t *testing.T) {
 		"/workspace/uploads/12345678-evil.svg":  []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`),
 		"/workspace/uploads/12345678-fake.png":  []byte(`<html><body>not a png</body></html>`),
 		"/workspace/uploads/12345678-audio.mp3": {0x00, 0x01, 0x02, 0x03, 0xff},
+		"/workspace/uploads/12345678-r.html":    []byte(`<!doctype html><html><body>report</body></html>`),
 	}}
 	ts, _ := newTestServerWith(t, &fakeLLM{}, func(srv *Server) {
 		srv.Agent.Workspace = ws
 	})
 	client := loginClient(t, ts)
+
+	// .html -> inline text/html but locked down by a sandboxing CSP
+	resp0, err := client.Get(ts.URL + "/api/uploads/12345678-r.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp0.Body.Close()
+	csp := resp0.Header.Get("Content-Security-Policy")
+	if resp0.StatusCode != http.StatusOK || !strings.HasPrefix(resp0.Header.Get("Content-Type"), "text/html") ||
+		!strings.HasPrefix(csp, "sandbox allow-scripts;") || strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "connect-src 'none'") {
+		t.Fatalf("html headers=%v status=%d", resp0.Header, resp0.StatusCode)
+	}
 
 	// Valid PNG -> inline image/png + nosniff
 	resp, err := client.Get(ts.URL + "/api/uploads/12345678-pic.png")
