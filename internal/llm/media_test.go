@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/maximhq/bifrost/core/schemas"
@@ -52,5 +53,30 @@ func TestOCRMIMEAndFormatting(t *testing.T) {
 	multi := formatOCRPages([]schemas.OCRPage{{Index: 0, Markdown: "One"}, {Index: 1, Markdown: "Two"}})
 	if multi != "## Page 1\nOne\n\n## Page 2\nTwo" {
 		t.Fatalf("multi page = %q", multi)
+	}
+}
+
+func TestImageRejectedErrorExplainsTextOnlyModel(t *testing.T) {
+	be := &schemas.BifrostError{Error: &schemas.ErrorField{Message: "messages.content.type is invalid, allowed values: ['text']"}}
+	err := imageRejectedError(be, "opencode-go", "glm-5.3")
+	if err == nil || !strings.Contains(err.Error(), "does not accept image input") || !strings.Contains(err.Error(), "glm-5.3") {
+		t.Fatalf("err = %v", err)
+	}
+	other := imageRejectedError(&schemas.BifrostError{Error: &schemas.ErrorField{Message: "rate limited"}}, "p", "m")
+	if other.Error() != "rate limited" {
+		t.Fatalf("other = %v", other)
+	}
+}
+
+func TestIsUnsupportedOperation(t *testing.T) {
+	code := "unsupported_operation"
+	if !isUnsupportedOperation(&schemas.BifrostError{Error: &schemas.ErrorField{Code: &code, Message: "x"}}) {
+		t.Fatal("code not detected")
+	}
+	if !isUnsupportedOperation(&schemas.BifrostError{Error: &schemas.ErrorField{Message: "ocr is not supported by opencode-go provider"}}) {
+		t.Fatal("message not detected")
+	}
+	if isUnsupportedOperation(&schemas.BifrostError{Error: &schemas.ErrorField{Message: "boom"}}) || isUnsupportedOperation(nil) {
+		t.Fatal("false positive")
 	}
 }

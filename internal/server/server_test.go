@@ -183,7 +183,7 @@ func TestTurnOverWebSocketAndHistory(t *testing.T) {
 			break
 		}
 	}
-	if strings.Join(types, ",") != "token_delta,cost_update,turn_done" {
+	if strings.Join(types, ",") != "turn_started,user_message,token_delta,cost_update,turn_done" {
 		t.Fatalf("%v", types)
 	}
 

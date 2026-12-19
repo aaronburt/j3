@@ -129,7 +129,7 @@ func TestToolLoopPersistsAndReplays(t *testing.T) {
 	for _, e := range events {
 		types = append(types, e.Type)
 	}
-	want := "cost_update,tool_start,tool_output,tool_end,cost_update,tool_start,tool_output,tool_end,token_delta,cost_update,turn_done"
+	want := "user_message,cost_update,tool_start,tool_output,tool_end,cost_update,tool_start,tool_output,tool_end,token_delta,cost_update,turn_done"
 	if got := strings.Join(types, ","); got != want {
 		t.Fatalf("events:\n got %s\nwant %s", got, want)
 	}

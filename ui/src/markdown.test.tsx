@@ -26,3 +26,10 @@ describe("Markdown links", () => {
     expect(html).toContain("&lt;img");
   });
 });
+
+describe("Markdown code blocks", () => {
+  it("offers Run only for runnable languages", () => {
+    expect(render("```python\nprint('hi')\n```")).toContain(">Run<");
+    expect(render("```go\nfmt.Println()\n```")).not.toContain(">Run<");
+  });
+});
