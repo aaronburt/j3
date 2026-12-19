@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +83,14 @@ func (p *Proxy) audit(host, method string, allowed bool) {
 }
 
 func (p *Proxy) permit(w http.ResponseWriter, host, method string) bool {
+	// Refuse blocked IP literals up front. The dialer would refuse them too,
+	// but only once a socket exists: on a host without IPv6, [::1] fails
+	// earlier with a 502 instead of the 403 every other blocked target gets.
+	if addr, err := netip.ParseAddr(host); err == nil && blockedAddr(addr) {
+		p.audit(host, method, false)
+		http.Error(w, ErrBlockedAddress.Error()+": "+host, http.StatusForbidden)
+		return false
+	}
 	if p.AllowAll || (p.Allowlist != nil && p.Allowlist.Allowed(host)) {
 		return true
 	}
