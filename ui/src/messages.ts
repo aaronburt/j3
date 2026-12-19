@@ -35,7 +35,7 @@ export function toolArg(name: string, raw: string): string {
   if (name.startsWith("file_")) return stringField(args, "path");
   if (name === "web_search") return stringField(args, "query");
   if (name === "web_fetch" || name === "web_screenshot") return stringField(args, "url");
-  if (name === "vision_analyze" || name === "audio_transcribe") return stringField(args, "path");
+  if (name === "vision_analyze" || name === "ocr_extract" || name === "audio_transcribe") return stringField(args, "path");
   if (name === "mcp_read_resource") return stringField(args, "uri");
   if (name === "audio_speak") return stringField(args, "text").slice(0, 80);
   return raw;

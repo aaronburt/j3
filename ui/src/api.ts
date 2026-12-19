@@ -14,6 +14,7 @@ export type AttachmentJSON = {
 
 export type MediaConfig = {
   vision?: string;
+  ocr?: string;
   audio_in?: string;
   audio_in_mode?: "transcription" | "chat_audio" | "";
   audio_out?: string;
@@ -398,7 +399,13 @@ export function isAudioAttachment(att: AttachmentJSON): boolean {
   return /\.(mp3|wav|ogg|m4a|mp4|webm|flac)$/i.test(att.path);
 }
 
-export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
+export function isPDFAttachment(att: AttachmentJSON): boolean {
+  const ct = (att.content_type ?? "").toLowerCase();
+  if (ct === "application/pdf") return true;
+  return /\.pdf$/i.test(att.path);
+}
+
+export async function synthesizeSpeechResponse(text: string, voice?: string): Promise<Response> {
   const res = await fetch("/api/speech", {
     method: "POST",
     credentials: "same-origin",
@@ -411,7 +418,37 @@ export async function synthesizeSpeech(text: string, voice?: string): Promise<Bl
   if (!res.ok) {
     throw new ApiError(res.status, await errorMessage(res));
   }
+  return res;
+}
+
+export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
+  const res = await synthesizeSpeechResponse(text, voice);
   return await res.blob();
+}
+
+export type ProviderModelJSON = {
+  id: string;
+  name?: string;
+  context_length?: number;
+  max_output_tokens?: number;
+  owned_by?: string;
+  deprecated?: boolean;
+  shutdown_date?: string;
+  input_modalities?: string[];
+  output_modalities?: string[];
+  supports_reasoning?: boolean;
+  reasoning_efforts?: string[];
+  in_usd_per_mtok?: number;
+  out_usd_per_mtok?: number;
+};
+
+export async function listProviderModels(provider: string, refresh = false): Promise<ProviderModelJSON[]> {
+  const query = refresh ? "?refresh=1" : "";
+  const data = await request<{ provider: string; models: ProviderModelJSON[] }>(
+    "GET",
+    `/api/providers/${encodeURIComponent(provider)}/models${query}`,
+  );
+  return data.models ?? [];
 }
 
 export type MCPServerJSON = {

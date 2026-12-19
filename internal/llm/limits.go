@@ -200,6 +200,10 @@ func (c *Client) ModelContextLimit(ctx context.Context, provider, model string) 
 		return cached.limit, nil
 	}
 	c.limitMu.Unlock()
+	if limit, ok := c.lookupCachedContextLimit(provider, model); ok {
+		c.rememberLimit(cacheKey, limit, nil, contextLimitTTL)
+		return limit, nil
+	}
 	b, _, release, err := c.acquire()
 	if err != nil {
 		return 0, err

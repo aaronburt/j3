@@ -123,7 +123,7 @@ func (c *Client) chatTurnFromResponse(provider, model string, resp *schemas.Bifr
 	if reportedCost > 0 {
 		turn.CostUSD = reportedCost
 	} else {
-		turn.CostUSD = cost(c.cfg.Load(), servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
+		turn.CostUSD = c.resolveCost(servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
 	}
 	return turn
 }
@@ -237,7 +237,7 @@ func (c *Client) TranscribeAudio(ctx context.Context, provider, model, mode stri
 			}
 		}
 		if turn.CostUSD == 0 && (turn.TokensIn > 0 || turn.TokensOut > 0) {
-			turn.CostUSD = cost(c.cfg.Load(), provider, model, turn.TokensIn, turn.TokensOut)
+			turn.CostUSD = c.resolveCost(provider, model, turn.TokensIn, turn.TokensOut)
 		}
 	}
 	return turn, nil
@@ -321,7 +321,188 @@ func (c *Client) SynthesizeSpeech(ctx context.Context, provider, model, voice, t
 		}
 	}
 	if out.CostUSD == 0 && (out.TokensIn > 0 || out.TokensOut > 0) {
-		out.CostUSD = cost(c.cfg.Load(), provider, model, out.TokensIn, out.TokensOut)
+		out.CostUSD = c.resolveCost(provider, model, out.TokensIn, out.TokensOut)
 	}
 	return out, nil
+}
+
+func (c *Client) SynthesizeSpeechStream(ctx context.Context, provider, model, voice, text string, onChunk func([]byte) error) (SpeechResult, error) {
+	if err := c.ensureProvider(provider); err != nil {
+		return SpeechResult{}, err
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return SpeechResult{}, errors.New("text is required")
+	}
+	if len(text) > MaxSpeechTextBytes {
+		return SpeechResult{}, fmt.Errorf("text exceeds %d byte limit", MaxSpeechTextBytes)
+	}
+	params := &schemas.SpeechParameters{ResponseFormat: "mp3"}
+	if v := strings.TrimSpace(voice); v != "" {
+		params.VoiceConfig = &schemas.SpeechVoiceInput{Voice: &v}
+	}
+	req := &schemas.BifrostSpeechRequest{
+		Provider: schemas.ModelProvider(provider),
+		Model:    model,
+		Input:    &schemas.SpeechInput{Input: text},
+		Params:   params,
+	}
+	b, _, release, err := c.acquire()
+	if err != nil {
+		return SpeechResult{}, err
+	}
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	bctx := schemas.NewBifrostContext(streamCtx, schemas.NoDeadline)
+	stream, berr := b.SpeechStreamRequest(bctx, req)
+	if berr != nil {
+		cancelStream()
+		release()
+		// Fall back to buffered synthesis when streaming is unsupported.
+		res, ferr := c.SynthesizeSpeech(ctx, provider, model, voice, text)
+		if ferr != nil {
+			return SpeechResult{}, ferr
+		}
+		if onChunk != nil {
+			if cerr := onChunk(res.Audio); cerr != nil {
+				return SpeechResult{}, cerr
+			}
+		}
+		return res, nil
+	}
+	defer func() {
+		cancelStream()
+		release()
+	}()
+
+	var out SpeechResult
+	out.ContentType = "audio/mpeg"
+	emitted := false
+	for chunk := range stream {
+		if chunk.BifrostError != nil {
+			err := bifrostError(chunk.BifrostError)
+			cancelStream()
+			for range stream {
+			}
+			if !emitted {
+				res, ferr := c.SynthesizeSpeech(ctx, provider, model, voice, text)
+				if ferr != nil {
+					return SpeechResult{}, ferr
+				}
+				if onChunk != nil {
+					if cerr := onChunk(res.Audio); cerr != nil {
+						return SpeechResult{}, cerr
+					}
+				}
+				return res, nil
+			}
+			return out, err
+		}
+		sr := chunk.BifrostSpeechStreamResponse
+		if sr == nil {
+			continue
+		}
+		if len(sr.Audio) > 0 {
+			emitted = true
+			if onChunk != nil {
+				if cerr := onChunk(sr.Audio); cerr != nil {
+					cancelStream()
+					for range stream {
+					}
+					return out, cerr
+				}
+			}
+		}
+		if sr.Usage != nil {
+			out.TokensIn = sr.Usage.InputTokens
+			out.TokensOut = sr.Usage.OutputTokens
+			if sr.Usage.Cost != nil && sr.Usage.Cost.TotalCost > 0 {
+				out.CostUSD = sr.Usage.Cost.TotalCost
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	if !emitted {
+		res, ferr := c.SynthesizeSpeech(ctx, provider, model, voice, text)
+		if ferr != nil {
+			return SpeechResult{}, ferr
+		}
+		if onChunk != nil {
+			if cerr := onChunk(res.Audio); cerr != nil {
+				return SpeechResult{}, cerr
+			}
+		}
+		return res, nil
+	}
+	if out.CostUSD == 0 && (out.TokensIn > 0 || out.TokensOut > 0) {
+		out.CostUSD = c.resolveCost(provider, model, out.TokensIn, out.TokensOut)
+	}
+	return out, nil
+}
+
+func IsAllowedOCRMIME(mimeType string) bool {
+	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+	return mimeType == "application/pdf" || IsAllowedImageMIME(mimeType)
+}
+
+func formatOCRPages(pages []schemas.OCRPage) string {
+	if len(pages) == 0 {
+		return ""
+	}
+	if len(pages) == 1 {
+		return strings.TrimSpace(pages[0].Markdown)
+	}
+	var b strings.Builder
+	for i, p := range pages {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "## Page %d\n%s", p.Index+1, strings.TrimSpace(p.Markdown))
+	}
+	return b.String()
+}
+
+func (c *Client) ExtractOCR(ctx context.Context, provider, model string, data []byte, mimeType string) (Turn, error) {
+	if err := c.ensureProvider(provider); err != nil {
+		return Turn{}, err
+	}
+	if len(data) == 0 {
+		return Turn{}, errors.New("document is empty")
+	}
+	if len(data) > MaxMediaBytes {
+		return Turn{}, fmt.Errorf("document exceeds %d byte limit", MaxMediaBytes)
+	}
+	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+	if !IsAllowedOCRMIME(mimeType) {
+		return Turn{}, fmt.Errorf("unsupported OCR document type %q", mimeType)
+	}
+	dataURL := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+	doc := schemas.OCRDocument{Type: schemas.OCRDocumentTypeImageURL, ImageURL: &dataURL}
+	if mimeType == "application/pdf" {
+		doc = schemas.OCRDocument{Type: schemas.OCRDocumentTypeDocumentURL, DocumentURL: &dataURL}
+	}
+	req := &schemas.BifrostOCRRequest{
+		Provider: schemas.ModelProvider(provider),
+		Model:    model,
+		Document: doc,
+	}
+	b, _, release, err := c.acquire()
+	if err != nil {
+		return Turn{}, err
+	}
+	defer release()
+	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
+	resp, berr := b.OCRRequest(bctx, req)
+	if berr != nil {
+		return Turn{}, bifrostError(berr)
+	}
+	var turn Turn
+	if resp != nil {
+		turn.Text = formatOCRPages(resp.Pages)
+		if resp.UsageInfo != nil && resp.UsageInfo.Cost != nil && resp.UsageInfo.Cost.TotalCost > 0 {
+			turn.CostUSD = resp.UsageInfo.Cost.TotalCost
+		}
+	}
+	return turn, nil
 }
