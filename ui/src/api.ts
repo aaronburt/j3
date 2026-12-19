@@ -221,6 +221,10 @@ export async function logout(): Promise<void> {
   await request<void>("POST", "/api/auth/logout");
 }
 
+export async function logoutAll(): Promise<void> {
+  await request<void>("POST", "/api/auth/logout-all");
+}
+
 export async function me(): Promise<void> {
   await request<void>("GET", "/api/auth/me");
 }

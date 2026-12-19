@@ -7,6 +7,7 @@ import {
   listMessages,
   listSessions,
   logout as apiLogout,
+  logoutAll as apiLogoutAll,
   me,
   type AuditEntry,
   type ChatItem,
@@ -356,10 +357,10 @@ export function App() {
     }
   };
 
-  const logout = async () => {
+  const logout = async (everywhere = false) => {
     setActionError("");
     try {
-      await apiLogout();
+      await (everywhere ? apiLogoutAll() : apiLogout());
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
         setActionError(err instanceof ApiError ? err.message : "Log out failed.");
@@ -437,7 +438,8 @@ export function App() {
               toggleDark={theme.toggleDark}
               toolVisibility={toolPrefs.toolVisibility}
               setToolVisibility={toolPrefs.setToolVisibility}
-              logout={logout}
+              logout={() => void logout()}
+              logoutEverywhere={() => void logout(true)}
             />
           )}
         </div>
