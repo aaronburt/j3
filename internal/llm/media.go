@@ -123,7 +123,7 @@ func (c *Client) chatTurnFromResponse(provider, model string, resp *schemas.Bifr
 	if reportedCost > 0 {
 		turn.CostUSD = reportedCost
 	} else {
-		turn.CostUSD = cost(c.cfg.Load(), servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
+		turn.CostUSD = c.resolveCost(servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
 	}
 	return turn
 }
@@ -237,7 +237,7 @@ func (c *Client) TranscribeAudio(ctx context.Context, provider, model, mode stri
 			}
 		}
 		if turn.CostUSD == 0 && (turn.TokensIn > 0 || turn.TokensOut > 0) {
-			turn.CostUSD = cost(c.cfg.Load(), provider, model, turn.TokensIn, turn.TokensOut)
+			turn.CostUSD = c.resolveCost(provider, model, turn.TokensIn, turn.TokensOut)
 		}
 	}
 	return turn, nil
@@ -321,7 +321,7 @@ func (c *Client) SynthesizeSpeech(ctx context.Context, provider, model, voice, t
 		}
 	}
 	if out.CostUSD == 0 && (out.TokensIn > 0 || out.TokensOut > 0) {
-		out.CostUSD = cost(c.cfg.Load(), provider, model, out.TokensIn, out.TokensOut)
+		out.CostUSD = c.resolveCost(provider, model, out.TokensIn, out.TokensOut)
 	}
 	return out, nil
 }
