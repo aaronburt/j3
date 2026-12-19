@@ -248,7 +248,6 @@ func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=300")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	if safe := sniffMediaContentType(name, data); safe != "" {
 		w.Header().Set("Content-Type", safe)
 		w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
@@ -258,13 +257,26 @@ func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", htmlUploadCSP)
 		w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
+		if r.URL.Query().Get("embed") == "1" {
+			// Inline chat frames are opaque-origin, so the parent cannot measure
+			// them; append a tiny script (allowed by the CSP) that reports height.
+			data = append(data, htmlEmbedScript...)
+		}
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
 }
+
+// htmlEmbedScript reports the document height to the embedding chat so the
+// inline frame can size to its content. It carries no data beyond a number.
+const htmlEmbedScript = "\n<script>(function(){function r(){var b=document.body,d=document.documentElement;" +
+	"var h=Math.max(b?b.scrollHeight:0,d.offsetHeight);parent.postMessage({jammyFrameHeight:h},\"*\")}" +
+	"addEventListener(\"load\",r);addEventListener(\"resize\",r);" +
+	"if(window.ResizeObserver){new ResizeObserver(r).observe(document.documentElement)}r()})()</script>\n"
 
 const htmlUploadCSP = "sandbox allow-scripts; default-src 'none'; img-src data: blob:; font-src data:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
 
