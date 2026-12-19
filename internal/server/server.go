@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/crons/{id}", s.updateCron)
 	mux.HandleFunc("DELETE /api/crons/{id}", s.deleteCron)
 	mux.HandleFunc("POST /api/crons/{id}/run", s.runCron)
+	mux.HandleFunc("POST /api/run", s.runCode)
 	mux.HandleFunc("GET /ws", s.ws)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
