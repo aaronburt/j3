@@ -57,6 +57,36 @@ type MCPServer struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
+// SSHHost is a trusted SSH endpoint. PrivateKey is stored only inside the
+// encrypted runtime config and is never sent to the model, the workspace or
+// the UI. Approval is "" (follow the ssh_exec tool policy, "smart" by default,
+// so the classifier checks each command against the user's request), "ask"
+// (always prompt) or "auto" (never prompt).
+type SSHHost struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Host        string `json:"host"`
+	Port        int    `json:"port,omitempty"`
+	User        string `json:"user"`
+	PrivateKey  string `json:"private_key"`
+	HostKey     string `json:"host_key"`
+	Approval    string `json:"approval,omitempty"`
+}
+
+func (h SSHHost) Auto() bool { return h.Approval == "auto" }
+
+func (rc *RuntimeConfig) SSHHost(name string) (SSHHost, bool) {
+	if rc == nil {
+		return SSHHost{}, false
+	}
+	for _, h := range rc.SSHHosts {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return SSHHost{}, false
+}
+
 type MediaConfig struct {
 	Vision        string `json:"vision,omitempty"`
 	OCR           string `json:"ocr,omitempty"`
@@ -120,6 +150,7 @@ type RuntimeConfig struct {
 	Approvals           map[string]string   `json:"approvals,omitempty"`
 	Prices              map[string]Price    `json:"prices,omitempty"`
 	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`
+	SSHHosts            []SSHHost           `json:"ssh_hosts,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{
@@ -141,6 +172,8 @@ var DefaultApprovals = map[string]string{
 	"audio_speak":        "auto",
 	"mcp_list_resources": "auto",
 	"mcp_read_resource":  "auto",
+	"ssh_hosts":          "auto",
+	"ssh_exec":           "smart",
 	"memory_append":      "ask",
 	"memory_replace":     "ask",
 	"skill_save":         "ask",
