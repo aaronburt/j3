@@ -203,7 +203,7 @@ CREATE TABLE settings (
 - `skills/*.md` with `name`/`description` frontmatter; the prompt carries only the index, and `skill_load(name)` pulls full text; `skill_save` writes new ones.
 - Prompt order: `SOUL.md` → `MEMORY.md` → `/workspace/CONTEXT.md` (if present) → skills index → `compaction_summary` → UTC time + environment.
 
-**Tools** (dispatched in Go): `shell_exec` (LLM-visible output capped at 16 KB: first 6 + last 10; full log saved in workspace `/tmp/jammy-outputs/<id>.log`), `file_read/write/patch/search`, `memory_*`, `skill_load/save`, `session_search` (BM25 over `messages_fts`), `web_search`, `web_fetch`, plus MCP tools from Bifrost.
+**Tools** (dispatched in Go): `shell_exec` (LLM-visible output capped at 16 KB: first 6 + last 10; full log saved in workspace `/tmp/jammy-outputs/<id>.log`), `file_read/write/patch/search`, `memory_*`, `skill_load/save`, `session_search` (BM25 over `messages_fts`), `subagent_run`, `web_search`, `web_fetch`, plus MCP tools from Bifrost.
 
 **Approval gate** (`auto` | `ask` | `deny`, per tool, stored in settings):
 - `auto`: workspace tools, `memory_read`, `skill_load`, `session_search`, `web_search`, `web_fetch` of a URL returned by `web_search` in the same session.
@@ -215,6 +215,8 @@ CREATE TABLE settings (
 **Loop:** cancellable steps (`max_steps` default 25); persist every message/tool result immediately; compaction at ~75% of context budget (summarize all but the last 6 messages).
 
 **Outbound media:** `attach_file` copies a workspace image (png/jpeg/webp/gif) or `.html` file into `/workspace/uploads/` under a core-chosen name and returns `attached <path> (<mime>, <n> bytes)`. The tool result is persisted like any other, so the UI re-renders it from history on every device. Images show as `<img>`; HTML shows in an `<iframe sandbox="allow-scripts">` and `/api/uploads/*.html` is served with a `sandbox allow-scripts` CSP (opaque origin, `connect-src 'none'`), so agent HTML cannot reach the API or the network.
+
+**Subagents:** `subagent_run(tasks[1..4], max_steps)` splits a big task into independent pieces. Each task runs in its own fresh `[subagent] …` session (same provider/model, same working dir and workspace) through the headless loop, in parallel, and only the child's final assistant message comes back as `<subagent_result n="i">` (capped like any tool output), keeping the parent's context small. Children are headless, so `ask`-gated tools (memory/skill writes, unsourced `web_fetch`) are auto-denied, and they never get `subagent_run` (depth 1, enforced in both the tool list and the tool itself). Step budget defaults to 15, max 40, with a 15 min timeout. Child token/cost events are forwarded to the parent's cost meter. Child sessions stay in the session list for inspection. Default approval: `auto`.
 
 **Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunHeadless` with the job's `max_steps`; `ask`-gated tools are auto-denied (never hang); record status; broadcast `cron_completed`.
 
