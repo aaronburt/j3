@@ -54,7 +54,7 @@ metrics() {
 	page='{"error":"no pid"}'
 	if [ -n "$pid" ]; then
 		adb forward tcp:9222 "localabstract:webview_devtools_remote_$pid" >/dev/null 2>&1
-		page=$(python3 -I "$HERE/cdp.py" 9222 2>/dev/null || echo '{"error":"cdp failed"}')
+		page=$(python3 "$HERE/cdp.py" 9222 2>>"$OUT/cdp.err" || echo '{"error":"cdp failed"}')
 	fi
 	printf '{"label":"%s","screen":"%s","webview_bounds":"%s","ime_shown":%s,"page":%s}\n' \
 		"$label" "$size" "$wv" "$(ime_shown && echo true || echo false)" "$page" | tee -a "$OUT/metrics.jsonl"
@@ -65,6 +65,20 @@ wait_for() {
 	local deadline=$((SECONDS + $2))
 	while [ $SECONDS -lt $deadline ]; do
 		dump && python3 -I "$HERE/ui.py" has "$DUMP" "$1" && return 0
+		sleep 2
+	done
+	return 1
+}
+
+# wait_chat SECONDS: wait for Jammy's chat view, i.e. a page with a text field
+# (the composer) and no login form.
+wait_chat() {
+	local deadline=$((SECONDS + $1))
+	while [ $SECONDS -lt $deadline ]; do
+		if dump && ! python3 -I "$HERE/ui.py" has "$DUMP" "Access token" &&
+			python3 -I "$HERE/ui.py" center "$DUMP" --class android.widget.EditText >/dev/null; then
+			return 0
+		fi
 		sleep 2
 	done
 	return 1
@@ -111,14 +125,18 @@ launch() {
 	adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 }
 
+log "check the access token against the stack on the host"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+	-d "{\"token\":\"$TOKEN\"}" http://127.0.0.1:8080/api/auth/login)
+echo "host login status: $code"
+
 log "prepare emulator"
 adb wait-for-device
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell settings put secure show_ime_with_hard_keyboard 1
-adb shell settings put system accelerometer_rotation 0
-adb shell settings put system user_rotation 0
+adb shell wm user-rotation lock 0
 adb install -r -g "$APK" || { echo "install failed"; exit 1; }
 adb shell getprop ro.build.version.release | sed 's/^/android /'
 adb shell wm size; adb shell wm density
@@ -136,14 +154,21 @@ log "login"
 if wait_for "Access token" 60; then
 	shot login
 	fill_field 0 "$TOKEN" || echo "could not enter the token"
+	shot login-token-typed
 	adb shell input keyevent 66 # Enter submits the form
+	sleep 4
+	shot login-submitted
+	if ! wait_chat 20; then
+		echo "Enter did not log in, tapping Sign in"
+		tap_node --text "Sign in" || echo "no Sign in button"
+	fi
 else
 	echo "login page not found"
 	shot login-missing
 fi
 
 chat_ok=false
-if wait_for "Ask Jammy" 60; then
+if wait_chat 60; then
 	chat_ok=true
 else
 	echo "chat view not found"
@@ -154,7 +179,7 @@ pass() {
 	local name=$1
 	log "$name"
 	launch
-	wait_for "Ask Jammy" 60 || echo "chat view not found at $name"
+	wait_chat 60 || echo "chat view not found at $name"
 	sleep 2
 	shot "$name-chat"
 	metrics "$name chat"
@@ -177,9 +202,11 @@ pass tablet-800x1280dp
 adb shell wm size reset; adb shell wm density reset
 
 log "landscape"
-adb shell settings put system user_rotation 1
+adb shell wm user-rotation lock 1
+sleep 2
+adb shell dumpsys window | grep -m1 -E 'mCurrentRotation|rotation=' || true
 pass phone-landscape
-adb shell settings put system user_rotation 0
+adb shell wm user-rotation lock 0
 
 adb shell dumpsys window windows 2>/dev/null | grep -E 'mFrame|Window #' | head -20 > "$OUT/windows.txt" || true
 adb logcat -d -t 300 > "$OUT/logcat.txt" 2>&1 || true
