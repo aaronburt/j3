@@ -427,7 +427,7 @@ func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 	return "ask"
 }
 
-func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCall, reason string, emit func(Event)) (string, bool, error) {
+func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCall, reason, suggestion string, emit func(Event)) (string, bool, error) {
 	if a.Approvals == nil {
 		return "Denied: approval is not available", false, nil
 	}
@@ -438,7 +438,7 @@ func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCa
 		return "", false, err
 	}
 	if !approved {
-		return "Denied by user", false, nil
+		return withSuggestion("Denied by user", suggestion), false, nil
 	}
 	return "", true, nil
 }
@@ -460,9 +460,9 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 		if headless {
 			return "Denied: approval is not available in headless runs", false, nil
 		}
-		return a.askApproval(ctx, sess.ID, tc, "", emit)
+		return a.askApproval(ctx, sess.ID, tc, "", "", emit)
 	case "smart":
-		decision, reason, err := a.classifyTool(ctx, sess, history, tc)
+		decision, reason, suggestion, err := a.classifyTool(ctx, sess, history, tc)
 		if err != nil {
 			return "", false, err
 		}
@@ -473,12 +473,12 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 			if reason == "" {
 				reason = "unsafe or unrelated to the user request"
 			}
-			return "Denied by classifier: " + reason, false, nil
+			return withSuggestion("Denied by classifier: "+reason, suggestion), false, nil
 		default:
 			if headless {
-				return "Denied: approval is not available in headless runs", false, nil
+				return withSuggestion("Denied: approval is not available in headless runs", suggestion), false, nil
 			}
-			return a.askApproval(ctx, sess.ID, tc, reason, emit)
+			return a.askApproval(ctx, sess.ID, tc, reason, suggestion, emit)
 		}
 	default:
 		return "Denied by policy", false, nil

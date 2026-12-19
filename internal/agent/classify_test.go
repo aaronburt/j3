@@ -207,7 +207,7 @@ func TestParseClassifierReply(t *testing.T) {
 		{`{"decision":"maybe"}`, ""},
 	}
 	for _, tc := range cases {
-		got, _ := parseClassifierReply(tc.raw)
+		got, _, _ := parseClassifierReply(tc.raw)
 		if got != tc.decision {
 			t.Errorf("%q: got %q want %q", tc.raw, got, tc.decision)
 		}
@@ -236,7 +236,7 @@ func TestModelClassifyRejectsOversizedArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	big := `{"path":"/workspace/a.txt","content":"` + strings.Repeat("x", classifierMaxArgs+100) + `"}`
-	decision, _, err := a.modelClassify(context.Background(), sess, nil, llm.ToolCall{Name: "file_write", Arguments: big})
+	decision, _, _, err := a.modelClassify(context.Background(), sess, nil, llm.ToolCall{Name: "file_write", Arguments: big})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,5 +288,48 @@ func TestClassifierModelSetting(t *testing.T) {
 	refs = run(t, "gone/missing-provider")
 	if refs[1] != refs[0] {
 		t.Fatalf("unknown classifier provider should use the session model: %v", refs)
+	}
+}
+
+func TestParseClassifierReplySuggestion(t *testing.T) {
+	d, _, s := parseClassifierReply(`{"decision":"deny","reason":"r","suggestion":"use ls first"}`)
+	if d != "deny" || s != "use ls first" {
+		t.Fatalf("got %q %q", d, s)
+	}
+	if _, _, s := parseClassifierReply(`{"decision":"approve","reason":"r","suggestion":"x"}`); s != "" {
+		t.Fatalf("approve must drop suggestion, got %q", s)
+	}
+}
+
+func TestWithSuggestion(t *testing.T) {
+	if got := withSuggestion("Denied", ""); got != "Denied" {
+		t.Fatalf("got %q", got)
+	}
+	if got := withSuggestion("Denied", "do x"); !strings.Contains(got, "Suggested safer alternative") || !strings.HasSuffix(got, "do x") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestClassifierDenySuggestionReachesModel(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "shell_exec", `{"command":"python3 script.py"}`),
+		{Text: `{"decision":"deny","reason":"unrelated","suggestion":"run python3 -m py_compile script.py instead"}`},
+		{Text: "done"},
+	}}
+	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	a, _ := approvalAgent(t, script, rc)
+	if err := a.Run(context.Background(), "s", "check script", func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range script.calls {
+		for _, m := range c {
+			if strings.Contains(messageText(m), "py_compile") && strings.Contains(messageText(m), "Suggested safer alternative") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("suggestion did not reach the main model's next turn")
 	}
 }
