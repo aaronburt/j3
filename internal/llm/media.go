@@ -325,3 +325,69 @@ func (c *Client) SynthesizeSpeech(ctx context.Context, provider, model, voice, t
 	}
 	return out, nil
 }
+
+func IsAllowedOCRMIME(mimeType string) bool {
+	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+	return mimeType == "application/pdf" || IsAllowedImageMIME(mimeType)
+}
+
+func formatOCRPages(pages []schemas.OCRPage) string {
+	if len(pages) == 0 {
+		return ""
+	}
+	if len(pages) == 1 {
+		return strings.TrimSpace(pages[0].Markdown)
+	}
+	var b strings.Builder
+	for i, p := range pages {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "## Page %d\n%s", p.Index+1, strings.TrimSpace(p.Markdown))
+	}
+	return b.String()
+}
+
+func (c *Client) ExtractOCR(ctx context.Context, provider, model string, data []byte, mimeType string) (Turn, error) {
+	if err := c.ensureProvider(provider); err != nil {
+		return Turn{}, err
+	}
+	if len(data) == 0 {
+		return Turn{}, errors.New("document is empty")
+	}
+	if len(data) > MaxMediaBytes {
+		return Turn{}, fmt.Errorf("document exceeds %d byte limit", MaxMediaBytes)
+	}
+	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+	if !IsAllowedOCRMIME(mimeType) {
+		return Turn{}, fmt.Errorf("unsupported OCR document type %q", mimeType)
+	}
+	dataURL := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+	doc := schemas.OCRDocument{Type: schemas.OCRDocumentTypeImageURL, ImageURL: &dataURL}
+	if mimeType == "application/pdf" {
+		doc = schemas.OCRDocument{Type: schemas.OCRDocumentTypeDocumentURL, DocumentURL: &dataURL}
+	}
+	req := &schemas.BifrostOCRRequest{
+		Provider: schemas.ModelProvider(provider),
+		Model:    model,
+		Document: doc,
+	}
+	b, _, release, err := c.acquire()
+	if err != nil {
+		return Turn{}, err
+	}
+	defer release()
+	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
+	resp, berr := b.OCRRequest(bctx, req)
+	if berr != nil {
+		return Turn{}, bifrostError(berr)
+	}
+	var turn Turn
+	if resp != nil {
+		turn.Text = formatOCRPages(resp.Pages)
+		if resp.UsageInfo != nil && resp.UsageInfo.Cost != nil && resp.UsageInfo.Cost.TotalCost > 0 {
+			turn.CostUSD = resp.UsageInfo.Cost.TotalCost
+		}
+	}
+	return turn, nil
+}
