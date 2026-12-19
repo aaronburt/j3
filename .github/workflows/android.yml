@@ -25,12 +25,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: j3
 
       - name: Check out universal-webview shell
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: aaronburt/universal-webview
           ref: ${{ inputs.shell_ref || 'main' }}
@@ -44,13 +44,13 @@ jobs:
           cp -r j3/android/res shell/app/src/jammy/
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Decode optional signing keystore
         if: env.KEYSTORE_BASE64 != ''
@@ -81,7 +81,7 @@ jobs:
           (cd dist && sha256sum *.apk > SHA256SUMS)
 
       - name: Upload APKs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jammy-android
           path: dist/*
