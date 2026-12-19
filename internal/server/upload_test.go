@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -241,6 +243,17 @@ func TestGetUploadSecurityAndMIME(t *testing.T) {
 	if resp0.StatusCode != http.StatusOK || !strings.HasPrefix(resp0.Header.Get("Content-Type"), "text/html") ||
 		!strings.HasPrefix(csp, "sandbox allow-scripts;") || strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "connect-src 'none'") {
 		t.Fatalf("html headers=%v status=%d", resp0.Header, resp0.StatusCode)
+	}
+
+	// ?embed=1 appends the height-reporting script, with a matching Content-Length
+	respE, err := client.Get(ts.URL + "/api/uploads/12345678-r.html?embed=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedBody, _ := io.ReadAll(respE.Body)
+	respE.Body.Close()
+	if !strings.Contains(string(embedBody), "jammyFrameHeight") || respE.Header.Get("Content-Length") != strconv.Itoa(len(embedBody)) {
+		t.Fatalf("embed body=%q headers=%v", embedBody, respE.Header)
 	}
 
 	// Valid PNG -> inline image/png + nosniff
