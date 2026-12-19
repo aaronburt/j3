@@ -34,9 +34,14 @@ See [PLAN.md](PLAN.md) for the full design and security model.
    Delete the empty placeholder lines for any variable you appended.
 2. Start the stack:
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
+   This pulls the prebuilt `jammy-core` and `jammy-workspace` images from
+   GHCR (set `JAMMY_VERSION=1.2.3` to pin a release; default is `latest`). To
+   build from your checkout instead, run `docker compose up -d --build`.
 3. Open <http://127.0.0.1:8080> and log in with `JAMMY_ACCESS_TOKEN`.
+
+The Android app is attached to each [GitHub release](../../releases/latest).
 
 The UI binds to `127.0.0.1` only. For remote access use a VPN (Tailscale,
 WireGuard) or a TLS reverse proxy, and set `JAMMY_ALLOWED_ORIGINS` to the
