@@ -1,6 +1,7 @@
 services:
   jammy-core:
     container_name: jammy-core
+    image: ghcr.io/aaronburt/jammy-core:${JAMMY_VERSION:-latest}
     build:
       context: .
       dockerfile: docker/Dockerfile.core
@@ -47,6 +48,7 @@ services:
 
   jammy-workspace:
     container_name: jammy-workspace
+    image: ghcr.io/aaronburt/jammy-workspace:${JAMMY_VERSION:-latest}
     build:
       context: .
       dockerfile: docker/Dockerfile.workspace

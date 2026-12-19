@@ -319,7 +319,55 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if err := s.checkMediaImageSupport(r.Context(), old, next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	s.commitSettings(w, r, old, next)
+}
+
+// checkMediaImageSupport rejects a newly chosen vision or OCR model when the
+// provider's model listing says it cannot take image input. Models with no
+// modality metadata, and listing failures, are allowed (best effort).
+func (s *Server) checkMediaImageSupport(ctx context.Context, old, next *config.RuntimeConfig) error {
+	if s.Agent == nil || s.Agent.LLM == nil {
+		return nil
+	}
+	ml, ok := s.Agent.LLM.(modelLister)
+	if !ok {
+		return nil
+	}
+	check := func(field, ref, prev string, accepted ...string) error {
+		if ref == "" || ref == prev {
+			return nil
+		}
+		provider, model, ok := config.ParseModelRef(ref)
+		if !ok {
+			return nil
+		}
+		models, err := ml.ListProviderModels(ctx, provider, false)
+		if err != nil {
+			return nil
+		}
+		for _, m := range models {
+			if m.ID != model || len(m.InputModalities) == 0 {
+				continue
+			}
+			for _, have := range m.InputModalities {
+				for _, want := range accepted {
+					if have == want {
+						return nil
+					}
+				}
+			}
+			return fmt.Errorf("media.%s: %s does not accept image input (supports: %s); pick a vision-capable model", field, ref, strings.Join(m.InputModalities, ", "))
+		}
+		return nil
+	}
+	if err := check("vision", next.Media.Vision, old.Media.Vision, "image"); err != nil {
+		return err
+	}
+	return check("ocr", next.Media.OCR, old.Media.OCR, "image", "pdf")
 }
 
 func (s *Server) putProvider(w http.ResponseWriter, r *http.Request) {

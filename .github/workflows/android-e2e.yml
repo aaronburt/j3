@@ -34,7 +34,7 @@ jobs:
       matrix:
         # Variants of the shell, patched in CI only, to find which setting makes
         # Android's WebView give pages a zero-height initial containing block.
-        variant: [baseline, match-parent, no-wide-viewport]
+        variant: [baseline, match-parent]
     timeout-minutes: 60
     steps:
       # The Docker images, Gradle build and emulator system image together
@@ -70,8 +70,6 @@ jobs:
             baseline) ;;
             match-parent)
               sed -i 's|): WebView = WebView(context).apply {|&\n        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)|' "$factory" ;;
-            no-wide-viewport)
-              sed -i 's|useWideViewPort = true|useWideViewPort = false|; s|loadWithOverviewMode = true|loadWithOverviewMode = false|' "$factory" ;;
           esac
           git diff --stat
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icons";
+import { request } from "./api";
 
 const keywordSets: Record<string, Set<string>> = {
   default: new Set([
@@ -155,19 +156,51 @@ export function useCopyFeedback() {
   return { label, copy };
 }
 
+const runnableLangs = new Set(["python", "py", "python3", "bash", "sh", "shell"]);
+
+type RunResult = { output: string; exit_code: number; truncated?: boolean; error?: string };
+
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
   const { label, copy } = useCopyFeedback();
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<RunResult | { failure: string } | null>(null);
+  const runnable = runnableLangs.has(lang.toLowerCase());
+  const run = async () => {
+    setRunning(true);
+    setResult(null);
+    try {
+      setResult(await request<RunResult>("POST", "/api/run", { lang, code }));
+    } catch (err) {
+      setResult({ failure: err instanceof Error ? err.message : "run failed" });
+    } finally {
+      setRunning(false);
+    }
+  };
   return (
     <div className="codeblock">
       <div className="bar">
         <i />
         <i />
         <span className="file">{lang || "code"}</span>
+        {runnable && (
+          <button type="button" className="run" disabled={running} onClick={() => void run()} title="Run in the workspace">
+            {running ? "Running…" : "Run"}
+          </button>
+        )}
         <button type="button" onClick={() => void copy(code)}>
           {label}
         </button>
       </div>
       <pre><code>{lang ? tokenize(code, lang) : code}</code></pre>
+      {result && (
+        <pre className="run-output" aria-label="Run output">
+          <code>
+            {"failure" in result
+              ? `error: ${result.failure}`
+              : `${result.output}${result.error ? `\n[${result.error}]` : `\n[exit ${result.exit_code}]`}${result.truncated ? "\n[output truncated]" : ""}`}
+          </code>
+        </pre>
+      )}
     </div>
   );
 }
