@@ -116,6 +116,7 @@ type RuntimeConfig struct {
 	ReasoningEffort     string              `json:"reasoning_effort,omitempty"`
 	CompactLimit        int                 `json:"compact_limit,omitempty"`
 	Media               MediaConfig         `json:"media,omitempty"`
+	ClassifierModel     string              `json:"classifier_model,omitempty"`
 	Approvals           map[string]string   `json:"approvals,omitempty"`
 	Prices              map[string]Price    `json:"prices,omitempty"`
 	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`

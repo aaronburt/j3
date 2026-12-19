@@ -126,6 +126,7 @@ export type SettingsJSON = {
   reasoning_effort: string;
   compact_limit: number;
   media?: MediaConfig;
+  classifier_model?: string;
   approvals: Record<string, Policy>;
   providers: ProviderJSON[];
 };
@@ -139,6 +140,7 @@ export type SettingsUpdate = {
   reasoning_effort?: string;
   compact_limit?: number;
   media?: MediaConfig;
+  classifier_model?: string;
   approvals?: Record<string, Policy>;
 };
 
