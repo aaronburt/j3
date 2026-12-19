@@ -20,6 +20,8 @@ export type ServerEvent =
   | (EventFields & { type: "tool_output" })
   | (EventFields & { type: "tool_end" })
   | (EventFields & { type: "cost_update" })
+  | (EventFields & { type: "turn_started" })
+  | (EventFields & { type: "user_message" })
   | (EventFields & { type: "turn_done" })
   | (EventFields & { type: "steer_applied" })
   | (EventFields & { type: "error" })
@@ -33,6 +35,7 @@ export type ServerEvent =
 export type ClientMessage =
   | { type: "prompt_send"; session_id: string; prompt: string; attachments?: AttachmentJSON[] }
   | { type: "turn_cancel"; session_id?: string }
+  | { type: "session_watch"; session_id: string }
   | { type: "approval_reply"; tool_call_id: string; approve: boolean }
   | { type: "pty_attach"; id: string }
   | { type: "pty_input"; id: string; data: string }
@@ -47,6 +50,8 @@ const eventTypes = new Set<string>([
   "tool_output",
   "tool_end",
   "cost_update",
+  "turn_started",
+  "user_message",
   "turn_done",
   "steer_applied",
   "error",
