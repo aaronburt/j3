@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/cron"
 	"github.com/aaronburt/j3/internal/execclient"
+	"github.com/aaronburt/j3/internal/ipc"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/server"
@@ -117,12 +119,89 @@ func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	})
 }
 
+func newProxyServer(addr string, p *proxy.Proxy) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           p,
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+func healthHandler(health func(context.Context) (ipc.HealthResponse, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{"status": "ok"}
+		status := http.StatusOK
+		h, err := health(r.Context())
+		if err != nil {
+			resp["status"] = "degraded"
+			resp["workspace_error"] = err.Error()
+			status = http.StatusServiceUnavailable
+		} else {
+			resp["workspace"] = h
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(resp)
+	})
+}
+
+// egressAuditor writes proxy events to the store from one goroutine. When
+// its buffer is full it drops events rather than slow the proxy, and logs
+// how many it dropped.
+type egressAuditor struct {
+	events  chan proxy.Event
+	done    chan struct{}
+	dropped atomic.Int64
+}
+
+type egressLogger interface {
+	LogEgress(ctx context.Context, source, host, method string, allowed bool) error
+}
+
+func newEgressAuditor(db egressLogger) *egressAuditor {
+	a := &egressAuditor{events: make(chan proxy.Event, 256), done: make(chan struct{})}
+	go func() {
+		defer close(a.done)
+		for e := range a.events {
+			if n := a.dropped.Swap(0); n > 0 {
+				log.Printf("egress audit: dropped %d events while the buffer was full", n)
+			}
+			if err := db.LogEgress(context.Background(), e.Source, e.Host, e.Method, e.Allowed); err != nil {
+				log.Printf("egress audit: %v", err)
+			}
+		}
+	}()
+	return a
+}
+
+func (a *egressAuditor) record(e proxy.Event) {
+	select {
+	case a.events <- e:
+	default:
+		a.dropped.Add(1)
+	}
+}
+
+// close stops accepting events and waits for queued ones to be written, or
+// for ctx to end.
+func (a *egressAuditor) close(ctx context.Context) {
+	close(a.events)
+	select {
+	case <-a.done:
+	case <-ctx.Done():
+	}
+	if n := a.dropped.Load(); n > 0 {
+		log.Printf("egress audit: dropped %d events while the buffer was full", n)
+	}
+}
+
 func main() {
 	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", defaultInternalCIDR))
 	if err != nil {
 		log.Fatalf("JAMMY_INTERNAL_CIDR: %v", err)
 	}
-	exec := execclient.New(env("JAMMY_EXEC_SOCKET", "/run/jammy/execd.sock"))
+	workspace := execclient.New(env("JAMMY_EXEC_SOCKET", "/run/jammy/execd.sock"))
 
 	cfgEnv, err := config.LoadEnv()
 	if err != nil {
@@ -145,16 +224,7 @@ func main() {
 	}
 	allow := proxy.NewAllowlist(domains...)
 
-	audit := make(chan proxy.Event, 256)
-	auditDone := make(chan struct{})
-	go func() {
-		defer close(auditDone)
-		for e := range audit {
-			if err := db.LogEgress(context.Background(), e.Source, e.Host, e.Method, e.Allowed); err != nil {
-				log.Printf("egress audit: %v", err)
-			}
-		}
-	}()
+	audit := newEgressAuditor(db)
 
 	cipher, err := config.NewCipher(cfgEnv.MasterKey)
 	if err != nil {
@@ -174,14 +244,14 @@ func main() {
 	if err := config.ApplyEnvPrices(rc); err != nil {
 		log.Fatal(err)
 	}
-	runtime := config.NewHolder(rc)
-	llmClient, err := llm.New(ctx, runtime)
+	runtimeCfg := config.NewHolder(rc)
+	llmClient, err := llm.New(ctx, runtimeCfg)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer llmClient.Close()
 	brain := &agent.Brain{Dir: cfgEnv.DataDir}
-	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: exec, Config: runtime, Brain: brain, Approvals: agent.NewApprovals()}
+	ag := &agent.Agent{Store: db, LLM: llmClient, Workspace: workspace, Config: runtimeCfg, Brain: brain, Approvals: agent.NewApprovals()}
 	if cfgEnv.SearxngURL != "" {
 		ag.Search = &web.Searcher{BaseURL: cfgEnv.SearxngURL, HTTP: &http.Client{Timeout: 12 * time.Second}}
 	}
@@ -190,7 +260,7 @@ func main() {
 	}
 	srv := &server.Server{
 		Store:           db,
-		Config:          runtime,
+		Config:          runtimeCfg,
 		Cipher:          cipher,
 		Agent:           ag,
 		Brain:           brain,
@@ -199,22 +269,19 @@ func main() {
 		Origins:         parseOrigins(os.Getenv("JAMMY_ALLOWED_ORIGINS")),
 		AccessToken:     cfgEnv.AccessToken,
 		SessionKey:      sessionKey(cfgEnv.MasterKey, cfgEnv.AccessToken),
-		WorkspaceHealth: exec.Health,
+		WorkspaceHealth: workspace.Health,
 		SearxngURL:      cfgEnv.SearxngURL,
 		BrowserCDP:      cfgEnv.BrowserCDP,
-		PTY:             exec.DialPTY,
+		PTY:             workspace.DialPTY,
 		SyncProviders:   llmClient.SyncProviders,
 	}
 	auditHook := func(e proxy.Event) {
-		select {
-		case audit <- e:
-		default:
-		}
+		audit.record(e)
 		if !e.Allowed {
 			srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
 		}
 	}
-	scheduler := cron.New(db, srv.Agent, runtime, srv.Hub.Publish)
+	scheduler := cron.New(db, srv.Agent, runtimeCfg, srv.Hub.Publish)
 	srv.Cron = scheduler
 	if err := scheduler.Start(ctx); err != nil {
 		log.Fatal(err)
@@ -224,50 +291,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	egress := &http.Server{
-		Addr: proxyAddr,
-		Handler: &proxy.Proxy{
-			Allowlist: allow,
-			Source:    "workspace",
-			Audit:     auditHook,
-		},
-		ReadHeaderTimeout: 30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	egress := newProxyServer(proxyAddr, &proxy.Proxy{
+		Allowlist: allow,
+		Source:    "workspace",
+		Audit:     auditHook,
+	})
 	var browserEgress *http.Server
 	if cfgEnv.BrowserCDP != "" {
 		browserAddr, err := browserProxyAddr()
 		if err != nil {
 			log.Fatal(err)
 		}
-		browserEgress = &http.Server{
-			Addr: browserAddr,
-			Handler: &proxy.Proxy{
-				AllowAll: true,
-				Source:   "browser",
-				Audit:    auditHook,
-			},
-			ReadHeaderTimeout: 30 * time.Second,
-			IdleTimeout:       60 * time.Second,
-		}
+		browserEgress = newProxyServer(browserAddr, &proxy.Proxy{
+			AllowAll: true,
+			Source:   "browser",
+			Audit:    auditHook,
+		})
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		resp := map[string]any{"status": "ok"}
-		status := http.StatusOK
-		h, err := exec.Health(r.Context())
-		if err != nil {
-			resp["status"] = "degraded"
-			resp["workspace_error"] = err.Error()
-			status = http.StatusServiceUnavailable
-		} else {
-			resp["workspace"] = h
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(resp)
-	})
+	mux.Handle("GET /api/health", healthHandler(workspace.Health))
 	handler := srv.Handler()
 	mux.Handle("/api/", handler)
 	mux.Handle("/ws", handler)
@@ -303,9 +346,5 @@ func main() {
 	if browserEgress != nil {
 		browserEgress.Shutdown(shutdown)
 	}
-	close(audit)
-	select {
-	case <-auditDone:
-	case <-shutdown.Done():
-	}
+	audit.close(shutdown)
 }

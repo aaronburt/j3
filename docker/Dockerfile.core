@@ -1,4 +1,6 @@
-FROM node:22-alpine AS ui
+# Base images are pinned by digest. To update one, bump the tag and digest
+# together (for example with `docker buildx imagetools inspect <image>:<tag>`).
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS ui
 WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci
@@ -6,7 +8,7 @@ COPY ui ./
 COPY assets /assets
 RUN npm run build
 
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27-bookworm@sha256:c86144cee9ad7147914f483dad1b52a6442f6330eb5f092b9647d1719822990c AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -16,7 +18,7 @@ COPY --from=ui /ui/dist ./internal/server/web
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/jammy-core ./cmd/jammy-core \
     && mkdir /out/data
 
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/jammy-core /usr/local/bin/jammy-core
 COPY --from=build --chown=65532:65532 /out/data /data
 ENTRYPOINT ["/usr/local/bin/jammy-core"]

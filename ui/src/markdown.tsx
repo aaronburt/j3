@@ -345,7 +345,7 @@ function parseBlocks(text: string): ReactNode[] {
     while (
       i < lines.length &&
       lines[i].trim() !== "" &&
-      !/^```/.test(lines[i].trimStart()) &&
+      !lines[i].trimStart().startsWith("```") &&
       !/^(#{1,4})\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
