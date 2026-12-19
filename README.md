@@ -43,6 +43,16 @@ WireGuard) or a TLS reverse proxy, and set `JAMMY_ALLOWED_ORIGINS` to the
 origin you serve it from. Don't publish port 8080 on `0.0.0.0`: Docker
 bypasses host firewalls such as UFW.
 
+### Login security
+
+- After 10 failed login or bearer-token attempts from one address within 5
+  minutes, that address gets `429 Too Many Requests` until the window ends.
+  Behind Docker's port mapping or a reverse proxy, every client can appear as
+  the same address, so a lockout can also block you briefly. A long random
+  `JAMMY_ACCESS_TOKEN` is still the real protection.
+- **Settings → Log out everywhere** revokes every session cookie. The access
+  token keeps working; change `JAMMY_ACCESS_TOKEN` and restart to revoke it.
+
 ## Development
 
 Requires Go 1.27+ and Node 22+.
