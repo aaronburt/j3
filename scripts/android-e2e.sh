@@ -54,7 +54,8 @@ metrics() {
 	page='{"error":"no pid"}'
 	if [ -n "$pid" ]; then
 		adb forward tcp:9222 "localabstract:webview_devtools_remote_$pid" >/dev/null 2>&1
-		page=$(python3 "$HERE/cdp.py" 9222 2>>"$OUT/cdp.err" || echo '{"error":"cdp failed"}')
+		page=$(python3 "$HERE/cdp.py" 9222 "${CDP_MODE:-}" 2>>"$OUT/cdp.err" | tr -d '\n' || true)
+		[ -n "$page" ] || page='{"error":"cdp failed"}'
 	fi
 	printf '{"label":"%s","screen":"%s","webview_bounds":"%s","ime_shown":%s,"page":%s}\n' \
 		"$label" "$size" "$wv" "$(ime_shown && echo true || echo false)" "$page" | tee -a "$OUT/metrics.jsonl"
@@ -187,7 +188,7 @@ pass() {
 	wait_chat 60 || echo "chat view not found at $name"
 	sleep 2
 	shot "$name-chat"
-	metrics "$name chat"
+	CDP_MODE=probe metrics "$name chat"
 	tap_node --class android.widget.EditText --index 0 || echo "no composer"
 	for _ in 1 2 3 4 5 6 7 8 9 10; do ime_shown && break; sleep 1; done
 	sleep 1
