@@ -247,3 +247,46 @@ func TestModelClassifyRejectsOversizedArgs(t *testing.T) {
 		t.Fatalf("classifier LLM should not be called for oversized args, got %d calls", len(script.calls))
 	}
 }
+
+func TestClassifierModelSetting(t *testing.T) {
+	run := func(t *testing.T, classifier string) []string {
+		t.Helper()
+		script := &scriptedLLM{turns: []llm.Turn{
+			toolTurn("c1", "shell_exec", `{"command":"python3 script.py"}`),
+			{Text: `{"decision":"approve","reason":"ok"}`},
+			{Text: "done"},
+		}}
+		rc := &config.RuntimeConfig{
+			MaxSteps:        5,
+			Approvals:       map[string]string{"shell_exec": "smart"},
+			ClassifierModel: classifier,
+			Providers:       map[string]config.Provider{"cheap": {Name: "cheap"}},
+		}
+		a, _ := approvalAgent(t, script, rc)
+		if err := a.Run(context.Background(), "s", "run python3 script.py", func(Event) {}); err != nil {
+			t.Fatal(err)
+		}
+		if len(script.refs) != 3 {
+			t.Fatalf("llm calls: %v", script.refs)
+		}
+		return script.refs
+	}
+
+	refs := run(t, "cheap/small-model")
+	if refs[1] != "cheap/small-model" {
+		t.Fatalf("classifier used %q, want cheap/small-model", refs[1])
+	}
+	if refs[0] == "cheap/small-model" || refs[2] == "cheap/small-model" {
+		t.Fatalf("chat turns must keep the session model: %v", refs)
+	}
+
+	refs = run(t, "")
+	if refs[1] != refs[0] {
+		t.Fatalf("unset classifier should use the session model: %v", refs)
+	}
+
+	refs = run(t, "gone/missing-provider")
+	if refs[1] != refs[0] {
+		t.Fatalf("unknown classifier provider should use the session model: %v", refs)
+	}
+}

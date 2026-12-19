@@ -57,6 +57,7 @@ func Load(ctx context.Context, db SettingsStore, c *Cipher) (*RuntimeConfig, err
 		rc.Providers = map[string]Provider{}
 	}
 	rc.DefaultModel = NormalizeModelID(rc.DefaultProvider, rc.DefaultModel)
+	rc.ClassifierModel = NormalizeModelRef(rc.ClassifierModel)
 	rc.Media.Vision = NormalizeModelRef(rc.Media.Vision)
 	rc.Media.OCR = NormalizeModelRef(rc.Media.OCR)
 	rc.Media.AudioIn = NormalizeModelRef(rc.Media.AudioIn)

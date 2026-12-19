@@ -10,6 +10,7 @@ import (
 
 	"github.com/maximhq/bifrost/core/schemas"
 
+	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
 )
@@ -194,6 +195,22 @@ func (a *Agent) deterministicApproval(sess store.Session, sessionID string, tc l
 	}
 }
 
+// classifierModel returns the provider and model used for classification: the
+// dedicated classifier_model setting when it is set and valid, otherwise the
+// session's own model.
+func (a *Agent) classifierModel(sess store.Session) (string, string) {
+	if a.Config != nil {
+		if rc := a.Config.Load(); rc != nil {
+			if provider, model, ok := config.ParseModelRef(rc.ClassifierModel); ok {
+				if _, exists := rc.Providers[provider]; exists {
+					return provider, model
+				}
+			}
+		}
+	}
+	return sess.Provider, sess.Model
+}
+
 func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall) (string, string, error) {
 	if a.LLM == nil || sess.Provider == "" || sess.Model == "" {
 		return "ask", "classifier unavailable", nil
@@ -214,9 +231,10 @@ func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history [
 		textMessage(schemas.ChatMessageRoleSystem, classifierSystemPrompt),
 		textMessage(schemas.ChatMessageRoleUser, string(payload)),
 	}
+	provider, model := a.classifierModel(sess)
 	cctx, cancel := context.WithTimeout(ctx, classifierTimeout)
 	defer cancel()
-	turn, err := a.LLM.StreamTurn(cctx, sess.Provider, sess.Model, msgs, nil, func(string) {})
+	turn, err := a.LLM.StreamTurn(cctx, provider, model, msgs, nil, func(string) {})
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()

@@ -22,13 +22,15 @@ type scriptedLLM struct {
 	mu    sync.Mutex
 	turns []llm.Turn
 	calls [][]schemas.ChatMessage
+	refs  []string
 	err   error
 }
 
-func (s *scriptedLLM) StreamTurn(ctx context.Context, _, _ string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+func (s *scriptedLLM) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, msgs)
+	s.refs = append(s.refs, provider+"/"+model)
 	if s.err != nil {
 		return llm.Turn{}, s.err
 	}
