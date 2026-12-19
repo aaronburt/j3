@@ -143,6 +143,11 @@ var toolTable = map[string]tool{
 			schemas.KV("prompt", str("Optional question or focus for inspecting the screenshot"))),
 		run: webScreenshot,
 	},
+	"attach_file": {
+		def: def("attach_file", "Attach a workspace file to your reply so the user sees it inline: images (png, jpeg, webp, gif) render as pictures and .html files render in a sandboxed frame (scripts allowed, no network). Use it for charts, screenshots and rendered reports instead of only giving a path.", []string{"path"},
+			schemas.KV("path", str("Workspace file path (png, jpeg, webp, gif or html, max 10 MB)"))),
+		run: attachFile,
+	},
 	"vision_analyze": {
 		def: def("vision_analyze", "Analyze an image file in the workspace using the configured vision model.", []string{"path"},
 			schemas.KV("path", str("Image file path in the workspace (png, jpeg, webp, gif)")),
@@ -182,7 +187,7 @@ var toolOrder = []string{
 	"shell_exec", "file_read", "file_write", "file_patch", "file_search",
 	"memory_read", "memory_append", "memory_replace", "skill_load", "skill_save",
 	"session_search", "web_search", "web_fetch", "web_screenshot",
-	"vision_analyze", "ocr_extract", "audio_transcribe", "audio_speak",
+	"attach_file", "vision_analyze", "ocr_extract", "audio_transcribe", "audio_speak",
 	"mcp_list_resources", "mcp_read_resource",
 }
 

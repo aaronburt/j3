@@ -79,6 +79,22 @@ describe("toChatItems", () => {
     expect(tool.type === "tool" && tool.body).toEqual(["a.txt", "[exit 0]"]);
   });
 
+  it("exposes attach_file results as attachments", () => {
+    const items = toChatItems([
+      row({
+        role: "assistant",
+        text: "",
+        payload: { tool_calls: [{ id: "c1", function: { name: "attach_file", arguments: '{"path":"/workspace/c.png"}' } }] },
+      }),
+      row({ role: "tool", tool_call_id: "c1", text: "attached /workspace/uploads/ab12cd34-c.png (image/png, 120 bytes)" }),
+      row({ role: "assistant", text: "Here it is." }),
+    ]);
+    const tool = items[0];
+    expect(tool.type === "tool" && tool.attachments).toEqual([
+      { name: "ab12cd34-c.png", path: "/workspace/uploads/ab12cd34-c.png", content_type: "image/png" },
+    ]);
+  });
+
   it("ignores tool results with no matching call", () => {
     const items = toChatItems([row({ role: "tool", tool_call_id: "missing", text: "orphan" })]);
     expect(items).toEqual([]);

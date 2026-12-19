@@ -45,6 +45,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "skill_save", fallback: "ask" },
   { name: "web_fetch", fallback: "ask" },
   { name: "web_screenshot", fallback: "ask" },
+  { name: "attach_file", fallback: "auto" },
   { name: "vision_analyze", fallback: "auto" },
   { name: "ocr_extract", fallback: "auto" },
   { name: "audio_transcribe", fallback: "auto" },
