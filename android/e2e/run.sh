@@ -4,7 +4,7 @@
 # at several screen sizes with the keyboard open and closed. Run by
 # .github/workflows/android-e2e.yml inside reactivecircus/android-emulator-runner.
 #
-#   APK=app-jammy-debug.apk JAMMY_ACCESS_TOKEN=... scripts/android-e2e.sh
+#   APK=app-jammy-debug.apk JAMMY_ACCESS_TOKEN=... android/e2e/run.sh
 #
 # Always exits after taking whatever screenshots it can; it fails only if the
 # app never reached Jammy's chat view.
@@ -15,7 +15,7 @@ APK=${APK:?set APK}
 TOKEN=${JAMMY_ACCESS_TOKEN:?set JAMMY_ACCESS_TOKEN}
 SERVER_URL=${SERVER_URL:-http://10.0.2.2:8080}
 OUT=${OUT:-android-e2e-out}
-HERE=$(cd "$(dirname "$0")/android-e2e" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd)
 DUMP="$OUT/ui.xml"
 mkdir -p "$OUT/dumps"
 : > "$OUT/metrics.jsonl"
