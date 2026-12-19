@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -399,6 +400,7 @@ type runOptions struct {
 	attachments []Attachment
 	maxSteps    int
 	headless    bool
+	subagent    bool
 }
 
 func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Event)) error {
@@ -580,6 +582,9 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 		}
 	}
 	tools := a.toolDefs(ctx)
+	if opts.subagent {
+		tools = slices.DeleteFunc(tools, func(t schemas.ChatTool) bool { return t.Function != nil && t.Function.Name == "subagent_run" })
+	}
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	steerRestarts := 0
