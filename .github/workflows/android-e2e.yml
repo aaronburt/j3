@@ -165,14 +165,14 @@ jobs:
       # Cache the AVD, its snapshot and the system image so later runs boot in
       # seconds instead of downloading and cold-booting Android.
       - name: Restore AVD cache
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         id: avd-cache
         with:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
             /usr/local/lib/android/sdk/system-images
-          key: avd-api35-google_apis-x86_64-pixel_6-v1
+          key: avd-api35-google_apis-x86_64-pixel_6-v2
 
       - name: Create AVD and boot snapshot (cache miss only)
         if: steps.avd-cache.outputs.cache-hit != 'true'
@@ -186,6 +186,17 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
           script: echo "Generated AVD snapshot for caching."
+
+      # Save the AVD now, before the test dirties it with an installed app.
+      - name: Save AVD cache
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images
+          key: avd-api35-google_apis-x86_64-pixel_6-v2
 
       - name: Run the app in an emulator
         uses: reactivecircus/android-emulator-runner@v2
