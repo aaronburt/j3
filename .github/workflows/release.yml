@@ -1,30 +1,90 @@
 name: Release
 
-# Pushing a tag like v1.2.3 publishes the jammy-core and jammy-workspace
-# images to GHCR (linux/amd64 + linux/arm64) and creates a GitHub release with
-# the Android APKs attached. Run it by hand (workflow_dispatch) to test the
-# image build without publishing a release.
+# Versions are Major.Minor only (v1.0, v1.1, ...). Every push to main (i.e. every
+# merged PR) takes the highest existing vX.Y tag, bumps the minor (v1.0 if there
+# is none), tags the commit, publishes the jammy-core and jammy-workspace images
+# to GHCR (linux/amd64 + linux/arm64) as X.Y, X and latest, and creates a GitHub
+# release with the Android APKs attached.
+#
+# Major bumps are a manual decision: run this workflow by hand with bump=major
+# (v1.7 -> v2.0). bump=none (the default) builds everything without tagging or
+# publishing, to test the pipeline. The tag is created here with the workflow's
+# own token, which would not trigger a separate tag-push workflow, so the
+# release runs in the same workflow instead. Pushing a vX.Y tag by hand also
+# still releases it.
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      bump:
+        description: "none = test build only, major = start the next major (vN+1.0), minor = next minor"
+        type: choice
+        options: [none, minor, major]
+        default: none
       shell_ref:
         description: "universal-webview branch, tag or SHA to build the APK against"
         required: false
         default: "main"
 
+# One release at a time so two merges can never compute the same version.
+# (GitHub keeps only the newest queued run; a skipped middle merge is simply
+# included in the next release.)
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    name: Pick version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      # Empty means "build only, do not publish".
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || 'minor' }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag $tag is not Major.Minor (vX.Y)"; exit 1
+            fi
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$BUMP" = none ]; then
+            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          last=$(git tag --list 'v[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          if [ -z "$last" ]; then
+            next=v1.0
+          else
+            major=${last#v}; major=${major%.*}
+            minor=${last##*.}
+            if [ "$BUMP" = major ]; then next="v$((major+1)).0"; else next="v${major}.$((minor+1))"; fi
+          fi
+          echo "Last: ${last:-none}  Next: $next"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$next" -f sha="$GITHUB_SHA"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+
   images:
     name: Image ${{ matrix.image }}
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -52,16 +112,15 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.tag != '' }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.tag != '' }}
+            type=sha,enable=${{ needs.version.outputs.tag == '' }}
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
-          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          push: ${{ needs.version.outputs.tag != '' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
@@ -125,8 +184,8 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [images, apk]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, images, apk]
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -138,7 +197,7 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
