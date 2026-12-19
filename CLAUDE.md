@@ -1,0 +1,26 @@
+# Jammy Workspace Rules
+
+## Architecture (Non-Negotiable)
+- **4 containers only:** `jammy-core` (Go control plane + embedded UI + embedded `bifrost/core` + egress proxy), `jammy-workspace` (Ubuntu sandbox + `jammy-execd`), `jammy-search` (stock SearXNG), `jammy-browser` (headless Chromium driven over CDP). No others.
+- **Trust boundary:** `jammy-workspace` is untrusted container root on an `internal: true` network. Never pass API keys into it, never mount `/var/run/docker.sock`, never let it reach `jammy-core:8080`. `jammy-browser` is equally untrusted: internal network only, egress solely through core's browser proxy, no secrets, no volumes.
+- **Treat execd as hostile:** cap sizes and timeouts on everything it returns; never follow paths it returns.
+- **Web content is hostile:** wrap fetched text as untrusted and never grant it authority.
+- **LLM SDK:** import `github.com/maximhq/bifrost/core` (NOT `bifrost-go-sdk`). Use its real symbols; never invent shims.
+- **No bloat:** no Postgres, Redis, vector DBs, gRPC, or sidecar containers.
+
+## Layout
+- `cmd/jammy-core`: control plane binary. `cmd/jammy-execd`: workspace daemon.
+- `internal/ipc`: shared request/response types between core and execd.
+- `internal/agent`: agent loop, tools, approvals. `internal/server`: HTTP API + WebSocket.
+- `internal/proxy`: SSRF-safe egress proxy. `internal/store`: SQLite (WAL + FTS5), migrations in `internal/store/migrations`.
+- `ui/`: Vite + React + TypeScript SPA, embedded into core at build time.
+
+## Authoritative Plan
+- `PLAN.md` is the design. Follow it, and update it when a design decision changes.
+
+## Mandatory Verification Before Claiming Done
+- Go changes: `gofmt -l cmd internal` (must print nothing), `go vet ./...`, `go test -race ./...`
+- UI changes: `cd ui && npm run lint && npm test && npm run build`
+- Container/security changes: run the matching Verification Gate from `PLAN.md` against `docker compose up -d --build`.
+- CI (`.github/workflows/ci.yml`) runs all of the Go and UI checks above on every PR.
+- Never disable or weaken a test or security check to make a build pass.
