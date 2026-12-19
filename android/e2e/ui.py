@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tiny uiautomator-dump helper for scripts/android-e2e.sh.
+"""Tiny uiautomator-dump helper for android/e2e/run.sh.
 
   ui.py center DUMP [--class C] [--index N] [--text SUB] [--desc SUB]
       print "x y", the centre of the Nth node matching the filters

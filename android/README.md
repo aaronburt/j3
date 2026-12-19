@@ -30,6 +30,15 @@ cp -r android/res /tmp/uwv/app/src/jammy/
 (cd /tmp/uwv && ./gradlew assembleJammyDebug)
 ```
 
+## Emulator test
+
+`.github/workflows/android-e2e.yml` starts the full Jammy stack on the runner,
+runs the debug APK in an Android 15 emulator against it (`android/e2e/run.sh`),
+logs in, and records screenshots and page layout metrics at several screen
+sizes with the keyboard open and closed. Download them from the run's
+`android-e2e` artifact. It needs no model key. Like the APK build, it runs only
+when something under `android/` changes, or on demand from the Actions tab.
+
 ## Server setup
 
 The app talks to `jammy-core` like a browser does, using the same session
