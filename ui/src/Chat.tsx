@@ -1132,6 +1132,7 @@ function ToolGroup({
 }
 
 function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
+  const [expanded, setExpanded] = useState<AttachmentJSON | null>(null);
   return (
     <div className="parts flex flex-col gap-2">
       {attachments.map((att) => {
@@ -1139,9 +1140,16 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
         if (!url) return null;
         if (isImageAttachment(att)) {
           return (
-            <a key={att.path} href={url} target="_blank" rel="noreferrer" title={att.name}>
+            <button
+              key={att.path}
+              type="button"
+              title="Expand"
+              aria-label={`Expand ${att.name}`}
+              onClick={() => setExpanded(att)}
+              className="block w-fit max-w-full cursor-zoom-in"
+            >
               <img src={url} alt={att.name} className="max-h-96 max-w-full rounded-lg border border-black/10" />
-            </a>
+            </button>
           );
         }
         if (isHTMLAttachment(att)) {
@@ -1154,14 +1162,75 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
                 referrerPolicy="no-referrer"
                 className="h-96 w-full rounded-lg border border-black/10 bg-white"
               />
-              <a href={url} target="_blank" rel="noreferrer" className="text-xs opacity-75">
-                Open {att.name} in a new tab
-              </a>
+              <div className="flex gap-3 text-xs opacity-75">
+                <button type="button" onClick={() => setExpanded(att)}>
+                  Expand
+                </button>
+                <a href={url} target="_blank" rel="noreferrer">
+                  Open in a new tab
+                </a>
+              </div>
             </div>
           );
         }
         return null;
       })}
+      {expanded && <AttachmentLightbox att={expanded} onClose={() => setExpanded(null)} />}
+    </div>
+  );
+}
+
+function AttachmentLightbox({ att, onClose }: { att: AttachmentJSON; onClose: () => void }) {
+  const url = uploadPreviewURL(att.path);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+  if (!url) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={att.name}
+      className="fixed inset-0 z-[100] flex flex-col bg-black/85 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+      onClick={onClose}
+    >
+      <div className="flex shrink-0 items-center gap-3 px-3 py-2 text-sm text-white" onClick={(e) => e.stopPropagation()}>
+        <span className="min-w-0 flex-1 truncate">{att.name}</span>
+        <a href={url} target="_blank" rel="noreferrer" className="shrink-0 underline">
+          New tab
+        </a>
+        <button type="button" aria-label="Close" title="Close" onClick={onClose} className="shrink-0 p-2">
+          <Icon name="x" size={20} />
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center p-2" onClick={onClose}>
+        {isImageAttachment(att) ? (
+          <img
+            src={url}
+            alt={att.name}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-full max-w-full object-contain"
+          />
+        ) : (
+          <iframe
+            src={url}
+            title={att.name}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="h-full w-full rounded-lg bg-white"
+          />
+        )}
+      </div>
     </div>
   );
 }
