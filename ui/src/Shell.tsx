@@ -72,9 +72,11 @@ type HistoryPanelProps = {
   sessions: Session[];
   sessionId: string;
   pickSession: (id: string) => void;
+  deleteSession: (id: string) => void;
 };
 
-export function HistoryPanel({ sessions, sessionId, pickSession }: HistoryPanelProps) {
+export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession }: HistoryPanelProps) {
+  const [confirming, setConfirming] = useState("");
   return (
     <aside className="history" aria-label="Chat history">
       <div className="in">
@@ -100,6 +102,25 @@ export function HistoryPanel({ sessions, sessionId, pickSession }: HistoryPanelP
                     <span className="t">{s.title}</span>
                   </span>
                 </button>
+                {confirming === s.id ? (
+                  <button
+                    type="button"
+                    className="conv-delete"
+                    aria-label={`Confirm delete ${s.title}`}
+                    onClick={() => {
+                      setConfirming("");
+                      deleteSession(s.id);
+                    }}
+                    onBlur={() => setConfirming("")}
+                    autoFocus
+                  >
+                    Delete?
+                  </button>
+                ) : (
+                  <button type="button" className="conv-delete" aria-label={`Delete chat ${s.title}`} onClick={() => setConfirming(s.id)}>
+                    ✕
+                  </button>
+                )}
               </div>
             );
           })}

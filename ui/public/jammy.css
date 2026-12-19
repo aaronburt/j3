@@ -954,3 +954,7 @@ mark.shielded.as-placeholder { font-family: var(--f-mono); font-size: .9em; text
 .msg.user { flex-wrap: wrap; }
 .msg.user .user-actions { flex-basis: 100%; display: flex; justify-content: flex-end; }
 @media (hover: none) { .msg .del { opacity: .7; } }
+.history-entry .conv-delete { flex: none; min-width: 32px; min-height: 40px; border: 0; background: none; color: var(--muted); font-size: 12px; border-radius: 8px; opacity: 0; }
+.history-entry:hover .conv-delete, .history-entry:focus-within .conv-delete { opacity: 1; }
+.history-entry .conv-delete:hover { color: var(--accent); }
+@media (pointer: coarse) { .history-entry .conv-delete { opacity: 1; min-width: 44px; min-height: 44px; } }
