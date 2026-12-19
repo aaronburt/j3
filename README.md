@@ -37,7 +37,7 @@ See [PLAN.md](PLAN.md) for the full design and security model.
    docker compose up -d
    ```
    This pulls the prebuilt `jammy-core` and `jammy-workspace` images from
-   GHCR (set `JAMMY_VERSION=1.2.3` to pin a release; default is `latest`). To
+   GHCR (set `JAMMY_VERSION=1.2` to pin a release; default is `latest`). To
    build from your checkout instead, run `docker compose up -d --build`.
 3. Open <http://127.0.0.1:8080> and log in with `JAMMY_ACCESS_TOKEN`.
 
