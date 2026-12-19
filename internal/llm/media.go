@@ -17,6 +17,7 @@ const (
 
 	defaultVisionPrompt = "Describe what is visible in this image clearly and accurately, including any legible text, error messages, diagrams, or UI elements."
 	defaultAudioPrompt  = "Transcribe this audio accurately. Output only the transcript."
+	ocrChatPrompt       = "Extract all text from this image exactly as written, preserving reading order and layout. Use Markdown for headings, lists and tables. Output only the extracted text, with no commentary."
 )
 
 type SpeechResult struct {
@@ -174,9 +175,31 @@ func (c *Client) AnalyzeImage(ctx context.Context, provider, model string, image
 	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
 	resp, berr := b.ChatCompletionRequest(bctx, req)
 	if berr != nil {
-		return Turn{}, bifrostError(berr)
+		return Turn{}, imageRejectedError(berr, provider, model)
 	}
 	return c.chatTurnFromResponse(provider, model, resp), nil
+}
+
+// imageRejectedError rewrites the gateway's "content.type ... allowed values:
+// ['text']" rejection, which means the model is text-only, into an actionable
+// message. The image content part itself is the standard OpenAI format.
+func imageRejectedError(berr *schemas.BifrostError, provider, model string) error {
+	err := bifrostError(berr)
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "content.type") && strings.Contains(msg, "allowed values") {
+		return fmt.Errorf("model %s/%s does not accept image input (text-only); choose a vision-capable model for vision/OCR in Settings: %w", provider, model, err)
+	}
+	return err
+}
+
+func isUnsupportedOperation(berr *schemas.BifrostError) bool {
+	if berr == nil || berr.Error == nil {
+		return false
+	}
+	if berr.Error.Code != nil && *berr.Error.Code == "unsupported_operation" {
+		return true
+	}
+	return strings.Contains(berr.Error.Message, "is not supported by")
 }
 
 func (c *Client) TranscribeAudio(ctx context.Context, provider, model, mode string, audioBytes []byte, filename, mimeType, prompt string) (Turn, error) {
@@ -491,10 +514,25 @@ func (c *Client) ExtractOCR(ctx context.Context, provider, model string, data []
 	if err != nil {
 		return Turn{}, err
 	}
-	defer release()
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
 	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
 	resp, berr := b.OCRRequest(bctx, req)
 	if berr != nil {
+		if isUnsupportedOperation(berr) {
+			// Provider has no dedicated OCR endpoint (e.g. opencode-go): fall
+			// back to a multimodal chat model prompted to transcribe.
+			release()
+			released = true
+			if mimeType == "application/pdf" {
+				return Turn{}, fmt.Errorf("provider %q has no OCR endpoint and PDFs cannot be sent as images; use an OCR-capable provider (e.g. mistral) for PDFs", provider)
+			}
+			return c.AnalyzeImage(ctx, provider, model, data, mimeType, ocrChatPrompt)
+		}
 		return Turn{}, bifrostError(berr)
 	}
 	var turn Turn

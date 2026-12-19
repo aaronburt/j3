@@ -19,6 +19,7 @@ import (
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/ipc"
+	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -871,5 +872,42 @@ func TestMediaSettings(t *testing.T) {
 	}
 	if after.Media.Vision != "" || after.Media.OCR != "" || after.Media.AudioOut != "" || after.Media.AudioIn != "anthropic/claude" {
 		t.Fatalf("unexpected media after delete openai: %+v", after.Media)
+	}
+}
+
+type listingLLM struct {
+	*fakeLLM
+	models []llm.ProviderModel
+}
+
+func (l listingLLM) ListProviderModels(context.Context, string, bool) ([]llm.ProviderModel, error) {
+	return l.models, nil
+}
+
+func TestCheckMediaImageSupport(t *testing.T) {
+	s := &Server{Agent: &agent.Agent{LLM: listingLLM{fakeLLM: &fakeLLM{}, models: []llm.ProviderModel{
+		{ID: "glm-5.3", InputModalities: []string{"text"}},
+		{ID: "glm-5.4", InputModalities: []string{"text", "image", "pdf"}},
+		{ID: "nometa"},
+	}}}}
+	old := &config.RuntimeConfig{}
+	mk := func(vision, ocr string) *config.RuntimeConfig {
+		return &config.RuntimeConfig{Media: config.MediaConfig{Vision: vision, OCR: ocr}}
+	}
+	ctx := context.Background()
+	if err := s.checkMediaImageSupport(ctx, old, mk("opencode-go/glm-5.3", "")); err == nil || !strings.Contains(err.Error(), "does not accept image input") {
+		t.Fatalf("text-only vision accepted: %v", err)
+	}
+	if err := s.checkMediaImageSupport(ctx, old, mk("", "opencode-go/glm-5.3")); err == nil {
+		t.Fatal("text-only ocr accepted")
+	}
+	for _, ref := range []string{"opencode-go/glm-5.4", "opencode-go/nometa", "opencode-go/unlisted"} {
+		if err := s.checkMediaImageSupport(ctx, old, mk(ref, ref)); err != nil {
+			t.Fatalf("%s rejected: %v", ref, err)
+		}
+	}
+	// Unchanged values are not re-validated.
+	if err := s.checkMediaImageSupport(ctx, mk("opencode-go/glm-5.3", ""), mk("opencode-go/glm-5.3", "")); err != nil {
+		t.Fatalf("unchanged rejected: %v", err)
 	}
 }
