@@ -2,7 +2,7 @@
 """Tiny uiautomator-dump helper for android/e2e/run.sh.
 
   ui.py center DUMP [--class C] [--index N] [--text SUB] [--desc SUB]
-      print "x y", the centre of the Nth node matching the filters
+      print "x y", the centre of the Nth node matching the filters (-1 is the last)
   ui.py has DUMP SUBSTRING
       exit 0 if any node's text or content-desc contains SUBSTRING
   ui.py webview DUMP
@@ -50,8 +50,8 @@ def main(argv):
             if opts["--desc"] and opts["--desc"].lower() not in n.get("content-desc", "").lower():
                 continue
             hits.append(n)
-        idx = int(opts["--index"])
-        if idx >= len(hits):
+        idx = int(opts["--index"])  # negative counts from the end
+        if not -len(hits) <= idx < len(hits):
             return 1
         l, t, r, b = bounds(hits[idx])
         print((l + r) // 2, (t + b) // 2)
