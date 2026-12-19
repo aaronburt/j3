@@ -78,6 +78,34 @@ tap_node() {
 	adb shell input tap $xy
 }
 
+# type_text TEXT: one character at a time, because the emulator drops
+# characters when `input text` sends a whole string at once.
+type_text() {
+	local text=$1 i
+	for ((i = 0; i < ${#text}; i++)); do
+		adb shell input text "${text:i:1}"
+		sleep 0.1
+	done
+}
+
+# fill_field INDEX TEXT [verify]: tap the Nth text field and type into it. With
+# verify=yes, check the field now shows TEXT and retype up to three times.
+fill_field() {
+	local index=$1 text=$2 verify=${3:-no} attempt
+	for attempt in 1 2 3; do
+		tap_node --class android.widget.EditText --index "$index" || { echo "no text field $index"; return 1; }
+		if [ "$attempt" -gt 1 ]; then
+			adb shell input keycombination 113 29 # Ctrl+A
+			adb shell input keyevent 67 # Delete
+		fi
+		type_text "$text"
+		[ "$verify" = yes ] || return 0
+		dump && python3 -I "$HERE/ui.py" has "$DUMP" "$text" && return 0
+		echo "field $index does not show the text yet (attempt $attempt)"
+	done
+	return 1
+}
+
 launch() {
 	adb shell am force-stop "$PKG"
 	adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
@@ -99,8 +127,7 @@ log "onboarding: point the app at $SERVER_URL"
 launch
 wait_for "Server URL" 60 || echo "onboarding screen not found"
 shot onboarding
-tap_node --class android.widget.EditText --index 1 || echo "no URL field"
-adb shell input text "$SERVER_URL"
+fill_field 1 "$SERVER_URL" yes || echo "could not enter the server URL"
 adb shell input keyevent 4 # hide the keyboard
 shot onboarding-filled
 tap_node --text "Save & Connect" || echo "no Save & Connect button"
@@ -108,8 +135,7 @@ tap_node --text "Save & Connect" || echo "no Save & Connect button"
 log "login"
 if wait_for "Access token" 60; then
 	shot login
-	tap_node --class android.widget.EditText --index 0 || echo "no token field"
-	adb shell input text "$TOKEN"
+	fill_field 0 "$TOKEN" || echo "could not enter the token"
 	adb shell input keyevent 66 # Enter submits the form
 else
 	echo "login page not found"
