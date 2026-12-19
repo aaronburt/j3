@@ -677,7 +677,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           </label>
           <input
             id="media-ocr"
-            list="all-provider-models"
+            list="media-vision-models"
             value={mediaOCRDraft}
             onChange={(e) => setMediaOCRDraft(e.target.value)}
             onBlur={() => saveMedia()}
