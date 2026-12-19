@@ -27,17 +27,8 @@ concurrency:
 
 jobs:
   emulator:
-    name: Emulator screenshots (${{ matrix.variant }})
+    name: Emulator screenshots
     runs-on: ubuntu-latest
-    # The unpatched shell has the zero-height layout bug, so its result is
-    # informational until the fix lands in universal-webview.
-    continue-on-error: ${{ matrix.variant == 'baseline' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # baseline is the shell as it is on main; match-parent gives its WebView
-        # explicit MATCH_PARENT layout params, which fixes the zero-height page.
-        variant: [baseline, match-parent]
     timeout-minutes: 60
     steps:
       # The Docker images, Gradle build and emulator system image together
@@ -64,17 +55,6 @@ jobs:
           mkdir -p shell/apps/jammy shell/app/src/jammy
           cp j3/android/app-config.json shell/apps/jammy/
           cp -r j3/android/res shell/app/src/jammy/
-
-      - name: Apply shell variant (${{ matrix.variant }})
-        working-directory: shell
-        run: |
-          factory=app/src/main/kotlin/dev/webshell/webengine/WebEngineFactory.kt
-          case "${{ matrix.variant }}" in
-            baseline) ;;
-            match-parent)
-              sed -i 's|): WebView = WebView(context).apply {|&\n        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)|' "$factory" ;;
-          esac
-          git diff --stat
 
       - uses: actions/setup-java@v5
         with:
@@ -217,7 +197,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Layout metrics (${{ matrix.variant }})"
+            echo "### Layout metrics"
             echo '```json'
             cat android-e2e-out/metrics.jsonl 2>/dev/null || echo "no metrics"
             echo '```'
@@ -227,7 +207,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: android-e2e-${{ matrix.variant }}
+          name: android-e2e
           path: android-e2e-out/
           if-no-files-found: warn
 
