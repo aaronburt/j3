@@ -72,8 +72,10 @@ type Client struct {
 	closed   bool
 	syncMu   sync.Mutex
 	applied  map[string]config.Provider
-	limitMu  sync.Mutex
-	limits   map[string]contextLimitEntry
+	limitMu    sync.Mutex
+	limits     map[string]contextLimitEntry
+	modelCache map[string]providerModelsEntry
+	countCache map[string]tokenCountErrEntry
 }
 
 func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
@@ -151,6 +153,8 @@ func (c *Client) SyncProviders(next *config.RuntimeConfig) error {
 	if changed {
 		c.limitMu.Lock()
 		c.limits = nil
+		c.modelCache = nil
+		c.countCache = nil
 		c.limitMu.Unlock()
 	}
 	return nil
@@ -227,6 +231,17 @@ func cost(rc *config.RuntimeConfig, provider, model string, in, out int) float64
 		return 0
 	}
 	return float64(in)*p.InUSDPerMTok/1e6 + float64(out)*p.OutUSDPerMTok/1e6
+}
+
+func (c *Client) resolveCost(provider, model string, in, out int) float64 {
+	rc := c.cfg.Load()
+	if _, ok := rc.Prices[provider+"/"+model]; ok {
+		return cost(rc, provider, model, in, out)
+	}
+	if p, ok := c.lookupModelPrice(provider, model); ok {
+		return float64(in)*p.InUSDPerMTok/1e6 + float64(out)*p.OutUSDPerMTok/1e6
+	}
+	return 0
 }
 
 func (c *Client) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (Turn, error) {
@@ -346,7 +361,7 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 	if reportedCost > 0 {
 		turn.CostUSD = reportedCost
 	} else {
-		turn.CostUSD = cost(c.cfg.Load(), servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
+		turn.CostUSD = c.resolveCost(servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
 	}
 	return turn, nil
 }

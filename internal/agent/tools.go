@@ -149,6 +149,11 @@ var toolTable = map[string]tool{
 			schemas.KV("prompt", str("Optional question or focus for inspecting the image"))),
 		run: visionAnalyze,
 	},
+	"ocr_extract": {
+		def: def("ocr_extract", "Extract text and Markdown layout from a PDF or image in the workspace using the configured OCR model.", []string{"path"},
+			schemas.KV("path", str("PDF or image file path in the workspace (pdf, png, jpeg, webp, gif)"))),
+		run: ocrExtract,
+	},
 	"audio_transcribe": {
 		def: def("audio_transcribe", "Transcribe or listen to an audio file in the workspace using the configured audio input model.", []string{"path"},
 			schemas.KV("path", str("Audio file path in the workspace (mp3, wav, ogg, m4a, mp4, webm, flac)")),
@@ -168,7 +173,7 @@ var toolOrder = []string{
 	"shell_exec", "file_read", "file_write", "file_patch", "file_search",
 	"memory_read", "memory_append", "memory_replace", "skill_load", "skill_save",
 	"session_search", "web_search", "web_fetch", "web_screenshot",
-	"vision_analyze", "audio_transcribe", "audio_speak",
+	"vision_analyze", "ocr_extract", "audio_transcribe", "audio_speak",
 }
 
 func (a *Agent) ToolDefs() []schemas.ChatTool {
@@ -184,6 +189,9 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 			continue
 		}
 		if name == "vision_analyze" && !a.hasVision() {
+			continue
+		}
+		if name == "ocr_extract" && !a.hasOCR() {
 			continue
 		}
 		if name == "audio_transcribe" && !a.hasAudioIn() {
