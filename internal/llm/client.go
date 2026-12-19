@@ -62,16 +62,16 @@ func (a *account) GetConfigForProvider(p schemas.ModelProvider) (*schemas.Provid
 }
 
 type Client struct {
-	mu       sync.RWMutex
-	reloadMu sync.Mutex
-	b        *bifrost.Bifrost
-	cfg      *config.Holder
-	servers  []config.MCPServer
-	lifeCtx  context.Context
-	cancel   context.CancelFunc
-	closed   bool
-	syncMu   sync.Mutex
-	applied  map[string]config.Provider
+	mu         sync.RWMutex
+	reloadMu   sync.Mutex
+	b          *bifrost.Bifrost
+	cfg        *config.Holder
+	servers    []config.MCPServer
+	lifeCtx    context.Context
+	cancel     context.CancelFunc
+	closed     bool
+	syncMu     sync.Mutex
+	applied    map[string]config.Provider
 	limitMu    sync.Mutex
 	limits     map[string]contextLimitEntry
 	modelCache map[string]providerModelsEntry

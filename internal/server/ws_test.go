@@ -516,3 +516,24 @@ func TestWebSocketAcceptsMessageUnderReadLimit(t *testing.T) {
 		t.Fatalf("event %+v", e)
 	}
 }
+
+func TestWSApprovalReplyWithoutAgent(t *testing.T) {
+	ts, _ := newTestServerWith(t, &fakeLLM{}, func(s *Server) { s.Agent = nil })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsEndpoint(ts), &websocket.DialOptions{HTTPHeader: authHeader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := wsjson.Write(ctx, conn, map[string]any{"type": "approval_reply", "tool_call_id": "approval_x", "approve": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsjson.Write(ctx, conn, map[string]any{"type": "prompt_send", "session_id": "s1", "prompt": "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	e := readUntil(t, ctx, conn, "error")
+	if e.Text != "agent is not available" {
+		t.Fatalf("error = %q", e.Text)
+	}
+}
