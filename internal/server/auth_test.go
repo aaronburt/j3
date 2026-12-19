@@ -175,10 +175,11 @@ func TestAuthLoginSetsCookie(t *testing.T) {
 	if c.MaxAge != int(sessionLifetime/time.Second) {
 		t.Fatalf("max-age %d", c.MaxAge)
 	}
-	expStr, sig, ok := strings.Cut(c.Value, ".")
-	if !ok || len(sig) != 64 {
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 3 || parts[1] != "0" || len(parts[2]) != 64 {
 		t.Fatalf("value %q", c.Value)
 	}
+	expStr := parts[0]
 	exp, err := strconv.ParseInt(expStr, 10, 64)
 	if err != nil {
 		t.Fatal(err)

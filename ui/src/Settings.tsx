@@ -61,6 +61,7 @@ type Props = {
   toolVisibility: ToolVisibility;
   setToolVisibility: (v: ToolVisibility) => void;
   logout: () => void;
+  logoutEverywhere: () => void;
 };
 
 function reason(err: unknown, fallback: string): string {
@@ -79,7 +80,7 @@ function probeText(value: string): string | undefined {
   return "text-err";
 }
 
-export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility, setToolVisibility, logout }: Props) {
+export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility, setToolVisibility, logout, logoutEverywhere }: Props) {
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [status, setStatus] = useState<StatusJSON | null>(null);
@@ -917,6 +918,22 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         </Row>
         <Row>
           <IconButton icon="logout" label="Log out" tone="danger" size={44} wide className="w-full" onClick={logout} />
+        </Row>
+        <Row>
+          <div className="flex w-full flex-col gap-2">
+            <IconButton
+              icon="logout"
+              label="Log out everywhere"
+              tone="danger"
+              size={44}
+              wide
+              className="w-full"
+              onClick={() => {
+                if (window.confirm("Sign out every browser and device, including this one?")) logoutEverywhere();
+              }}
+            />
+            <span className="text-xs text-muted">Signs out every browser and device. The access token keeps working; change JAMMY_ACCESS_TOKEN to revoke it.</span>
+          </div>
         </Row>
       </Card>
     </div>

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -40,6 +41,11 @@ type Server struct {
 	AccessToken     string
 	SessionKey      []byte
 	PTY             func(ctx context.Context, id string) (*websocket.Conn, error)
+
+	authOnce     sync.Once
+	logins       *loginLimiter
+	epochMu      sync.Mutex
+	sessionEpoch atomic.Int64
 }
 
 type clientMessage struct {
@@ -59,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
+	mux.HandleFunc("POST /api/auth/logout-all", s.authLogoutAll)
 	mux.HandleFunc("GET /api/auth/me", s.authMe)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
