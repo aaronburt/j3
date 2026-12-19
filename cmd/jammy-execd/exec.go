@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,12 @@ const (
 	maxLogBytes    = 32 << 20
 	readBufBytes   = 32 << 10
 	defaultCwd     = "/workspace"
+
+	// Retention for exec logs in outputDir. Older logs are pruned before
+	// each new exec so the directory cannot grow without bound.
+	maxKeptLogs     = 50
+	maxKeptLogBytes = 256 << 20
+	maxLogAge       = 24 * time.Hour
 )
 
 type execStream struct {
@@ -99,6 +106,7 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
 		return
 	}
+	pruneExecLogs(outputDir, time.Now())
 	id := newExecID()
 	logFile, err := os.OpenFile(filepath.Join(outputDir, id+".log"), os.O_CREATE|os.O_WRONLY|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -209,6 +217,49 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.final(ipc.ExecChunk{Stream: ipc.StreamExit, ExitCode: &code})
+}
+
+// pruneExecLogs deletes exec logs in dir that are older than maxLogAge, or
+// that fall outside the newest maxKeptLogs files or maxKeptLogBytes bytes.
+// It is best effort: errors are ignored.
+func pruneExecLogs(dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type logInfo struct {
+		path string
+		mod  time.Time
+		size int64
+	}
+	logs := make([]logInfo, 0, len(entries))
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".log") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		logs = append(logs, logInfo{path: filepath.Join(dir, e.Name()), mod: info.ModTime(), size: info.Size()})
+	}
+	sort.Slice(logs, func(i, j int) bool { return logs[i].mod.After(logs[j].mod) })
+	var (
+		kept      int
+		keptBytes int64
+		full      bool
+	)
+	for _, l := range logs {
+		if !full && (kept >= maxKeptLogs || keptBytes+l.size > maxKeptLogBytes) {
+			full = true
+		}
+		if full || now.Sub(l.mod) > maxLogAge {
+			os.Remove(l.path)
+			continue
+		}
+		kept++
+		keptBytes += l.size
+	}
 }
 
 func killExec(pgid int, id string) {
