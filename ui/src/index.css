@@ -788,3 +788,18 @@ button {
   color: var(--fg);
   white-space: nowrap;
 }
+
+.codeblock .bar button.run:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.codeblock .run-output {
+  margin: 0;
+  border-top: 1px solid oklch(1 0 0 / 0.1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 280px;
+  overflow-y: auto;
+  color: color-mix(in oklch, var(--code-fg) 86%, transparent);
+}
