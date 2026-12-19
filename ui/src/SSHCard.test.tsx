@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { parsePort } from "./SSHCard";
+import { approvalsOf } from "./SSHCard";
 
-describe("parsePort", () => {
-  it("accepts empty as default", () => expect(parsePort("  ")).toBeUndefined());
-  it("accepts valid ports", () => {
-    expect(parsePort("22")).toBe(22);
-    expect(parsePort("65535")).toBe(65535);
+describe("approvalsOf", () => {
+  it("keeps only explicit overrides", () => {
+    expect(
+      approvalsOf({
+        enabled: true,
+        hosts: [
+          { name: "web1", approval: "auto" },
+          { name: "db1", approval: "ask" },
+          { name: "cache1", approval: "" },
+          { name: "misc" },
+        ],
+      }),
+    ).toEqual({ web1: "auto", db1: "ask" });
   });
-  it("rejects invalid ports", () => {
-    expect(parsePort("0")).toBeNull();
-    expect(parsePort("70000")).toBeNull();
-    expect(parsePort("2x")).toBeNull();
-    expect(parsePort("-1")).toBeNull();
+  it("is empty when nothing is overridden", () => {
+    expect(approvalsOf({ enabled: false, hosts: [] })).toEqual({});
   });
 });

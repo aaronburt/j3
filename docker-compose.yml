@@ -20,6 +20,8 @@ services:
         ipv4_address: 172.31.0.2
       jammy_search:
         ipv4_address: 172.32.0.2
+      jammy_ssh:
+        ipv4_address: 172.33.0.2
     volumes:
       - jammy_data:/data
       - jammy_ipc:/run/jammy
@@ -27,11 +29,14 @@ services:
       - /tmp:size=64m,noexec,nosuid,nodev
     environment:
       JAMMY_PROXY_ADDR: 172.30.0.2:3128
-      JAMMY_INTERNAL_CIDR: 172.30.0.0/24,172.31.0.0/24,172.32.0.0/24
+      JAMMY_INTERNAL_CIDR: 172.30.0.0/24,172.31.0.0/24,172.32.0.0/24,172.33.0.0/24
       JAMMY_EXEC_SOCKET: /run/jammy/execd.sock
       JAMMY_BROWSER_PROXY_ADDR: 172.31.0.2:3129
       JAMMY_BROWSER_CDP: ws://172.31.0.3:9222
       JAMMY_SEARXNG_URL: http://jammy-search:8080
+      # Optional SSH gateway. Leave both empty to keep SSH off.
+      JAMMY_SSH_URL: ${JAMMY_SSH_URL:-}
+      JAMMY_SSH_SECRET: ${JAMMY_SSH_SECRET:-}
       JAMMY_MASTER_KEY: ${JAMMY_MASTER_KEY:?set JAMMY_MASTER_KEY}
       JAMMY_ACCESS_TOKEN: ${JAMMY_ACCESS_TOKEN:?set JAMMY_ACCESS_TOKEN}
       JAMMY_ALLOWED_ORIGINS: ${JAMMY_ALLOWED_ORIGINS:-}
@@ -111,6 +116,28 @@ services:
       - --disable-gpu
       - --disable-dev-shm-usage
 
+  # Optional: SSH to trusted hosts. Off unless the "ssh" profile is enabled
+  # (COMPOSE_PROFILES=ssh in .env). gossh-mcp holds the SSH keys and pinned
+  # host keys; jammy-core only holds the shared secret and decides whether each
+  # command may run. Reachable from jammy-core alone: it is not on the workspace
+  # or browser networks, and publishes no ports.
+  jammy-ssh:
+    profiles: [ssh]
+    container_name: jammy-ssh
+    image: ghcr.io/aaronburt/gossh-mcp:${JAMMY_SSH_VERSION:-1.4}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    networks:
+      jammy_ssh:
+        ipv4_address: 172.33.0.3
+      jammy_ssh_out: {}
+    volumes:
+      - ./gossh/gossh.json:/config/gossh.json:ro
+      - ./gossh/keys:/keys:ro
+
 networks:
   jammy_egress:
     driver: bridge
@@ -131,6 +158,16 @@ networks:
     ipam:
       config:
         - subnet: 172.32.0.0/24
+  # core <-> jammy-ssh only
+  jammy_ssh:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.33.0.0/24
+  # outbound path for jammy-ssh to reach the hosts you trust
+  jammy_ssh_out:
+    driver: bridge
 
 volumes:
   jammy_data:

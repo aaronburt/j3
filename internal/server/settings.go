@@ -177,7 +177,6 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
-		SSHHosts:            append([]config.SSHHost(nil), rc.SSHHosts...),
 	}
 	for name, p := range rc.Providers {
 		cp := p
@@ -189,6 +188,12 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 	}
 	for k, v := range rc.Prices {
 		out.Prices[k] = v
+	}
+	if rc.SSHApprovals != nil {
+		out.SSHApprovals = make(map[string]string, len(rc.SSHApprovals))
+		for k, v := range rc.SSHApprovals {
+			out.SSHApprovals[k] = v
+		}
 	}
 	return out
 }

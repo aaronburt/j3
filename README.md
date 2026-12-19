@@ -48,6 +48,27 @@ WireGuard) or a TLS reverse proxy, and set `JAMMY_ALLOWED_ORIGINS` to the
 origin you serve it from. Don't publish port 8080 on `0.0.0.0`: Docker
 bypasses host firewalls such as UFW.
 
+### SSH to trusted hosts (optional)
+
+Jammy can run commands on machines you trust, through a separate `jammy-ssh`
+container (the stock [gossh-mcp](https://github.com/aaronburt/gossh-mcp)
+image). The container owns your SSH keys and pinned host keys; `jammy-core`
+never sees them. It is off unless you turn it on:
+
+1. Copy `gossh/gossh.example.json` to `gossh/gossh.json`. List your hosts, put
+   each private key in `gossh/keys/`, and paste each server's host key
+   (`ssh-keyscan -t ed25519 <host>`). Give each login a limited user.
+2. Set a long random `secret` in `gossh.json` and the same value as
+   `JAMMY_SSH_SECRET` in `.env`, plus `JAMMY_SSH_URL=http://jammy-ssh:8080/`
+   and `COMPOSE_PROFILES=ssh`.
+3. `docker compose up -d`. **Settings → Trusted SSH hosts** now lists your logins.
+
+By default every `ssh_exec` goes through the smart classifier, which checks the
+command against what you asked and prompts you when it strays. Per host you can
+choose "Always ask me" or "Never ask". To turn SSH off, remove
+`COMPOSE_PROFILES=ssh` and the two `JAMMY_SSH_*` lines and run
+`docker compose up -d --remove-orphans`.
+
 ### Login security
 
 - After 10 failed login or bearer-token attempts from one address within 5

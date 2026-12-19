@@ -70,6 +70,7 @@ expect "github.com not allowlisted by default" 403 "$(viaproxy https://github.co
 expect "proxy refuses loopback (SSRF)" 403 "$(viaproxy http://127.0.0.1:8080/api/health)"
 expect "proxy refuses metadata address (SSRF)" 403 "$(viaproxy http://169.254.169.254/latest/meta-data/)"
 expect "proxy refuses private address (SSRF)" 403 "$(viaproxy http://172.30.0.2:8080/api/health)"
+expect "proxy refuses the optional jammy-ssh network" 403 "$(viaproxy http://172.33.0.3:8080/)"
 expect "workspace cannot reach core API directly" 403 "$(ws_noproxy curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://jammy-core:8080/api/health)"
 if [ "${SKIP_NETWORK_CHECKS:-}" = 1 ]; then
 	echo "skip  allowlisted host reachable through proxy (SKIP_NETWORK_CHECKS=1)"

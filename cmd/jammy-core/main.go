@@ -27,11 +27,12 @@ import (
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
 	"github.com/aaronburt/j3/internal/server"
+	"github.com/aaronburt/j3/internal/sshgw"
 	"github.com/aaronburt/j3/internal/store"
 	"github.com/aaronburt/j3/internal/web"
 )
 
-const defaultInternalCIDR = "172.30.0.0/24,172.31.0.0/24"
+const defaultInternalCIDR = "172.30.0.0/24,172.31.0.0/24,172.33.0.0/24"
 
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -257,6 +258,10 @@ func main() {
 	}
 	if cfgEnv.BrowserCDP != "" {
 		ag.Fetch = &web.Fetcher{CDPURL: cfgEnv.BrowserCDP}
+	}
+	if cfgEnv.SSHURL != "" {
+		ag.SSH = sshgw.New(cfgEnv.SSHURL, cfgEnv.SSHSecret)
+		log.Printf("ssh gateway enabled at %s", cfgEnv.SSHURL)
 	}
 	srv := &server.Server{
 		Store:           db,

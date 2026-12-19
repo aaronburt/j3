@@ -1,3 +1,5 @@
 .env
 internal/server/web/*
 !internal/server/web/.gitkeep
+gossh/gossh.json
+gossh/keys/

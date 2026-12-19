@@ -10,7 +10,6 @@ require (
 	github.com/mark3labs/mcp-go v1.5.0
 	github.com/maximhq/bifrost/core v1.20.0
 	github.com/robfig/cron/v3 v3.0.1
-	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
 	modernc.org/sqlite v1.64.0
 )
 
@@ -77,6 +76,7 @@ require (
 	github.com/valyala/fasthttp v1.74.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/arch v0.23.0 // indirect
+	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect

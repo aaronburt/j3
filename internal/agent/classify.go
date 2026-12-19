@@ -226,14 +226,8 @@ func (a *Agent) deterministicApproval(sess store.Session, sessionID string, tc l
 			Host    string `json:"host"`
 			Command string `json:"command"`
 		}
-		if err := json.Unmarshal([]byte(tc.Arguments), &args); err != nil || strings.TrimSpace(args.Command) == "" {
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err != nil || strings.TrimSpace(args.Command) == "" || strings.TrimSpace(args.Host) == "" {
 			return "deny", "invalid ssh_exec arguments", true
-		}
-		if a.Config == nil {
-			return "deny", "ssh is not configured", true
-		}
-		if _, ok := a.Config.Load().SSHHost(args.Host); !ok {
-			return "deny", "host is not in the trusted list", true
 		}
 		if shellDanger.MatchString(args.Command) {
 			return "deny", "command matches a blocked destructive pattern", true
