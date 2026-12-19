@@ -131,6 +131,7 @@ var DefaultApprovals = map[string]string{
 	"memory_read":        "auto",
 	"skill_load":         "auto",
 	"session_search":     "auto",
+	"subagent_run":       "auto",
 	"web_search":         "auto",
 	"web_fetch":          "ask",
 	"web_screenshot":     "ask",
