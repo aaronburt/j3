@@ -122,6 +122,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.publishSessionsChanged(sess.ID)
 	writeJSON(w, http.StatusCreated, sessionJSON{ID: sess.ID, Title: sess.Title, Provider: sess.Provider, Model: sess.Model})
 }
 
@@ -196,7 +197,15 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.publishSessionsChanged(r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// publishSessionsChanged tells every connected device to refetch the session list.
+func (s *Server) publishSessionsChanged(id string) {
+	if s.Hub != nil {
+		s.Hub.Publish(agent.Event{Type: "session_updated", SessionID: id})
+	}
 }
 
 func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {

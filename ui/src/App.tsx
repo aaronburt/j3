@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   createSession,
+  deleteSession,
   listAudit,
   listCrons,
   listMessages,
@@ -252,7 +253,11 @@ export function App() {
       if (event.type === "session_updated" || event.type === "turn_done") {
         listSessions().then(
           (list) => {
-            if (!cancel) setState({ sessions: list.map(toSession) });
+            if (cancel) return;
+            const rows = list.map(toSession);
+            setState({ sessions: rows });
+            // A session deleted on another device: fall back to a remaining one.
+            setSessionId((cur) => (cur && !rows.some((r) => r.id === cur) ? (rows[0]?.id ?? "") : cur));
           },
           () => {},
         );
@@ -322,13 +327,58 @@ export function App() {
     if (window.innerWidth <= 760) setHistoryOpen(false);
   };
 
+  // Drops a blank "New session" the user clicked away from without sending a prompt.
+  // The server-side message count is re-checked so a prompt sent from another device is never lost.
+  const discardIfEmpty = async (id: string) => {
+    const row = state.sessions.find((s) => s.id === id);
+    if (!row || row.title !== "New session") return;
+    if ((chats[id]?.length ?? 0) > 0) return;
+    try {
+      const rows = await listMessages(id);
+      if (rows.length > 0) return;
+      await deleteSession(id);
+      setState((s) => ({ ...s, sessions: s.sessions.filter((x) => x.id !== id) }));
+      setChats((c) => {
+        if (!(id in c)) return c;
+        const { [id]: _drop, ...rest } = c;
+        return rest;
+      });
+    } catch {
+      // Best effort: a leftover blank session is harmless and gets reused by New chat.
+    }
+  };
+
   const pickSession = (id: string) => {
+    if (sessionId && sessionId !== id) void discardIfEmpty(sessionId);
     setActionError("");
     setSessionId(id);
     setPage("chat");
     const next = sessionHash(id);
     if (window.location.hash !== next) window.history.pushState(null, "", next);
     if (window.innerWidth <= 760) setHistoryOpen(false);
+  };
+
+  const removeSession = async (id: string) => {
+    setActionError("");
+    try {
+      await deleteSession(id);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) {
+        setActionError(err instanceof ApiError ? err.message : "Could not delete chat.");
+        return;
+      }
+    }
+    const rest = state.sessions.filter((x) => x.id !== id);
+    setState({ sessions: rest });
+    setChats((c) => {
+      const { [id]: _drop, ...others } = c;
+      return others;
+    });
+    if (id === sessionId) {
+      const next = rest[0]?.id ?? "";
+      setSessionId(next);
+      window.history.replaceState(null, "", next ? sessionHash(next) : window.location.pathname + window.location.search);
+    }
   };
 
   const newChat = async () => {
@@ -402,7 +452,7 @@ export function App() {
           dark={theme.dark}
           toggleDark={theme.toggleDark}
         />
-        <HistoryPanel sessions={state.sessions} sessionId={sessionId} pickSession={pickSession} />
+        <HistoryPanel sessions={state.sessions} sessionId={sessionId} pickSession={pickSession} deleteSession={(id) => void removeSession(id)} />
         <div className="stage">
           <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
           {actionError && (
