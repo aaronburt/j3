@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Drives the Jammy Android app on a running emulator against a Jammy stack on
+# the host (reached at 10.0.2.2), and records screenshots plus layout metrics
+# at several screen sizes with the keyboard open and closed. Run by
+# .github/workflows/android-e2e.yml inside reactivecircus/android-emulator-runner.
+#
+#   APK=app-jammy-debug.apk JAMMY_ACCESS_TOKEN=... scripts/android-e2e.sh
+#
+# Always exits after taking whatever screenshots it can; it fails only if the
+# app never reached Jammy's chat view.
+set -uo pipefail
+
+PKG=dev.aaronburt.jammy.debug
+APK=${APK:?set APK}
+TOKEN=${JAMMY_ACCESS_TOKEN:?set JAMMY_ACCESS_TOKEN}
+SERVER_URL=${SERVER_URL:-http://10.0.2.2:8080}
+OUT=${OUT:-android-e2e-out}
+HERE=$(cd "$(dirname "$0")/android-e2e" && pwd)
+DUMP="$OUT/ui.xml"
+mkdir -p "$OUT/dumps"
+: > "$OUT/metrics.jsonl"
+step=0
+
+log() { printf '== %s\n' "$*"; }
+
+dump() {
+	for _ in 1 2 3 4 5; do
+		if adb shell uiautomator dump /sdcard/ui.xml 2>&1 | grep -q 'dumped to'; then
+			adb pull /sdcard/ui.xml "$DUMP" >/dev/null 2>&1 && return 0
+		fi
+		sleep 1
+	done
+	return 1
+}
+
+# shot NAME: screenshot plus UI dump, numbered so they sort in the order taken.
+shot() {
+	step=$((step + 1))
+	local name
+	name=$(printf '%02d-%s' "$step" "$1")
+	adb exec-out screencap -p > "$OUT/$name.png"
+	dump && cp "$DUMP" "$OUT/dumps/$name.xml"
+}
+
+ime_shown() { adb shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; }
+
+# metrics LABEL: screen size, WebView bounds from the UI dump, and page
+# metrics from DevTools, appended as one JSON line.
+metrics() {
+	local label=$1 size wv pid page
+	size=$(adb shell wm size | tail -1 | sed 's/.*: //' | tr -d '\r')
+	wv=$(python3 -I "$HERE/ui.py" webview "$DUMP" 2>/dev/null || echo "none")
+	pid=$(adb shell pidof "$PKG" | tr -d '\r' | awk '{print $1}')
+	page='{"error":"no pid"}'
+	if [ -n "$pid" ]; then
+		adb forward tcp:9222 "localabstract:webview_devtools_remote_$pid" >/dev/null 2>&1
+		page=$(python3 -I "$HERE/cdp.py" 9222 2>/dev/null || echo '{"error":"cdp failed"}')
+	fi
+	printf '{"label":"%s","screen":"%s","webview_bounds":"%s","ime_shown":%s,"page":%s}\n' \
+		"$label" "$size" "$wv" "$(ime_shown && echo true || echo false)" "$page" | tee -a "$OUT/metrics.jsonl"
+}
+
+# wait_for SUBSTRING SECONDS: wait until some node's text or description has it.
+wait_for() {
+	local deadline=$((SECONDS + $2))
+	while [ $SECONDS -lt $deadline ]; do
+		dump && python3 -I "$HERE/ui.py" has "$DUMP" "$1" && return 0
+		sleep 2
+	done
+	return 1
+}
+
+# tap_node ARGS...: tap the centre of the node ui.py finds in a fresh dump.
+tap_node() {
+	local xy
+	dump || return 1
+	xy=$(python3 -I "$HERE/ui.py" center "$DUMP" "$@") || return 1
+	adb shell input tap $xy
+}
+
+launch() {
+	adb shell am force-stop "$PKG"
+	adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+}
+
+log "prepare emulator"
+adb wait-for-device
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 0
+adb install -r -g "$APK" || { echo "install failed"; exit 1; }
+adb shell getprop ro.build.version.release | sed 's/^/android /'
+adb shell wm size; adb shell wm density
+
+log "onboarding: point the app at $SERVER_URL"
+launch
+wait_for "Server URL" 60 || echo "onboarding screen not found"
+shot onboarding
+tap_node --class android.widget.EditText --index 1 || echo "no URL field"
+adb shell input text "$SERVER_URL"
+adb shell input keyevent 4 # hide the keyboard
+shot onboarding-filled
+tap_node --text "Save & Connect" || echo "no Save & Connect button"
+
+log "login"
+if wait_for "Access token" 60; then
+	shot login
+	tap_node --class android.widget.EditText --index 0 || echo "no token field"
+	adb shell input text "$TOKEN"
+	adb shell input keyevent 66 # Enter submits the form
+else
+	echo "login page not found"
+	shot login-missing
+fi
+
+chat_ok=false
+if wait_for "Ask Jammy" 60; then
+	chat_ok=true
+else
+	echo "chat view not found"
+fi
+
+# pass SIZE_LABEL: chat, keyboard open, keyboard closed again.
+pass() {
+	local name=$1
+	log "$name"
+	launch
+	wait_for "Ask Jammy" 60 || echo "chat view not found at $name"
+	sleep 2
+	shot "$name-chat"
+	metrics "$name chat"
+	tap_node --class android.widget.EditText --index 0 || echo "no composer"
+	for _ in 1 2 3 4 5 6 7 8 9 10; do ime_shown && break; sleep 1; done
+	sleep 1
+	shot "$name-keyboard-open"
+	metrics "$name keyboard open"
+	adb shell input keyevent 4 # Back hides the keyboard
+	sleep 2
+	shot "$name-keyboard-closed"
+	metrics "$name keyboard closed"
+}
+
+pass phone-1080x2400
+adb shell wm size 720x1280; adb shell wm density 320
+pass small-360x640dp
+adb shell wm size 1600x2560; adb shell wm density 240
+pass tablet-800x1280dp
+adb shell wm size reset; adb shell wm density reset
+
+log "landscape"
+adb shell settings put system user_rotation 1
+pass phone-landscape
+adb shell settings put system user_rotation 0
+
+adb shell dumpsys window windows 2>/dev/null | grep -E 'mFrame|Window #' | head -20 > "$OUT/windows.txt" || true
+adb logcat -d -t 300 > "$OUT/logcat.txt" 2>&1 || true
+
+$chat_ok
