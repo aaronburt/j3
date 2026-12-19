@@ -239,6 +239,15 @@ CREATE TABLE settings (
 - `jammy_browser`: bridge, `internal: true`, subnet `172.31.0.0/24`; core joins it at `172.31.0.2`. `JAMMY_INTERNAL_CIDR` covers both `172.30.0.0/24` and `172.31.0.0/24`.
 - `jammy_ipc`: `tmpfs` (`size=1m,noexec,nosuid,nodev`). `jammy_internal`: bridge, `internal: true`, subnet `172.30.0.0/24`.
 
+### 9. Trusted SSH hosts (`internal/sshx/`, `internal/agent/tools_ssh.go`, `internal/server/ssh.go`)
+Side feature: the agent can run commands on machines the user has explicitly trusted. Adapted from `aaronburt/gossh-mcp` as built-in code (no fifth container, no separate MCP server) so the approval gate and trust boundary stay in one place.
+- **Core dials, never the workspace.** `jammy-core` opens the SSH connection directly to the configured `host:port`, bypassing the egress proxy (trusted hosts are often on a LAN or tailnet, which the SSRF guard blocks). Only hosts in the trusted list are reachable; the workspace gets no route, key or credential.
+- **Config:** `RuntimeConfig.SSHHosts` (name, description, host, port, user, private key, pinned host key, per-host approval). Stored inside the AES-GCM encrypted runtime config. The private key is write-only through the API: `GET /api/ssh/hosts` returns only `has_key` and the host-key fingerprint. `POST /api/ssh/scan` reads a server's host key so the user can confirm the fingerprint before pinning it.
+- **Tools:** `ssh_hosts` (names and descriptions only) and `ssh_exec(host, command, timeout_sec)`. Neither is offered when no hosts are configured.
+- **Approval:** `ssh_exec` defaults to `smart`. Deterministic rules deny unknown hosts, empty commands and the destructive-command pattern. Otherwise the classifier judges whether the command matches the user's request and asks the user when it strays (modifies state, broader than asked). A host can be set to `ask` (always prompt) or `auto` (never prompt); an explicit `deny` tool policy beats both. Headless runs cannot prompt, so `ask` outcomes are denied.
+- **Hostile output:** remote output is capped (1 MiB per stream, then 16 KB to the model), timed out (60 s default, 600 s max), wrapped in `<untrusted_remote_output>` and never granted authority. A timeout kills the remote process group.
+- **Non-goals (v1):** interactive PTY, SFTP, jump hosts, password auth.
+
 ## 6. Phased Checklist
 
 Complete every checkbox and pass the phase's gate before committing; then reset context.

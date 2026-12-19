@@ -219,6 +219,9 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 		if (name == "mcp_list_resources" || name == "mcp_read_resource") && (!hasMCPRes || !a.hasMCPServers()) {
 			continue
 		}
+		if (name == "ssh_hosts" || name == "ssh_exec") && !a.hasSSHHosts() {
+			continue
+		}
 		out = append(out, toolTable[name].def)
 	}
 	return out
