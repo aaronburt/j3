@@ -219,7 +219,8 @@ func TestTurnOverWebSocketAndHistory(t *testing.T) {
 }
 
 func TestTurnCancel(t *testing.T) {
-	ts := newServer(t, &fakeLLM{block: make(chan struct{})})
+	l := &steerWSLLM{started: make(chan struct{})}
+	ts := newServer(t, l)
 	client := loginClient(t, ts)
 	id := createSession(t, client, ts)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -229,15 +230,46 @@ func TestTurnCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "hello"})
-	wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "again"})
-	var e agent.Event
-	if err := wsjson.Read(ctx, conn, &e); err != nil || e.Type != "error" || !strings.Contains(e.Text, "already running") {
-		t.Fatalf("%+v %v", e, err)
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "hello"}); err != nil {
+		t.Fatal(err)
 	}
-	wsjson.Write(ctx, conn, clientMessage{Type: "turn_cancel"})
-	if err := wsjson.Read(ctx, conn, &e); err != nil || e.Type != "turn_done" || e.Text != "cancelled" {
-		t.Fatalf("%+v %v", e, err)
+	select {
+	case <-l.started:
+	case <-ctx.Done():
+		t.Fatal("turn did not start")
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "turn_cancel", SessionID: id}); err != nil {
+		t.Fatal(err)
+	}
+	var e agent.Event
+	for {
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "turn_done" {
+			break
+		}
+	}
+	if e.Text != "cancelled" {
+		t.Fatalf("turn_done: %+v", e)
+	}
+	if err := wsjson.Write(ctx, conn, clientMessage{Type: "prompt_send", SessionID: id, Prompt: "after cancel"}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for {
+		if err := wsjson.Read(ctx, conn, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "token_delta" {
+			got += e.Text
+		}
+		if e.Type == "turn_done" {
+			break
+		}
+	}
+	if got != "steered" {
+		t.Fatalf("response after cancel: %q", got)
 	}
 }
 

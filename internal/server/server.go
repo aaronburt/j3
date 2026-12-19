@@ -120,6 +120,11 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+type wsTurn struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.Origins})
 	if err != nil {
@@ -131,9 +136,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer cancelWS()
 
 	var (
-		cancelTurn context.CancelFunc
-		done       chan struct{}
-		writeMu    sync.Mutex
+		turnsMu sync.Mutex
+		turns   = map[string]*wsTurn{}
+		writeMu sync.Mutex
 	)
 	send := func(v any) error {
 		writeMu.Lock()
@@ -168,8 +173,23 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	pty := newPTYHub(ctx, s.PTY, send)
 	defer pty.closeAll()
 	defer func() {
-		if cancelTurn != nil {
-			cancelTurn()
+		turnsMu.Lock()
+		for _, turn := range turns {
+			turn.cancel()
+		}
+		turnsMu.Unlock()
+		for {
+			turnsMu.Lock()
+			if len(turns) == 0 {
+				turnsMu.Unlock()
+				return
+			}
+			var done chan struct{}
+			for _, turn := range turns {
+				done = turn.done
+				break
+			}
+			turnsMu.Unlock()
 			<-done
 		}
 	}()
@@ -181,28 +201,61 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		}
 		switch msg.Type {
 		case "prompt_send":
-			if done != nil {
-				select {
-				case <-done:
-					done = nil
-				default:
-					send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: "a turn is already running"})
-					continue
-				}
-			}
 			attachments, err := validateAttachments(msg.Attachments)
 			if err != nil {
+				turnsMu.Lock()
+				active := turns[msg.SessionID] != nil
+				turnsMu.Unlock()
 				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: err.Error()})
+				if !active {
+					send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})
+				}
 				continue
 			}
 			msg.Attachments = attachments
+			if s.Agent == nil {
+				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: "agent is not available"})
+				send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})
+				continue
+			}
+			turnsMu.Lock()
+			existing := turns[msg.SessionID]
+			turnsMu.Unlock()
+			if existing != nil && s.Agent != nil && s.Agent.Steer(msg.SessionID, agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}) {
+				continue
+			}
+			turnsMu.Lock()
+			for {
+				existing = turns[msg.SessionID]
+				if existing == nil {
+					break
+				}
+				turnsMu.Unlock()
+				<-existing.done
+				turnsMu.Lock()
+			}
+			handle, herr := s.Agent.BeginTurn(msg.SessionID)
+			if herr != nil {
+				turnsMu.Unlock()
+				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: herr.Error()})
+				send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})
+				continue
+			}
 			turnCtx, cancel := context.WithCancel(ctx)
-			cancelTurn = cancel
-			done = make(chan struct{})
-			go func(m clientMessage, finished chan struct{}) {
-				defer close(finished)
-				defer cancel()
-				err := s.Agent.RunWithAttachments(turnCtx, m.SessionID, m.Prompt, m.Attachments, func(e agent.Event) { send(e) })
+			turn := &wsTurn{cancel: cancel, done: make(chan struct{})}
+			turns[msg.SessionID] = turn
+			turnsMu.Unlock()
+			go func(turnCtx context.Context, m clientMessage, active *wsTurn, prepared *agent.TurnHandle) {
+				defer func() {
+					active.cancel()
+					turnsMu.Lock()
+					if turns[m.SessionID] == active {
+						delete(turns, m.SessionID)
+					}
+					close(active.done)
+					turnsMu.Unlock()
+				}()
+				err := s.Agent.RunTurn(turnCtx, prepared, m.Prompt, m.Attachments, func(e agent.Event) { send(e) })
 				switch {
 				case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
 					send(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
@@ -210,11 +263,19 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 					send(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
 					send(agent.Event{Type: "turn_done", SessionID: m.SessionID})
 				}
-			}(msg, done)
+			}(turnCtx, msg, turn, handle)
 		case "turn_cancel":
-			if cancelTurn != nil {
-				cancelTurn()
+			turnsMu.Lock()
+			if msg.SessionID != "" {
+				if turn := turns[msg.SessionID]; turn != nil {
+					turn.cancel()
+				}
+			} else {
+				for _, turn := range turns {
+					turn.cancel()
+				}
 			}
+			turnsMu.Unlock()
 		case "approval_reply":
 			if s.Agent.Approvals != nil {
 				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)

@@ -264,6 +264,16 @@ func TestPutSettingsValidation(t *testing.T) {
 			},
 		},
 		{
+			name:   "default model strips provider prefix",
+			body:   `{"default_model":"openai/openai/gpt-4o-mini"}`,
+			status: http.StatusOK,
+			check: func(t *testing.T, got *config.RuntimeConfig) {
+				if got.DefaultModel != "gpt-4o-mini" {
+					t.Fatalf("default model %q", got.DefaultModel)
+				}
+			},
+		},
+		{
 			name:   "valid fallbacks",
 			body:   `{"fallbacks":["openai/gpt-4o","anthropic/claude"]}`,
 			status: http.StatusOK,
@@ -835,6 +845,19 @@ func TestMediaSettings(t *testing.T) {
 	}
 	if loaded.Media != want {
 		t.Fatalf("loaded media %+v want %+v", loaded.Media, want)
+	}
+
+	// Duplicate provider prefixes normalize to canonical provider/model
+	payload = `{"media":{"vision":"openai/openai/gpt-4o","ocr":"openai/ocr-1","audio_in":"anthropic/claude","audio_in_mode":"chat_audio","audio_out":"openai/tts-1","audio_out_voice":"alloy"}}`
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", payload)
+	if status != http.StatusOK {
+		t.Fatalf("save prefixed media status %d body %s", status, body)
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Media.Vision != "openai/gpt-4o" {
+		t.Fatalf("normalized vision %q", got.Media.Vision)
 	}
 
 	// Deleting openai clears Vision, OCR, and AudioOut but keeps AudioIn (anthropic)

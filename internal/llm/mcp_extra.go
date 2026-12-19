@@ -43,6 +43,9 @@ func (c *Client) MCPStatuses(_ context.Context) ([]MCPClientStatus, error) {
 		return nil, err
 	}
 	defer release()
+	if len(servers) == 0 {
+		return []MCPClientStatus{}, nil
+	}
 
 	clients, err := b.GetMCPClients()
 	if err != nil {
