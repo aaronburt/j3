@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -232,4 +234,44 @@ func (s *Store) SearchMessages(ctx context.Context, query string, limit int) ([]
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// DeleteMessage removes one message from a session. Deleting an assistant
+// message also removes the tool results answering its tool calls, so the
+// history never holds a tool result without the call that produced it.
+func (s *Store) DeleteMessage(ctx context.Context, sessionID string, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var role, payload string
+	err = tx.QueryRowContext(ctx, `SELECT role, payload_json FROM messages WHERE id = ? AND session_id = ?`, id, sessionID).Scan(&role, &payload)
+	if err == sql.ErrNoRows {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if role == "assistant" {
+		var p struct {
+			ToolCalls []struct {
+				ID string `json:"id"`
+			} `json:"tool_calls"`
+		}
+		if json.Unmarshal([]byte(payload), &p) == nil {
+			for _, c := range p.ToolCalls {
+				if c.ID == "" {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND role = 'tool' AND tool_call_id = ?`, sessionID, c.ID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ? AND session_id = ?`, id, sessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
