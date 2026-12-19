@@ -252,10 +252,26 @@ func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
 	if safe := sniffMediaContentType(name, data); safe != "" {
 		w.Header().Set("Content-Type", safe)
 		w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
+	} else if isHTMLUpload(name, data) {
+		// Agent-produced HTML is untrusted: the CSP sandbox gives it an opaque
+		// origin and blocks all network access, even if opened top-level.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", htmlUploadCSP)
+		w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	}
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
+}
+
+const htmlUploadCSP = "sandbox allow-scripts; default-src 'none'; img-src data: blob:; font-src data:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+
+func isHTMLUpload(name string, data []byte) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".html", ".htm":
+		return strings.HasPrefix(http.DetectContentType(data), "text/")
+	}
+	return false
 }

@@ -227,3 +227,37 @@ func TestRunWithAttachmentsGracefulDegrade(t *testing.T) {
 		t.Fatalf("expected attachments metadata in payload_json, got %q", msgs[0].PayloadJSON)
 	}
 }
+
+func TestAttachFile(t *testing.T) {
+	a, ws := setup(t, &fakeMediaLLM{})
+	ws.raw = map[string][]byte{
+		"/workspace/out/chart one.png": tinyPNG,
+		"/workspace/r.html":            []byte("<!doctype html><html><body>hi</body></html>"),
+		"/workspace/r.txt":             []byte("hello"),
+		"/workspace/fake.html":         {0x00, 0x01, 0x02, 0xff, 0xfe},
+	}
+	ctx := context.Background()
+
+	out := a.RunTool(ctx, "attach_file", `{"path":"/workspace/out/chart one.png"}`, "/workspace")
+	if !strings.HasPrefix(out, "attached /workspace/uploads/") || !strings.Contains(out, "-chart_one.png (image/png,") {
+		t.Fatalf("unexpected image result: %q", out)
+	}
+	dest := strings.Fields(out)[1]
+	if string(ws.raw[dest]) != string(tinyPNG) {
+		t.Fatalf("expected copy at %s", dest)
+	}
+
+	out = a.RunTool(ctx, "attach_file", `{"path":"/workspace/r.html"}`, "/workspace")
+	if !strings.Contains(out, "(text/html,") {
+		t.Fatalf("unexpected html result: %q", out)
+	}
+	for _, p := range []string{"/workspace/r.txt", "/workspace/fake.html", "/workspace/missing.png"} {
+		out = a.RunTool(ctx, "attach_file", `{"path":"`+p+`"}`, "/workspace")
+		if strings.HasPrefix(out, "attached ") {
+			t.Fatalf("%s should be rejected, got %q", p, out)
+		}
+	}
+	if !toolNames(a.ToolDefs())["attach_file"] {
+		t.Fatal("attach_file should always be offered")
+	}
+}

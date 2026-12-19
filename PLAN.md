@@ -214,6 +214,8 @@ CREATE TABLE settings (
 
 **Loop:** cancellable steps (`max_steps` default 25); persist every message/tool result immediately; compaction at ~75% of context budget (summarize all but the last 6 messages).
 
+**Outbound media:** `attach_file` copies a workspace image (png/jpeg/webp/gif) or `.html` file into `/workspace/uploads/` under a core-chosen name and returns `attached <path> (<mime>, <n> bytes)`. The tool result is persisted like any other, so the UI re-renders it from history on every device. Images show as `<img>`; HTML shows in an `<iframe sandbox="allow-scripts">` and `/api/uploads/*.html` is served with a `sandbox allow-scripts` CSP (opaque origin, `connect-src 'none'`), so agent HTML cannot reach the API or the network.
+
 **Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunHeadless` with the job's `max_steps`; `ask`-gated tools are auto-denied (never hang); record status; broadcast `cron_completed`.
 
 ### 7. Server & UI (`internal/server/`, `ui/`)
