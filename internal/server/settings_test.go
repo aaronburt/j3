@@ -911,3 +911,70 @@ func TestCheckMediaImageSupport(t *testing.T) {
 		t.Fatalf("unchanged rejected: %v", err)
 	}
 }
+
+func TestClassifierModelSetting(t *testing.T) {
+	rc := settingsFixture()
+	ts, srv := newSettingsServer(t, rc)
+	client := loginClient(t, ts)
+
+	// Unset by default: the payload carries an empty value.
+	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/settings", "")
+	if status != http.StatusOK {
+		t.Fatalf("get status %d body %s", status, body)
+	}
+	var got settingsJSON
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ClassifierModel != "" {
+		t.Fatalf("default classifier_model %q want empty", got.ClassifierModel)
+	}
+
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":"small"}`); status != http.StatusBadRequest {
+		t.Fatalf("bad format status %d want 400", status)
+	}
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":"missing/small"}`); status != http.StatusBadRequest {
+		t.Fatalf("unknown provider status %d want 400", status)
+	}
+
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":"openai/openai/gpt-4o-mini"}`)
+	if status != http.StatusOK {
+		t.Fatalf("save status %d body %s", status, body)
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ClassifierModel != "openai/gpt-4o-mini" {
+		t.Fatalf("classifier_model %q", got.ClassifierModel)
+	}
+	loaded, err := config.Load(context.Background(), srv.Store, srv.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ClassifierModel != "openai/gpt-4o-mini" {
+		t.Fatalf("stored classifier_model %q", loaded.ClassifierModel)
+	}
+
+	// Other updates leave it alone; an empty string clears it.
+	if status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"max_steps":10}`); status != http.StatusOK {
+		t.Fatalf("status %d body %s", status, body)
+	}
+	if srv.Config.Load().ClassifierModel != "openai/gpt-4o-mini" {
+		t.Fatalf("classifier_model lost: %q", srv.Config.Load().ClassifierModel)
+	}
+	if status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":""}`); status != http.StatusOK {
+		t.Fatalf("clear status %d body %s", status, body)
+	}
+	if srv.Config.Load().ClassifierModel != "" {
+		t.Fatalf("classifier_model not cleared: %q", srv.Config.Load().ClassifierModel)
+	}
+
+	// Deleting the provider clears a classifier model that uses it.
+	doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":"openai/gpt-4o-mini"}`)
+	if status, body := doJSON(t, client, http.MethodDelete, ts.URL+"/api/providers/openai", ""); status != http.StatusOK {
+		t.Fatalf("delete status %d body %s", status, body)
+	}
+	if srv.Config.Load().ClassifierModel != "" {
+		t.Fatalf("classifier_model survived provider delete: %q", srv.Config.Load().ClassifierModel)
+	}
+}

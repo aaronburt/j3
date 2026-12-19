@@ -35,6 +35,7 @@ type settingsJSON struct {
 	ReasoningEffort     string             `json:"reasoning_effort"`
 	CompactLimit        int                `json:"compact_limit"`
 	Media               config.MediaConfig `json:"media"`
+	ClassifierModel     string             `json:"classifier_model"`
 	Approvals           map[string]string  `json:"approvals"`
 	Providers           []providerJSON     `json:"providers"`
 }
@@ -48,6 +49,7 @@ type settingsUpdate struct {
 	ReasoningEffort     *string             `json:"reasoning_effort"`
 	CompactLimit        *int                `json:"compact_limit"`
 	Media               *config.MediaConfig `json:"media"`
+	ClassifierModel     *string             `json:"classifier_model"`
 	Approvals           *map[string]string  `json:"approvals"`
 }
 
@@ -154,6 +156,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		ReasoningEffort:     reasoningEffort,
 		CompactLimit:        rc.CompactLimit,
 		Media:               media,
+		ClassifierModel:     rc.ClassifierModel,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -170,6 +173,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		ReasoningEffort:     rc.ReasoningEffort,
 		CompactLimit:        rc.CompactLimit,
 		Media:               rc.Media,
+		ClassifierModel:     rc.ClassifierModel,
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
@@ -268,6 +272,13 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			AudioOut:      audioOut,
 			AudioOutVoice: voice,
 		}
+	}
+	if req.ClassifierModel != nil {
+		v, err := validateMediaModel(rc, "classifier_model", *req.ClassifierModel)
+		if err != nil {
+			return errors.New(strings.Replace(err.Error(), "media.classifier_model", "classifier_model", 1))
+		}
+		rc.ClassifierModel = v
 	}
 	if req.Approvals != nil {
 		out := make(map[string]string, len(*req.Approvals))
@@ -440,6 +451,7 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		}
 		return ref
 	}
+	next.ClassifierModel = clearIfProvider(next.ClassifierModel)
 	next.Media.Vision = clearIfProvider(next.Media.Vision)
 	next.Media.OCR = clearIfProvider(next.Media.OCR)
 	next.Media.AudioIn = clearIfProvider(next.Media.AudioIn)

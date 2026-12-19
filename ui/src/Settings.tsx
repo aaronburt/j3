@@ -93,6 +93,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [defaultModelDraft, setDefaultModelDraft] = useState("");
   const [reasoningDraft, setReasoningDraft] = useState("");
   const [compactLimitDraft, setCompactLimitDraft] = useState("");
+  const [classifierDraft, setClassifierDraft] = useState("");
   const [mediaVisionDraft, setMediaVisionDraft] = useState("");
   const [mediaOCRDraft, setMediaOCRDraft] = useState("");
   const [mediaAudioInDraft, setMediaAudioInDraft] = useState("");
@@ -141,6 +142,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setDefaultModelDraft(s.default_model);
         setReasoningDraft(s.reasoning_effort || "auto");
         setCompactLimitDraft(s.compact_limit > 0 ? String(s.compact_limit) : "");
+        setClassifierDraft(s.classifier_model ?? "");
         setMediaVisionDraft(s.media?.vision ?? "");
         setMediaOCRDraft(s.media?.ocr ?? "");
         setMediaAudioInDraft(s.media?.audio_in ?? "");
@@ -315,6 +317,16 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
     );
   };
 
+  const saveClassifier = () => {
+    const value = classifierDraft.trim();
+    if (value === (settings.classifier_model ?? "")) return;
+    void mutate(
+      () => putSettings({ classifier_model: value }),
+      (next) => setClassifierDraft((cur) => (cur === classifierDraft ? (next.classifier_model ?? "") : cur)),
+      (prev) => setClassifierDraft((cur) => (cur === classifierDraft ? (prev?.classifier_model ?? "") : cur)),
+    );
+  };
+
   const saveMedia = (override?: Partial<MediaConfig>) => {
     const nextMedia: MediaConfig = {
       vision: (override?.vision ?? mediaVisionDraft).trim(),
@@ -397,6 +409,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       (next, prev) => {
         setDefaultProviderDraft((cur) => (cur === prev?.default_provider ? next.default_provider : cur));
         setFallbacksDraft((cur) => (cur === (prev?.fallbacks.join(", ") ?? "") ? next.fallbacks.join(", ") : cur));
+        setClassifierDraft((cur) => (cur === (prev?.classifier_model ?? "") ? (next.classifier_model ?? "") : cur));
         setMediaVisionDraft((cur) => (cur === (prev?.media?.vision ?? "") ? (next.media?.vision ?? "") : cur));
         setMediaOCRDraft((cur) => (cur === (prev?.media?.ocr ?? "") ? (next.media?.ocr ?? "") : cur));
         setMediaAudioInDraft((cur) => (cur === (prev?.media?.audio_in ?? "") ? (next.media?.audio_in ?? "") : cur));
@@ -749,6 +762,29 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
         <div className="px-4 py-3.5 font-bold">Tool approvals</div>
         <div className="px-4 pb-2 text-xs text-muted">Smart checks safety rules, then asks a classifier whether the call matches your request; unsure calls ask you.</div>
+        <div className="flex flex-col gap-2 px-4 pb-3">
+          <label htmlFor="classifier-model" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Classifier model (optional)
+          </label>
+          <datalist id="classifier-models">
+            {allProviderModelRefs.map((ref) => (
+              <option key={ref} value={ref} />
+            ))}
+          </datalist>
+          <input
+            id="classifier-model"
+            list="classifier-models"
+            value={classifierDraft}
+            onChange={(e) => setClassifierDraft(e.target.value)}
+            onBlur={saveClassifier}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="Empty = use the chat model"
+            className={cx(inputClass, "font-mono")}
+          />
+          <div className="text-xs text-muted">
+            A separate <span className="font-mono">provider/model</span> for Smart checks. A small, cheap model from another provider avoids sharing the chat model's blind spots.
+          </div>
+        </div>
         {tools.map((t) => (
           <Row key={t.name} className="flex-wrap">
             <span className="flex-1 font-mono">{t.name}</span>
