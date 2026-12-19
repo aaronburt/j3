@@ -61,11 +61,25 @@ metrics() {
 		"$label" "$size" "$wv" "$(ime_shown && echo true || echo false)" "$page" | tee -a "$OUT/metrics.jsonl"
 }
 
+# dismiss_anr: a freshly restored emulator snapshot is slow for a while, and
+# Android may put a "... isn't responding" dialog over the app. Tap Wait.
+dismiss_anr() {
+	if python3 -I "$HERE/ui.py" has "$DUMP" "isn't responding"; then
+		echo "dismissing an ANR dialog"
+		local xy
+		xy=$(python3 -I "$HERE/ui.py" center "$DUMP" --text "Wait") && adb shell input tap $xy
+		sleep 2
+	fi
+}
+
 # wait_for SUBSTRING SECONDS: wait until some node's text or description has it.
 wait_for() {
 	local deadline=$((SECONDS + $2))
 	while [ $SECONDS -lt $deadline ]; do
-		dump && python3 -I "$HERE/ui.py" has "$DUMP" "$1" && return 0
+		if dump; then
+			python3 -I "$HERE/ui.py" has "$DUMP" "$1" && return 0
+			dismiss_anr
+		fi
 		sleep 2
 	done
 	return 1
@@ -76,9 +90,12 @@ wait_for() {
 wait_chat() {
 	local deadline=$((SECONDS + $1))
 	while [ $SECONDS -lt $deadline ]; do
-		if dump && ! python3 -I "$HERE/ui.py" has "$DUMP" "Access token" &&
-			python3 -I "$HERE/ui.py" center "$DUMP" --class android.widget.EditText >/dev/null; then
-			return 0
+		if dump; then
+			if ! python3 -I "$HERE/ui.py" has "$DUMP" "Access token" &&
+				python3 -I "$HERE/ui.py" center "$DUMP" --class android.widget.EditText >/dev/null; then
+				return 0
+			fi
+			dismiss_anr
 		fi
 		sleep 2
 	done
@@ -141,6 +158,10 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
+adb shell am wait-for-broadcast-idle 2>/dev/null || true
+sleep 10 # let a restored snapshot settle
 adb shell wm user-rotation lock 0
 adb install -r -g "$APK" || { echo "install failed"; exit 1; }
 adb shell getprop ro.build.version.release | sed 's/^/android /'
