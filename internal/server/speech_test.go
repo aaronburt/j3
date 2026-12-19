@@ -27,6 +27,24 @@ func (f *fakeSpeechLLM) SynthesizeSpeech(_ context.Context, _, _, voice, text st
 	return f.res, f.err
 }
 
+type fakeStreamSpeechLLM struct {
+	fakeLLM
+	chunks [][]byte
+	err    error
+}
+
+func (f *fakeStreamSpeechLLM) SynthesizeSpeechStream(_ context.Context, _, _, _, _ string, onChunk func([]byte) error) (llm.SpeechResult, error) {
+	if f.err != nil {
+		return llm.SpeechResult{}, f.err
+	}
+	for _, ch := range f.chunks {
+		if err := onChunk(ch); err != nil {
+			return llm.SpeechResult{}, err
+		}
+	}
+	return llm.SpeechResult{ContentType: "audio/mpeg"}, nil
+}
+
 func TestSynthesizeSpeechEndpoint(t *testing.T) {
 	fl := &fakeSpeechLLM{res: llm.SpeechResult{Audio: []byte("ID3mp3data"), ContentType: "audio/mpeg"}}
 	ts, srv := newTestServerWith(t, fl, nil)
@@ -59,7 +77,7 @@ func TestSynthesizeSpeechEndpoint(t *testing.T) {
 		t.Fatalf("empty text status %d, want 400", status)
 	}
 
-	// Happy path -> 200 audio/mpeg + nosniff
+	// Happy path (buffered fallback) -> 200 audio/mpeg + nosniff
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/speech", strings.NewReader(`{"text":"Hello Jammy"}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err = client.Do(req)
@@ -83,5 +101,35 @@ func TestSynthesizeSpeechEndpoint(t *testing.T) {
 	status, _ = doJSON(t, client, http.MethodPost, ts.URL+"/api/speech", `{"text":"Hello"}`)
 	if status != http.StatusBadGateway {
 		t.Fatalf("upstream error status %d, want 502", status)
+	}
+}
+
+func TestSynthesizeSpeechStreaming(t *testing.T) {
+	fl := &fakeStreamSpeechLLM{chunks: [][]byte{[]byte("ID3"), []byte("chunk1"), []byte("chunk2")}}
+	ts, srv := newTestServerWith(t, fl, nil)
+	rc := cloneRuntime(srv.Config.Load())
+	rc.Media = config.MediaConfig{AudioOut: "openai/tts-1"}
+	srv.Config.Store(rc)
+	client := loginClient(t, ts)
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/speech", strings.NewReader(`{"text":"stream me"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "audio/mpeg" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("status=%d headers=%v", resp.StatusCode, resp.Header)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	if string(got) != "ID3chunk1chunk2" {
+		t.Fatalf("streamed body=%q", got)
+	}
+
+	fl.err = errors.New("stream init failed")
+	status, _ := doJSON(t, client, http.MethodPost, ts.URL+"/api/speech", `{"text":"fail"}`)
+	if status != http.StatusBadGateway {
+		t.Fatalf("pre-stream error status=%d want 502", status)
 	}
 }
