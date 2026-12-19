@@ -5,7 +5,7 @@ export type ToolItem = Extract<ChatItem, { type: "tool" }>;
 const exitPattern = /\[exit (-?\d+)\]/;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 export function toolKind(name: string): ToolKind {

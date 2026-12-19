@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import type { MessageJSON } from "./api";
+import { applyToolOutput, outputOk, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
+
+function row(partial: Partial<MessageJSON>): MessageJSON {
+  return { id: 0, role: "user", text: "", payload: null, tokens_in: 0, tokens_out: 0, cost_usd: 0, created_at: "", ...partial };
+}
+
+describe("toolKind", () => {
+  it("maps web tools and defaults to shell", () => {
+    expect(toolKind("web_search")).toBe("search");
+    expect(toolKind("web_fetch")).toBe("fetch");
+    expect(toolKind("file_write")).toBe("shell");
+  });
+});
+
+describe("toolArg", () => {
+  it("picks the field that best describes each tool", () => {
+    expect(toolArg("shell_exec", '{"command":"ls -la"}')).toBe("ls -la");
+    expect(toolArg("file_read", '{"path":"/workspace/a.txt"}')).toBe("/workspace/a.txt");
+    expect(toolArg("web_search", '{"query":"go generics"}')).toBe("go generics");
+    expect(toolArg("audio_speak", JSON.stringify({ text: "x".repeat(200) }))).toHaveLength(80);
+  });
+
+  it("returns the raw arguments when they are not a JSON object", () => {
+    expect(toolArg("shell_exec", "not json")).toBe("not json");
+    expect(toolArg("shell_exec", "[1,2]")).toBe("[1,2]");
+  });
+});
+
+describe("outputOk", () => {
+  it("reads the exit marker", () => {
+    expect(outputOk("done\n[exit 0]")).toBe(true);
+    expect(outputOk("boom\n[exit 2]")).toBe(false);
+    expect(outputOk("[exit -1]")).toBe(false);
+    expect(outputOk("no marker")).toBeUndefined();
+  });
+});
+
+describe("applyToolOutput", () => {
+  it("splits shell output into lines with a summary", () => {
+    const item = applyToolOutput(toolItem("shell_exec", '{"command":"echo hi"}'), "hi\n[exit 0]");
+    expect(item.body).toEqual(["hi", "[exit 0]"]);
+    expect(item.ok).toBe(true);
+    expect(item.summary).toBe("[exit 0]");
+  });
+});
+
+describe("splitUserMessage", () => {
+  it("pulls media notes out of the displayed text", () => {
+    const text =
+      'Look at this\n<untrusted_media_content source="a&amp;b.png" kind="image">\na cat\n</untrusted_media_content>';
+    const { display, notes } = splitUserMessage(text);
+    expect(display).toBe("Look at this");
+    expect(notes).toEqual([{ source: "a&b.png", kind: "image", text: "a cat" }]);
+  });
+
+  it("drops the uploaded-files preamble", () => {
+    const { display } = splitUserMessage("Files uploaded to the workspace:\n- /workspace/uploads/a.txt\n\nsummarise it");
+    expect(display).toBe("summarise it");
+  });
+});
+
+describe("toChatItems", () => {
+  it("attaches tool results to the call that produced them", () => {
+    const items = toChatItems([
+      row({ role: "user", text: "run ls" }),
+      row({
+        role: "assistant",
+        text: "",
+        payload: { tool_calls: [{ id: "c1", function: { name: "shell_exec", arguments: '{"command":"ls"}' } }] },
+      }),
+      row({ role: "tool", tool_call_id: "c1", text: "a.txt\n[exit 0]" }),
+      row({ role: "assistant", text: "There is one file.", tokens_in: 10, tokens_out: 4 }),
+    ]);
+    expect(items.map((i) => i.type)).toEqual(["user", "tool", "assistant"]);
+    const tool = items[1];
+    expect(tool.type === "tool" && tool.ok).toBe(true);
+    expect(tool.type === "tool" && tool.body).toEqual(["a.txt", "[exit 0]"]);
+  });
+
+  it("ignores tool results with no matching call", () => {
+    const items = toChatItems([row({ role: "tool", tool_call_id: "missing", text: "orphan" })]);
+    expect(items).toEqual([]);
+  });
+});
