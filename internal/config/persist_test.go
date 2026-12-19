@@ -95,6 +95,29 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLoadNormalizesLegacyModelRefs(t *testing.T) {
+	ctx := context.Background()
+	db := &memSettings{}
+	c, err := NewCipher(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := testRuntime()
+	rc.DefaultModel = "openai/openai/gpt-4o"
+	rc.Media = MediaConfig{Vision: "openai/openai/gpt-4o", AudioIn: "openai/whisper-1"}
+	rc.Fallbacks = []string{"anthropic/anthropic/claude"}
+	if err := Save(ctx, db, c, rc); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(ctx, db, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultModel != "gpt-4o" || got.Media.Vision != "openai/gpt-4o" || got.Media.AudioIn != "openai/whisper-1" || !reflect.DeepEqual(got.Fallbacks, []string{"anthropic/claude"}) {
+		t.Fatalf("not normalized: %+v", got)
+	}
+}
+
 func TestLoadMissingAndCorrupt(t *testing.T) {
 	ctx := context.Background()
 	c, err := NewCipher(bytes.Repeat([]byte{1}, 32))

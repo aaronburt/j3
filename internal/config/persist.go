@@ -56,6 +56,14 @@ func Load(ctx context.Context, db SettingsStore, c *Cipher) (*RuntimeConfig, err
 	if rc.Providers == nil {
 		rc.Providers = map[string]Provider{}
 	}
+	rc.DefaultModel = NormalizeModelID(rc.DefaultProvider, rc.DefaultModel)
+	rc.Media.Vision = NormalizeModelRef(rc.Media.Vision)
+	rc.Media.OCR = NormalizeModelRef(rc.Media.OCR)
+	rc.Media.AudioIn = NormalizeModelRef(rc.Media.AudioIn)
+	rc.Media.AudioOut = NormalizeModelRef(rc.Media.AudioOut)
+	for i, f := range rc.Fallbacks {
+		rc.Fallbacks[i] = NormalizeModelRef(f)
+	}
 	return rc, nil
 }
 

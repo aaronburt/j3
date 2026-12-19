@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/maximhq/bifrost/core/schemas"
 
@@ -18,13 +19,14 @@ import (
 )
 
 const (
-	keepMessages        = 6
-	compactThreshold    = 0.75
-	fallbackContextToks = 128000
-	autoTitleRunes      = 60
-	defaultSessionTitle = "New session"
-	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
-		"Use the tools to inspect, build and run things, and verify your work before answering. " +
+	attachmentOnlyPrompt = "Review only the file(s) attached to this message. Do not inspect or modify other workspace files unless I ask."
+	keepMessages         = 6
+	compactThreshold     = 0.75
+	fallbackContextToks  = 128000
+	autoTitleRunes       = 60
+	defaultSessionTitle  = "New session"
+	systemPrompt         = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
+		"Use tools only when needed to fulfil the user's request, and verify any work you perform before answering. " +
 		"Be concise and answer directly. Do not mention tools, tool calls, memory notes, or internal context unless the user explicitly asks about them."
 )
 
@@ -109,6 +111,56 @@ type Event struct {
 	CostUSD    float64 `json:"cost_usd,omitempty"`
 }
 
+type SteerInput struct {
+	Prompt      string
+	Attachments []Attachment
+}
+
+var ErrTurnAlreadyRunning = errors.New("a turn is already running for this session")
+
+type steerRun struct {
+	mu     sync.Mutex
+	items  []SteerInput
+	cancel context.CancelFunc
+}
+
+func (r *steerRun) push(in SteerInput) {
+	r.mu.Lock()
+	r.items = append(r.items, in)
+	cancel := r.cancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (r *steerRun) setCancel(cancel context.CancelFunc) {
+	r.mu.Lock()
+	r.cancel = cancel
+	r.mu.Unlock()
+}
+
+func (r *steerRun) clearCancel() {
+	r.mu.Lock()
+	r.cancel = nil
+	r.mu.Unlock()
+}
+
+func (r *steerRun) drain() []SteerInput {
+	r.mu.Lock()
+	items := r.items
+	r.items = nil
+	r.mu.Unlock()
+	return items
+}
+
+func (r *steerRun) hasPending() bool {
+	r.mu.Lock()
+	pending := len(r.items) > 0
+	r.mu.Unlock()
+	return pending
+}
+
 type Agent struct {
 	Store         *store.Store
 	LLM           LLM
@@ -121,6 +173,56 @@ type Agent struct {
 	ContextTokens int
 	sourceMu      sync.Mutex
 	sourced       map[string]map[string]struct{}
+	steerMu       sync.Mutex
+	steers        map[string]*steerRun
+}
+
+func (a *Agent) beginRun(sessionID string) (*steerRun, error) {
+	a.steerMu.Lock()
+	defer a.steerMu.Unlock()
+	if a.steers == nil {
+		a.steers = map[string]*steerRun{}
+	}
+	if _, exists := a.steers[sessionID]; exists {
+		return nil, ErrTurnAlreadyRunning
+	}
+	run := &steerRun{}
+	a.steers[sessionID] = run
+	return run, nil
+}
+
+func (a *Agent) detachRun(sessionID string, run *steerRun) []SteerInput {
+	a.steerMu.Lock()
+	defer a.steerMu.Unlock()
+	if a.steers[sessionID] == run {
+		delete(a.steers, sessionID)
+	}
+	return run.drain()
+}
+
+func (a *Agent) finishRun(sessionID string, run *steerRun) bool {
+	a.steerMu.Lock()
+	defer a.steerMu.Unlock()
+	if a.steers[sessionID] != run {
+		return true
+	}
+	if run.hasPending() {
+		return false
+	}
+	delete(a.steers, sessionID)
+	return true
+}
+
+func (a *Agent) Steer(sessionID string, input SteerInput) bool {
+	a.steerMu.Lock()
+	run := a.steers[sessionID]
+	if run == nil {
+		a.steerMu.Unlock()
+		return false
+	}
+	run.push(input)
+	a.steerMu.Unlock()
+	return true
 }
 
 func (a *Agent) contextLimitFor(ctx context.Context, provider, model string) int {
@@ -261,6 +363,28 @@ func (a *Agent) persistUserMessage(ctx context.Context, sessionID, text string, 
 	return err
 }
 
+func (a *Agent) persistUserInput(ctx context.Context, sessionID, prompt string, attachments []Attachment, emit func(Event)) error {
+	userText := prompt
+	if len(attachments) > 0 {
+		prefix := a.preprocessAttachments(ctx, sessionID, attachments, emit)
+		if strings.TrimSpace(userText) == "" {
+			userText = attachmentOnlyPrompt
+		}
+		userText = prefix + "\n" + userText
+	}
+	return a.persistUserMessage(ctx, sessionID, userText, attachments)
+}
+
+func (a *Agent) applySteer(ctx context.Context, sessionID string, run *steerRun, emit func(Event)) error {
+	for _, in := range run.drain() {
+		if err := a.persistUserInput(ctx, sessionID, in.Prompt, in.Attachments, emit); err != nil {
+			return err
+		}
+		emit(Event{Type: "steer_applied", SessionID: sessionID})
+	}
+	return nil
+}
+
 type runOptions struct {
 	sessionID   string
 	prompt      string
@@ -369,7 +493,49 @@ func (a *Agent) abortToolCalls(ctx context.Context, sessionID string, calls []ll
 }
 
 func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) error {
+	run, err := a.beginRun(opts.sessionID)
+	if err != nil {
+		return err
+	}
+	return a.execute(ctx, opts, run, emit)
+}
+
+type TurnHandle struct {
+	owner     *Agent
+	run       *steerRun
+	sessionID string
+}
+
+func (a *Agent) BeginTurn(sessionID string) (*TurnHandle, error) {
+	run, err := a.beginRun(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &TurnHandle{owner: a, run: run, sessionID: sessionID}, nil
+}
+
+func (a *Agent) RunTurn(ctx context.Context, handle *TurnHandle, prompt string, attachments []Attachment, emit func(Event)) error {
+	if handle == nil || handle.owner != a || handle.run == nil {
+		return errors.New("invalid turn handle")
+	}
+	return a.execute(ctx, runOptions{sessionID: handle.sessionID, prompt: prompt, attachments: attachments}, handle.run, emit)
+}
+
+func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emit func(Event)) error {
 	sessionID := opts.sessionID
+	defer func() {
+		remaining := a.detachRun(sessionID, run)
+		if len(remaining) == 0 {
+			return
+		}
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		for _, in := range remaining {
+			if err := a.persistUserInput(flushCtx, sessionID, in.Prompt, in.Attachments, emit); err == nil {
+				emit(Event{Type: "steer_applied", SessionID: sessionID})
+			}
+		}
+	}()
 	sess, err := a.Store.GetSession(ctx, sessionID)
 	if err != nil {
 		return err
@@ -381,15 +547,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 	if maxSteps <= 0 {
 		maxSteps = 25
 	}
-	userText := opts.prompt
-	if len(opts.attachments) > 0 {
-		prefix := a.preprocessAttachments(ctx, sessionID, opts.attachments, emit)
-		if strings.TrimSpace(userText) == "" {
-			userText = "Please review the uploaded files."
-		}
-		userText = prefix + "\n" + userText
-	}
-	if err := a.persistUserMessage(ctx, sessionID, userText, opts.attachments); err != nil {
+	if err := a.persistUserInput(ctx, sessionID, opts.prompt, opts.attachments, emit); err != nil {
 		return err
 	}
 	if sess.Title == defaultSessionTitle {
@@ -399,7 +557,7 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		}
 		if len(msgs) == 1 {
 			titleSource := strings.TrimSpace(opts.prompt)
-			if titleSource == "" && len(opts.attachments) > 0 {
+			if (titleSource == "" || titleSource == attachmentOnlyPrompt) && len(opts.attachments) > 0 {
 				titleSource = opts.attachments[0].Name
 			}
 			if title := autoTitle(titleSource); title != "" {
@@ -414,6 +572,9 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	for step := 0; step < maxSteps; step++ {
+		if err := a.applySteer(ctx, sessionID, run, emit); err != nil {
+			return err
+		}
 		hist, err := a.load(ctx, sess)
 		if err != nil {
 			return err
@@ -427,10 +588,30 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 			}
 		}
 
-		turn, err := streamTurn(ctx, a.LLM, sess.Provider, sess.Model, a.reasoningEffort(), a.request(ctx, sess, hist.msgs), tools, func(d string) {
+		stepCtx, cancelStep := context.WithCancel(ctx)
+		run.setCancel(cancelStep)
+		if run.hasPending() {
+			cancelStep()
+		}
+		var streamed strings.Builder
+		turn, err := streamTurn(stepCtx, a.LLM, sess.Provider, sess.Model, a.reasoningEffort(), a.request(ctx, sess, hist.msgs), tools, func(d string) {
+			streamed.WriteString(d)
 			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
 		})
+		run.clearCancel()
+		canceledBySteer := err != nil && ctx.Err() == nil && stepCtx.Err() != nil && run.hasPending()
+		cancelStep()
 		if err != nil {
+			if canceledBySteer {
+				if text := streamed.String(); strings.TrimSpace(text) != "" {
+					partial := llm.Turn{Text: text}
+					if perr := a.persist(ctx, sessionID, partial.Message(), llm.Turn{}); perr != nil {
+						return perr
+					}
+				}
+				step--
+				continue
+			}
 			return err
 		}
 		for i := range turn.ToolCalls {
@@ -444,6 +625,10 @@ func (a *Agent) run(ctx context.Context, opts runOptions, emit func(Event)) erro
 		emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: turn.TokensIn, TokensOut: turn.TokensOut, CostUSD: turn.CostUSD})
 
 		if len(turn.ToolCalls) == 0 {
+			if !a.finishRun(sessionID, run) {
+				step--
+				continue
+			}
 			emit(Event{Type: "turn_done", SessionID: sessionID})
 			return nil
 		}

@@ -92,6 +92,13 @@ func sessionKey(masterKey []byte, accessToken string) []byte {
 	return h.Sum(nil)
 }
 
+func isPrefixGateway(ip netip.Addr, p netip.Prefix) bool {
+	if !p.IsValid() || !p.Addr().Is4() || !ip.Is4() {
+		return false
+	}
+	return p.Masked().Addr().Next() == ip
+}
+
 func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ap, err := netip.ParseAddrPort(r.RemoteAddr)
@@ -101,7 +108,7 @@ func internalGuard(blocked []netip.Prefix, next http.Handler) http.Handler {
 		}
 		ip := ap.Addr().Unmap()
 		for _, p := range blocked {
-			if p.Contains(ip) {
+			if p.Contains(ip) && !isPrefixGateway(ip, p) {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}

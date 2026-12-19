@@ -100,6 +100,8 @@ func TestDefaultInternalCIDR(t *testing.T) {
 		{"172.31.0.2:1234", http.StatusForbidden},
 		{"172.31.0.9:54321", http.StatusForbidden},
 		{"172.32.0.2:1234", http.StatusNoContent},
+		{"172.30.0.1:1234", http.StatusNoContent},
+		{"172.31.0.1:1234", http.StatusNoContent},
 		{"10.0.0.5:1234", http.StatusNoContent},
 		{"invalid", http.StatusForbidden},
 		{"", http.StatusForbidden},

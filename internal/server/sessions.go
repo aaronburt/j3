@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -103,9 +104,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if req.Provider == "" {
 		req.Provider = rc.DefaultProvider
 	}
+	req.Provider = strings.TrimSpace(req.Provider)
 	if req.Model == "" {
 		req.Model = rc.DefaultModel
 	}
+	req.Model = config.NormalizeModelID(req.Provider, req.Model)
 	if req.Provider == "" || req.Model == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no default provider or model configured"})
 		return
@@ -151,6 +154,11 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Model != nil {
 		m := strings.TrimSpace(*req.Model)
+		if req.Provider != nil {
+			m = config.NormalizeModelID(*req.Provider, m)
+		} else if sess, err := s.Store.GetSession(r.Context(), id); err == nil {
+			m = config.NormalizeModelID(sess.Provider, m)
+		}
 		if m == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model must be non-empty"})
 			return

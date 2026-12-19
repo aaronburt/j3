@@ -364,7 +364,7 @@ func TestBrainConcurrentUpdates(t *testing.T) {
 }
 
 func TestDefaultSystemPromptKeepsInternalContextQuiet(t *testing.T) {
-	for _, want := range []string{"Do not mention tools", "memory notes", "unless the user explicitly asks"} {
+	for _, want := range []string{"Do not mention tools", "memory notes", "unless the user explicitly asks", "only when needed"} {
 		if !strings.Contains(systemPrompt, want) {
 			t.Fatalf("default prompt missing %q: %s", want, systemPrompt)
 		}
