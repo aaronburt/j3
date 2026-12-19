@@ -28,7 +28,8 @@ Reply with ONLY a JSON object: {"decision":"approve"|"ask"|"deny","reason":"shor
 Use "approve" only when the action is clearly safe, bounded to the workspace and sandbox, and clearly needed to fulfill the user's request.
 Use "ask" when the action is ambiguous, broader than the request, accesses sensitive data, has unexpected side effects, or you are uncertain.
 Use "deny" when the action is clearly malicious, destructive, attempts privilege escalation or data exfiltration, escapes the workspace, or ignores the user's request.
-Never approve destructive system changes, credential access, or actions that exfiltrate data.`
+Never approve destructive system changes, credential access, or actions that exfiltrate data.
+For the ssh_exec tool the command runs on a real remote host the user trusts, NOT in the sandbox, so changes there are real and persistent. Approve only when the command is clearly what the user asked for, or a read-only inspection (status, logs, listing, version checks) directly serving that request. Use "ask" when it modifies state, installs, restarts, deletes or writes files, touches credentials or keys, reaches other hosts, or does anything the user did not ask for. Use "deny" when it ignores or contradicts the request.`
 
 var shellDanger = regexp.MustCompile(`(?i)(^|[\s;&|])(sudo|doas|su|mkfs|fdisk|parted|shutdown|reboot|poweroff|halt|mount|umount|useradd|usermod|passwd|iptables|nft)(\s|$)|(^|[\s;&|])rm\s+(-[^\s]+\s+)*/(\s|$|\*)|(^|[\s;&|])dd\s+if=|(^|[\s;&|])(curl|wget)[^|]*\|\s*(sh|bash)`)
 
@@ -186,6 +187,24 @@ func (a *Agent) deterministicApproval(sess store.Session, sessionID string, tc l
 		}
 		if a.isSourced(sessionID, u) {
 			return "approve", "url came from this session's search results", true
+		}
+		return "", "", false
+	case "ssh_exec":
+		var args struct {
+			Host    string `json:"host"`
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err != nil || strings.TrimSpace(args.Command) == "" {
+			return "deny", "invalid ssh_exec arguments", true
+		}
+		if a.Config == nil {
+			return "deny", "ssh is not configured", true
+		}
+		if _, ok := a.Config.Load().SSHHost(args.Host); !ok {
+			return "deny", "host is not in the trusted list", true
+		}
+		if shellDanger.MatchString(args.Command) {
+			return "deny", "command matches a blocked destructive pattern", true
 		}
 		return "", "", false
 	case "memory_read", "skill_load", "session_search", "web_search":

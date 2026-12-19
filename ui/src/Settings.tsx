@@ -18,6 +18,7 @@ import {
   type StatusJSON,
 } from "./api";
 import { MCPCard } from "./MCPCard";
+import { SSHCard } from "./SSHCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
 export type Flavour = "strawberry" | "blueberry" | "apricot" | "kiwi";
@@ -52,6 +53,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "audio_speak", fallback: "auto" },
   { name: "mcp_list_resources", fallback: "auto" },
   { name: "mcp_read_resource", fallback: "auto" },
+  { name: "ssh_exec", fallback: "smart" },
 ];
 
 type Props = {
@@ -912,6 +914,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       </Card>
 
       <MCPCard />
+
+      <SSHCard />
 
       <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
         <div className="font-bold">Access</div>
