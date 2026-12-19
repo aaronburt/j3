@@ -33,6 +33,7 @@ export type ChatItem =
       summary: string;
       body: string[];
       results?: SearchResult[];
+      attachments?: AttachmentJSON[];
       ok?: boolean;
     }
   | {
@@ -402,6 +403,12 @@ export function isImageAttachment(att: AttachmentJSON): boolean {
   const ct = (att.content_type ?? "").toLowerCase();
   if (ct === "image/png" || ct === "image/jpeg" || ct === "image/webp" || ct === "image/gif") return true;
   return /\.(png|jpe?g|webp|gif)$/i.test(att.path);
+}
+
+export function isHTMLAttachment(att: AttachmentJSON): boolean {
+  const ct = (att.content_type ?? "").toLowerCase();
+  if (ct === "text/html") return true;
+  return /\.html?$/i.test(att.path);
 }
 
 export function isAudioAttachment(att: AttachmentJSON): boolean {

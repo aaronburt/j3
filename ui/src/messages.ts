@@ -35,7 +35,7 @@ export function toolArg(name: string, raw: string): string {
   if (name.startsWith("file_")) return stringField(args, "path");
   if (name === "web_search") return stringField(args, "query");
   if (name === "web_fetch" || name === "web_screenshot") return stringField(args, "url");
-  if (name === "vision_analyze" || name === "ocr_extract" || name === "audio_transcribe") return stringField(args, "path");
+  if (name === "attach_file" || name === "vision_analyze" || name === "ocr_extract" || name === "audio_transcribe") return stringField(args, "path");
   if (name === "mcp_read_resource") return stringField(args, "uri");
   if (name === "audio_speak") return stringField(args, "text").slice(0, 80);
   return raw;
@@ -195,7 +195,18 @@ function parseFetchOutput(text: string): { body: string[]; summary: string } {
   return { body: [sliceChars(wrapped.inner.trim(), 600), wrapped.source], summary: "" };
 }
 
+const attachedPattern = /^attached (\/workspace\/uploads\/[^\s/]+) \(([^,)]+),/;
+
+function parseAttachOutput(text: string): AttachmentJSON[] | undefined {
+  const match = attachedPattern.exec(text.trim());
+  if (!match) return undefined;
+  return [{ name: match[1].split("/").pop() ?? match[1], path: match[1], content_type: match[2] }];
+}
+
 export function applyToolOutput(item: ToolItem, text: string): ToolItem {
+  if (item.name === "attach_file") {
+    return { ...item, body: text.split("\n"), ok: undefined, summary: "", attachments: parseAttachOutput(text) };
+  }
   if (item.kind === "search") {
     const parsed = parseSearchOutput(text);
     return { ...item, body: [], results: parsed.results, summary: parsed.summary, ok: undefined };
@@ -213,6 +224,7 @@ function fillToolOutput(item: ToolItem, text: string): void {
   item.results = updated.results;
   item.summary = updated.summary;
   item.ok = updated.ok;
+  item.attachments = updated.attachments;
 }
 
 export function toChatItems(rows: MessageJSON[]): ChatItem[] {
