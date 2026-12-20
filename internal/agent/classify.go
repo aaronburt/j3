@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"path"
 	"regexp"
 	"strings"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	classifierTimeout = 8 * time.Second
+	classifierTimeout = 20 * time.Second
 	classifierMaxUser = 4000
 	classifierMaxArgs = 6000
 )
@@ -275,6 +276,68 @@ func (a *Agent) classifierModel(sess store.Session) (string, string) {
 	return sess.Provider, sess.Model
 }
 
+type reasoningSupportLLM interface {
+	ModelSupportsReasoning(ctx context.Context, provider, model string) bool
+}
+
+// classifierReasoning maps the classifier_reasoning setting to the effort sent
+// with a classifier call. It returns "" (provider default) when the setting is
+// auto, or when the model is not known to support reasoning, so the setting is
+// ignored rather than rejected by such models. "off" becomes "none".
+func (a *Agent) classifierReasoning(ctx context.Context, provider, model string) string {
+	if a.Config == nil {
+		return ""
+	}
+	rc := a.Config.Load()
+	if rc == nil {
+		return ""
+	}
+	var effort string
+	switch v := strings.TrimSpace(rc.ClassifierReasoning); v {
+	case "off":
+		effort = "none"
+	case "low", "medium", "high":
+		effort = v
+	default:
+		return ""
+	}
+	rs, ok := a.LLM.(reasoningSupportLLM)
+	if !ok || !rs.ModelSupportsReasoning(ctx, provider, model) {
+		return ""
+	}
+	return effort
+}
+
+// classifierAttempts is how many times a classifier call is tried when it
+// fails or returns text that cannot be parsed; small fast models fail
+// intermittently, and each failure otherwise costs the user an approval.
+const classifierAttempts = 2
+
+// classifierCall runs one classifier request with a fresh timeout per attempt,
+// retrying once on a provider error or when parse rejects the reply. Every
+// failed attempt is logged with its cause. It returns ctx.Err() when the
+// caller's context ends; otherwise (ok=false) means every attempt failed.
+func (a *Agent) classifierCall(ctx context.Context, what, provider, model string, timeout time.Duration, msgs []schemas.ChatMessage, parse func(string) bool) (string, bool, error) {
+	for attempt := 1; attempt <= classifierAttempts; attempt++ {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		reasoning := a.classifierReasoning(cctx, provider, model)
+		turn, err := streamTurn(cctx, a.LLM, provider, model, reasoning, msgs, nil, func(string) {})
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", false, ctx.Err()
+			}
+			log.Printf("%s: classifier %s/%s attempt %d/%d failed: %v", what, provider, model, attempt, classifierAttempts, err)
+			continue
+		}
+		if parse(turn.Text) {
+			return turn.Text, true, nil
+		}
+		log.Printf("%s: classifier %s/%s attempt %d/%d gave an unparseable reply (%d bytes): %q", what, provider, model, attempt, classifierAttempts, len(turn.Text), clipText(turn.Text, 200))
+	}
+	return "", false, nil
+}
+
 func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall) (string, string, string, error) {
 	if a.LLM == nil || sess.Provider == "" || sess.Model == "" {
 		return "ask", "classifier unavailable", "", nil
@@ -298,16 +361,17 @@ func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history [
 		textMessage(schemas.ChatMessageRoleUser, string(payload)),
 	}
 	provider, model := a.classifierModel(sess)
-	cctx, cancel := context.WithTimeout(ctx, classifierTimeout)
-	defer cancel()
-	turn, err := a.LLM.StreamTurn(cctx, provider, model, msgs, nil, func(string) {})
+	text, ok, err := a.classifierCall(ctx, "approval", provider, model, classifierTimeout, msgs, func(s string) bool {
+		d, _, _ := parseClassifierReply(s)
+		return d != ""
+	})
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", "", "", ctx.Err()
-		}
+		return "", "", "", err
+	}
+	if !ok {
 		return "ask", "classifier unavailable", "", nil
 	}
-	decision, reason, suggestion := parseClassifierReply(turn.Text)
+	decision, reason, suggestion := parseClassifierReply(text)
 	if decision == "" {
 		return "ask", "classifier could not decide", "", nil
 	}

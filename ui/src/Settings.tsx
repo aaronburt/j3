@@ -97,6 +97,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
   const [reasoningDraft, setReasoningDraft] = useState("");
   const [compactLimitDraft, setCompactLimitDraft] = useState("");
   const [classifierDraft, setClassifierDraft] = useState("");
+  const [classifierReasoningDraft, setClassifierReasoningDraft] = useState("auto");
   const [mediaVisionDraft, setMediaVisionDraft] = useState("");
   const [mediaOCRDraft, setMediaOCRDraft] = useState("");
   const [mediaAudioInDraft, setMediaAudioInDraft] = useState("");
@@ -146,6 +147,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         setReasoningDraft(s.reasoning_effort || "auto");
         setCompactLimitDraft(s.compact_limit > 0 ? String(s.compact_limit) : "");
         setClassifierDraft(s.classifier_model ?? "");
+        setClassifierReasoningDraft(s.classifier_reasoning || "auto");
         setMediaVisionDraft(s.media?.vision ?? "");
         setMediaOCRDraft(s.media?.ocr ?? "");
         setMediaAudioInDraft(s.media?.audio_in ?? "");
@@ -342,6 +344,15 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       () => putSettings({ classifier_model: value }),
       (next) => setClassifierDraft((cur) => (cur === classifierDraft ? (next.classifier_model ?? "") : cur)),
       (prev) => setClassifierDraft((cur) => (cur === classifierDraft ? (prev?.classifier_model ?? "") : cur)),
+    );
+  };
+
+  const saveClassifierReasoning = (draft: string) => {
+    if (draft === (settings.classifier_reasoning || "auto")) return;
+    void mutate(
+      () => putSettings({ classifier_reasoning: draft }),
+      (next) => setClassifierReasoningDraft((cur) => (cur === draft ? next.classifier_reasoning || "auto" : cur)),
+      (prev) => setClassifierReasoningDraft((cur) => (cur === draft ? prev?.classifier_reasoning || "auto" : cur)),
     );
   };
 
@@ -826,6 +837,27 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           />
           <div className="text-xs text-muted">
             A separate <span className="font-mono">provider/model</span> for Smart checks. A small, cheap model from another provider avoids sharing the chat model's blind spots.
+          </div>
+          <label htmlFor="classifier-reasoning" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Classifier reasoning
+          </label>
+          <select
+            id="classifier-reasoning"
+            value={classifierReasoningDraft}
+            onChange={(e) => {
+              setClassifierReasoningDraft(e.target.value);
+              saveClassifierReasoning(e.target.value);
+            }}
+            className={cx(inputClass, "font-mono")}
+          >
+            <option value="auto">Auto</option>
+            <option value="off">Off</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+          <div className="text-xs text-muted">
+            How hard the classifier thinks for approval checks and /goal extensions. Mapped per provider; ignored for models that don't support reasoning.
           </div>
         </div>
         {tools.map((t) => (

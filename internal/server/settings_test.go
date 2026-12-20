@@ -930,6 +930,19 @@ func TestClassifierModelSetting(t *testing.T) {
 		t.Fatalf("default classifier_model %q want empty", got.ClassifierModel)
 	}
 
+	if got.ClassifierReasoning != "auto" {
+		t.Fatalf("default classifier_reasoning %q want auto", got.ClassifierReasoning)
+	}
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_reasoning":"extreme"}`); status != http.StatusBadRequest {
+		t.Fatalf("bad classifier_reasoning status %d want 400", status)
+	}
+	if status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_reasoning":"off"}`); status != http.StatusOK {
+		t.Fatalf("set classifier_reasoning status %d body %s", status, body)
+	}
+	if got := srv.Config.Load().ClassifierReasoning; got != "off" {
+		t.Fatalf("classifier_reasoning %q want off", got)
+	}
+
 	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":"small"}`); status != http.StatusBadRequest {
 		t.Fatalf("bad format status %d want 400", status)
 	}

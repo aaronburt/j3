@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageJSON } from "./api";
-import { applyToolOutput, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
+import { applyToolOutput, matchSlashCommands, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
 
 function row(partial: Partial<MessageJSON>): MessageJSON {
   return { id: 0, role: "user", text: "", payload: null, tokens_in: 0, tokens_out: 0, cost_usd: 0, created_at: "", ...partial };
@@ -108,5 +108,18 @@ describe("parseGoalCommand", () => {
     expect(parseGoalCommand("/goal")).toBeNull();
     expect(parseGoalCommand("/goals nope")).toBeNull();
     expect(parseGoalCommand("hello /goal x")).toBeNull();
+  });
+});
+
+describe("matchSlashCommands", () => {
+  it("suggests commands for a lone slash word", () => {
+    expect(matchSlashCommands("/").map((c) => c.name)).toEqual(["/goal"]);
+    expect(matchSlashCommands("/go").map((c) => c.name)).toEqual(["/goal"]);
+  });
+  it("stays quiet otherwise", () => {
+    expect(matchSlashCommands("/goal")).toEqual([]);
+    expect(matchSlashCommands("/goal do it")).toEqual([]);
+    expect(matchSlashCommands("hello /go")).toEqual([]);
+    expect(matchSlashCommands("/x")).toEqual([]);
   });
 });
