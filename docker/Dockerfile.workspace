@@ -1,11 +1,18 @@
 # Base images are pinned by digest and Rust by version. Bump tag and digest
 # together when updating.
-FROM golang:1.27-bookworm@sha256:c86144cee9ad7147914f483dad1b52a6442f6330eb5f092b9647d1719822990c AS execd
+FROM golang:1.27-bookworm@sha256:c86144cee9ad7147914f483dad1b52a6442f6330eb5f092b9647d1719822990c AS gotoolchain
+
+# execd is cross-compiled on the builder's architecture so the arm64 image does
+# not run the Go compiler under QEMU. The toolchain stage above is target-arch
+# because it is copied into the image for the agent to use.
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:c86144cee9ad7147914f483dad1b52a6442f6330eb5f092b9647d1719822990c AS execd
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/jammy-execd ./cmd/jammy-execd
 COPY internal/ipc ./internal/ipc
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/jammy-execd ./cmd/jammy-execd
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/jammy-execd ./cmd/jammy-execd
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -23,7 +30,7 @@ RUN apt-get update \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=execd /usr/local/go /usr/local/go
+COPY --from=gotoolchain /usr/local/go /usr/local/go
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}" --no-modify-path \
     && chmod -R a+rX /opt/rustup /opt/cargo
 
