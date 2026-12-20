@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -102,5 +103,38 @@ func TestGoalLimitsDefaults(t *testing.T) {
 	s, e, m := (&config.RuntimeConfig{}).GoalLimits()
 	if s != 50 || e != 10 || m != 10 {
 		t.Fatalf("defaults %d %d %d", s, e, m)
+	}
+}
+
+type captureLLM struct{ got []schemas.ChatMessage }
+
+func (c *captureLLM) StreamTurn(_ context.Context, _, _ string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, _ func(string)) (llm.Turn, error) {
+	c.got = msgs
+	return llm.Turn{Text: `{"decision":"approve","reason":"ok"}`}, nil
+}
+
+func TestClassifierSeesEarlierUserRequests(t *testing.T) {
+	c := &captureLLM{}
+	a, _ := setup(t, c)
+	history := []schemas.ChatMessage{
+		textMessage(schemas.ChatMessageRoleUser, "set up the flask app"),
+		textMessage(schemas.ChatMessageRoleAssistant, "ok, want tests too?"),
+		textMessage(schemas.ChatMessageRoleUser, "yes please"),
+	}
+	sess, _ := a.Store.GetSession(context.Background(), "s")
+	sess.CompactionSummary = "earlier we chose flask"
+	if _, _, _, err := a.modelClassify(context.Background(), sess, history, llm.ToolCall{Name: "shell_exec", Arguments: `{"command":"pytest"}`}); err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Latest  string   `json:"latest_user_request"`
+		Earlier []string `json:"earlier_user_requests"`
+		Summary string   `json:"conversation_summary"`
+	}
+	if err := json.Unmarshal([]byte(messageText(c.got[1])), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Latest != "yes please" || len(p.Earlier) != 1 || p.Earlier[0] != "set up the flask app" || p.Summary == "" {
+		t.Fatalf("payload: %+v", p)
 	}
 }
