@@ -29,6 +29,7 @@ import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { applyToolOutput, parseGoalCommand, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
 import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
+import { clockTime, fullTime } from "./time";
 import { cx } from "./ui";
 import type { Socket } from "./ws";
 
@@ -318,7 +319,7 @@ export function Chat({
           }
           remoteTurn.current = true;
           const text = event.text ?? "";
-          setItems(sessionId, (xs) => [...xs, { type: "user", text }]);
+          setItems(sessionId, (xs) => [...xs, { type: "user", at: new Date().toISOString(), text }]);
           break;
         }
         case "token_delta": {
@@ -340,9 +341,9 @@ export function Chat({
               if (prev && prev.type === "assistant") {
                 return [...xs.slice(0, i), { ...prev, text: prev.text + delta }, ...xs.slice(i + 1)];
               }
-              return [...xs.slice(0, i + 1), { type: "assistant", text: delta }, ...xs.slice(i + 1)];
+              return [...xs.slice(0, i + 1), { type: "assistant", at: new Date().toISOString(), text: delta }, ...xs.slice(i + 1)];
             }
-            return [...xs, { type: "assistant", text: delta }];
+            return [...xs, { type: "assistant", at: new Date().toISOString(), text: delta }];
           });
           break;
         }
@@ -614,6 +615,7 @@ export function Chat({
       rendered.push(<UserBubble
           key={`user-${i}`}
           text={item.text}
+          at={item.at}
           attachments={item.attachments}
           onDelete={!running && item.id !== undefined ? () => removeMessages([item.id as number]) : undefined}
         />);
@@ -1262,7 +1264,7 @@ function AttachmentLightbox({ att, onClose }: { att: AttachmentJSON; onClose: ()
   );
 }
 
-function UserBubble({ text, attachments, onDelete }: { text: string; attachments?: AttachmentJSON[]; onDelete?: () => void }) {
+function UserBubble({ text, at, attachments, onDelete }: { text: string; at?: string; attachments?: AttachmentJSON[]; onDelete?: () => void }) {
   const { display, notes } = splitUserMessage(text);
   const shownText = display || (notes.length > 0 || (attachments?.length ?? 0) > 0 ? "" : text);
   return (
@@ -1320,9 +1322,10 @@ function UserBubble({ text, attachments, onDelete }: { text: string; attachments
           </details>
         )}
       </div>
-      {onDelete && (
+      {(onDelete || at) && (
         <div className="user-actions">
-          <DeleteButton onConfirm={onDelete} />
+          {at && <time className="user-time" dateTime={at} title={fullTime(at)}>{clockTime(at)}</time>}
+          {onDelete && <DeleteButton onConfirm={onDelete} />}
         </div>
       )}
     </div>
@@ -1589,6 +1592,7 @@ function BotTurn({
     }
     i++;
   }
+  const botAt = assistantItems.length > 0 ? assistantItems[assistantItems.length - 1].at : undefined;
   if (assistantItems.length > 0 || hasStats) {
     body.push(
       <div className={cx("foot", showMeta && "show-meta")} key="foot">
@@ -1596,6 +1600,7 @@ function BotTurn({
         {audioOutEnabled && !active && copyValue && <SpeakButton text={copyValue} />}
         {onDelete && !active && <DeleteButton onConfirm={onDelete} />}
         {model && <span className="by">{model}</span>}
+        {botAt && <time className="by" dateTime={botAt} title={fullTime(botAt)}>{clockTime(botAt)}</time>}
         {hasStats && (
           <>
             <button

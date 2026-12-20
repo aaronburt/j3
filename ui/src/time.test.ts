@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { relativeTime } from "./time";
+import { clockTime, fullTime, relativeTime } from "./time";
 
 describe("relativeTime", () => {
   const now = new Date("2026-06-15T12:00:00Z");
@@ -27,5 +27,17 @@ describe("relativeTime", () => {
   it("returns an empty string for invalid input", () => {
     expect(relativeTime("not a date")).toBe("");
     expect(relativeTime("")).toBe("");
+  });
+});
+
+describe("clockTime", () => {
+  const now = new Date("2026-06-15T12:00:00");
+  it("omits the date for today and keeps it otherwise", () => {
+    expect(clockTime("2026-06-15T09:05:00", now)).not.toContain(",");
+    expect(clockTime("2026-06-14T09:05:00", now)).toContain(",");
+  });
+  it("returns an empty string for invalid input", () => {
+    expect(clockTime("", now)).toBe("");
+    expect(fullTime("nope")).toBe("");
   });
 });
