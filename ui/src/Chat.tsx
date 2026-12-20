@@ -26,7 +26,8 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, matchSlashCommands, parseGoalCommand, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
+import { SecretForm } from "./SecretForm";
 import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
 import { clockTime, fullTime } from "./time";
@@ -114,6 +115,8 @@ export function Chat({
 }: Props) {
   const [draft, setDraft] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
+  const [secretBar, setSecretBar] = useState(false);
+  const [secretNote, setSecretNote] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [historyTotals, setHistoryTotals] = useState<Totals>(noTotals);
@@ -436,9 +439,15 @@ export function Chat({
     );
   };
 
-  const slashMatches = matchSlashCommands(draft);
+  const slashMatches = secretBar ? [] : [...matchSlashCommands(draft), ...matchMentionCommands(draft)];
   const slashSel = Math.min(slashIndex, Math.max(0, slashMatches.length - 1));
   const pickSlash = (name: string) => {
+    if (name === "@secret") {
+      setDraft("");
+      setSlashIndex(0);
+      setSecretBar(true);
+      return;
+    }
     setDraft(name + " ");
     setSlashIndex(0);
     inputRef.current?.focus();
@@ -447,6 +456,7 @@ export function Chat({
   const send = () => {
     const text = draft.trim();
     if ((!text && attachments.length === 0) || !sessionId || uploading > 0 || !socket || !connected) return;
+    setSecretNote("");
     const steering = running;
     const sentAttachments: AttachmentJSON[] = attachments.map((f) => ({
       name: f.name,
@@ -731,6 +741,24 @@ export function Chat({
       {terminalOpen && <Terminal socket={socket} onClose={closeTerminal} />}
 
       <div className="composer-shell">
+        {secretBar && (
+          <div className="slash-menu p-3" role="dialog" aria-label="Add secret">
+            <SecretForm
+              onCancel={() => setSecretBar(false)}
+              onSaved={(name) => {
+                setSecretBar(false);
+                setSecretNote(`🔒 ${name} saved. It is hidden from the model; it sees only ${secretPlaceholder(name)}.`);
+                setDraft((d) => (d ? d + " " : "") + secretPlaceholder(name) + " ");
+                inputRef.current?.focus();
+              }}
+            />
+          </div>
+        )}
+        {secretNote && (
+          <div role="status" className="px-5 pb-1 text-[11px] text-muted">
+            {secretNote}
+          </div>
+        )}
         {slashMatches.length > 0 && (
           <div className="slash-menu" role="listbox" aria-label="Commands">
             {slashMatches.map((cmd, i) => (
@@ -1000,7 +1028,7 @@ export function Chat({
                   void uploadFiles(files);
                 }
               }}
-              placeholder={running ? "Steer the running turn, or type / for commands" : "Ask Jammy anything, or type / for commands"}
+              placeholder={running ? "Steer the running turn, or type / for commands" : "Ask Jammy anything, / for commands, @secret to add a key"}
               aria-label="Message Jammy"
             />
             <div className="bar">

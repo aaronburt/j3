@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 )
@@ -65,6 +66,14 @@ type MCPServer struct {
 	Name    string            `json:"name"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// Secret is a credential the user stored for the model to use without seeing
+// it. The model only ever refers to it by name ({{secret:NAME}}); core
+// substitutes Value into http_request calls, and only for the listed Hosts.
+type Secret struct {
+	Value string   `json:"value"`
+	Hosts []string `json:"hosts"`
 }
 
 type MediaConfig struct {
@@ -144,6 +153,10 @@ type RuntimeConfig struct {
 	// (always prompt) or "auto" (never prompt). A login with no entry follows
 	// the ssh_exec tool policy, which defaults to "smart" (the classifier).
 	SSHApprovals map[string]string `json:"ssh_approvals,omitempty"`
+	// Secrets are named credentials the model can use but never read. They
+	// live only in this encrypted blob and are never sent to the model, the
+	// workspace or the browser.
+	Secrets map[string]Secret `json:"secrets,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{
@@ -168,6 +181,8 @@ var DefaultApprovals = map[string]string{
 	"mcp_read_resource":  "auto",
 	"ssh_hosts":          "auto",
 	"ssh_exec":           "smart",
+	"secret_list":        "auto",
+	"http_request":       "ask",
 	"memory_append":      "ask",
 	"memory_replace":     "ask",
 	"skill_save":         "ask",
@@ -295,4 +310,43 @@ func (rc *RuntimeConfig) GoalLimits() (steps, extend, maxExtensions int) {
 		maxExtensions = rc.GoalMaxExtensions
 	}
 	return
+}
+
+var secretNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+
+// ValidSecretName reports whether name is usable as {{secret:NAME}}.
+func ValidSecretName(name string) bool { return secretNameRe.MatchString(name) }
+
+// NormalizeSecretHost lowercases a host pattern and checks it: a bare hostname
+// ("api.example.com") or a subdomain wildcard ("*.example.com"), no scheme,
+// port, path or lone wildcard.
+func NormalizeSecretHost(raw string) (string, bool) {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	base := strings.TrimPrefix(h, "*.")
+	if base == "" || len(h) > 253 || !strings.Contains(base, ".") {
+		return "", false
+	}
+	for _, r := range base {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+			return "", false
+		}
+	}
+	if strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".") || strings.Contains(base, "..") {
+		return "", false
+	}
+	return h, true
+}
+
+// AllowsHost reports whether the secret may be sent to host.
+func (s Secret) AllowsHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, p := range s.Hosts {
+		if p == host {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(p, "*."); ok && strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
 }

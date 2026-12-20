@@ -281,3 +281,24 @@ export function matchSlashCommands(draft: string): SlashCommand[] {
   const prefix = draft.toLowerCase();
   return SLASH_COMMANDS.filter((c) => c.name.startsWith(prefix) && c.name !== prefix);
 }
+
+export const MENTION_COMMANDS: SlashCommand[] = [
+  { name: "@secret", hint: "Store a key the model can use but never see" },
+];
+
+/** Mention commands to suggest for a draft that is a lone "@word" being typed; empty otherwise. */
+export function matchMentionCommands(draft: string): SlashCommand[] {
+  if (!/^@[a-z]*$/i.test(draft)) return [];
+  const prefix = draft.toLowerCase();
+  return MENTION_COMMANDS.filter((c) => c.name.startsWith(prefix));
+}
+
+/** Splits a comma/space separated host list into trimmed, lowercase, de-duplicated hosts. */
+export function parseHosts(raw: string): string[] {
+  return [...new Set(raw.split(/[\s,]+/).map((h) => h.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** The placeholder the model sees in place of a secret's value. */
+export function secretPlaceholder(name: string): string {
+  return `{{secret:${name}}}`;
+}

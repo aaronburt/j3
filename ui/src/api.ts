@@ -555,3 +555,21 @@ export async function getSSHHosts(): Promise<SSHStatusJSON> {
 export async function putSSHApprovals(approvals: Record<string, SSHApproval>): Promise<void> {
   await request<{ approvals: Record<string, string> }>("PUT", "/api/ssh/approvals", { approvals });
 }
+
+export type SecretJSON = { name: string; hint: string; hosts: string[] };
+
+export async function getSecrets(): Promise<SecretJSON[]> {
+  const data = await request<{ secrets: SecretJSON[] | null }>("GET", "/api/secrets");
+  return data.secrets ?? [];
+}
+
+/** Values are write-only: no call returns one. Omit `value` to change only the hosts. */
+export async function putSecret(name: string, hosts: string[], value?: string): Promise<SecretJSON[]> {
+  const data = await request<{ secrets: SecretJSON[] | null }>("PUT", `/api/secrets/${encodeURIComponent(name)}`, { hosts, ...(value === undefined ? {} : { value }) });
+  return data.secrets ?? [];
+}
+
+export async function deleteSecret(name: string): Promise<SecretJSON[]> {
+  const data = await request<{ secrets: SecretJSON[] | null }>("DELETE", `/api/secrets/${encodeURIComponent(name)}`);
+  return data.secrets ?? [];
+}

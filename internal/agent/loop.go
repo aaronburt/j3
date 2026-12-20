@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -167,15 +168,17 @@ func (r *steerRun) hasPending() bool {
 }
 
 type Agent struct {
-	Store         *store.Store
-	LLM           LLM
-	Workspace     Workspace
-	Config        *config.Holder
-	Brain         *Brain
-	Approvals     *Approvals
-	Search        *web.Searcher
-	Fetch         fetcher
-	SSH           SSHGateway
+	Store     *store.Store
+	LLM       LLM
+	Workspace Workspace
+	Config    *config.Holder
+	Brain     *Brain
+	Approvals *Approvals
+	Search    *web.Searcher
+	Fetch     fetcher
+	SSH       SSHGateway
+	// HTTPClient overrides the SSRF-safe client used by http_request (tests).
+	HTTPClient    *http.Client
 	ContextTokens int
 	sourceMu      sync.Mutex
 	sourced       map[string]map[string]struct{}
