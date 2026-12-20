@@ -26,7 +26,7 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, parseGoalCommand, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, matchSlashCommands, parseGoalCommand, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
 import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
 import { clockTime, fullTime } from "./time";
@@ -113,6 +113,7 @@ export function Chat({
   toolVisibility,
 }: Props) {
   const [draft, setDraft] = useState("");
+  const [slashIndex, setSlashIndex] = useState(0);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [historyTotals, setHistoryTotals] = useState<Totals>(noTotals);
@@ -435,6 +436,14 @@ export function Chat({
     );
   };
 
+  const slashMatches = matchSlashCommands(draft);
+  const slashSel = Math.min(slashIndex, Math.max(0, slashMatches.length - 1));
+  const pickSlash = (name: string) => {
+    setDraft(name + " ");
+    setSlashIndex(0);
+    inputRef.current?.focus();
+  };
+
   const send = () => {
     const text = draft.trim();
     if ((!text && attachments.length === 0) || !sessionId || uploading > 0 || !socket || !connected) return;
@@ -722,6 +731,26 @@ export function Chat({
       {terminalOpen && <Terminal socket={socket} onClose={closeTerminal} />}
 
       <div className="composer-shell">
+        {slashMatches.length > 0 && (
+          <div className="slash-menu" role="listbox" aria-label="Commands">
+            {slashMatches.map((cmd, i) => (
+              <button
+                key={cmd.name}
+                type="button"
+                role="option"
+                aria-selected={i === slashSel}
+                className={cx("slash-item", i === slashSel && "active")}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pickSlash(cmd.name);
+                }}
+              >
+                <span className="font-mono">{cmd.name}</span>
+                <span className="text-muted">{cmd.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div
           ref={pickerRef}
           className={cx("composer", running && "busy", dragging && "file-drop")}
@@ -946,6 +975,19 @@ export function Chat({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
+                if (slashMatches.length > 0) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    const step = e.key === "ArrowDown" ? 1 : -1;
+                    setSlashIndex((slashSel + step + slashMatches.length) % slashMatches.length);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                    e.preventDefault();
+                    pickSlash(slashMatches[slashSel].name);
+                    return;
+                  }
+                }
                 if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
                   e.preventDefault();
                   send();

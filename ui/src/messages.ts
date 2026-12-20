@@ -268,3 +268,16 @@ export function parseGoalCommand(text: string): string | null {
   const task = (m[1] ?? "").trim();
   return task === "" ? null : task;
 }
+
+export type SlashCommand = { name: string; hint: string };
+
+export const SLASH_COMMANDS: SlashCommand[] = [
+  { name: "/goal", hint: "Work on a task until it is done, extending the step cap as needed" },
+];
+
+/** Commands to suggest for a draft that is a lone "/word" being typed; empty otherwise. */
+export function matchSlashCommands(draft: string): SlashCommand[] {
+  if (!/^\/[a-z]*$/i.test(draft)) return [];
+  const prefix = draft.toLowerCase();
+  return SLASH_COMMANDS.filter((c) => c.name.startsWith(prefix) && c.name !== prefix);
+}
