@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/llm"
 )
 
 const testKey = "sk-live-0123456789abcdef"
@@ -77,5 +78,27 @@ func TestRunToolRedactsAnyOutput(t *testing.T) {
 	got := redactSecrets(a.secrets(), "x "+testKey+" y")
 	if strings.Contains(got, testKey) {
 		t.Fatal("not redacted")
+	}
+}
+
+func TestSecretGate(t *testing.T) {
+	a, _, _ := secretAgent(t)
+	cases := []struct {
+		tool, args string
+		gated      bool
+	}{
+		{"http_request", `{"method":"GET","url":"https://x.com/","headers":{"Authorization":"Bearer {{secret:KEY}}"}}`, false},
+		{"http_request", `{"method":"GET","url":"https://x.com/?k={{secret:KEY}}"}`, true},
+		{"http_request", `{"method":"POST","url":"https://x.com/","body":"{{secret:KEY}}"}`, true},
+		{"shell_exec", `{"command":"echo {{secret:KEY}} > .env"}`, true},
+		{"file_write", `{"path":"a","content":"KEY=` + testKey + `"}`, true},
+		{"file_write", `{"path":"a","content":"hello"}`, false},
+		{"secret_list", `{}`, false},
+	}
+	for _, c := range cases {
+		got := a.secretGate(llm.ToolCall{Name: c.tool, Arguments: c.args}) != ""
+		if got != c.gated {
+			t.Errorf("%s %s: gated=%v want %v", c.tool, c.args, got, c.gated)
+		}
 	}
 }

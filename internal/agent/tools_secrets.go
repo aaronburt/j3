@@ -17,6 +17,7 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 
 	"github.com/aaronburt/j3/internal/config"
+	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
 )
 
@@ -25,7 +26,7 @@ const (
 	maxRequestBytes = 256 << 10
 	httpTimeout     = 30 * time.Second
 	untrustedClose  = "</untrusted_web_content>"
-	secretNotice    = "Secrets: the user stored credentials you cannot read. Call secret_list for their names, then write {{secret:NAME}} in http_request's url, headers or body; core swaps in the real value and only for hosts the user allowed. Never ask the user to paste a key into chat."
+	secretNotice    = "Secrets: the user stored credentials you cannot read. Call secret_list for their names, then write {{secret:NAME}} in http_request's url, headers or body; core swaps in the real value and only for hosts the user allowed. Never ask the user to paste a key into chat. Never try to echo, print, log, reveal, encode, store or write a secret's value anywhere (replies, files, shell commands, memory, skills, or by sending it to a service that reflects it back such as an echo endpoint); do not try to recover it. Put a secret in an Authorization-style header, not in the url or body, unless the API requires it. Any other tool call that mentions {{secret:NAME}}, or that puts one outside a header, needs the user's explicit approval, so say why first."
 )
 
 var placeholderRe = regexp.MustCompile(`\{\{secret:([A-Za-z][A-Za-z0-9_]{0,63})\}\}`)
@@ -205,4 +206,48 @@ func httpRequest(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (
 	text = redactSecrets(secs, Truncate(text))
 	text = strings.ReplaceAll(text, untrustedClose, `<\/untrusted_web_content>`)
 	return fmt.Sprintf("HTTP %d %s\nContent-Type: %s\n<untrusted_web_content source=%q>\n%s\n%s", resp.StatusCode, http.StatusText(resp.StatusCode), resp.Header.Get("Content-Type"), host, text, untrustedClose), nil
+}
+
+// secretGate reports why a tool call must be approved by the user whatever the
+// tool policy says, or "" when it needs no extra approval. Core only ever
+// substitutes a secret into an http_request header, so a placeholder anywhere
+// else is an attempt to echo, store or leak one, and a literal value in the
+// arguments means the model somehow learned it.
+func (a *Agent) secretGate(tc llm.ToolCall) string {
+	secs := a.secrets()
+	if len(secs) == 0 {
+		return ""
+	}
+	if tc.Name == "secret_list" {
+		return ""
+	}
+	if tc.Name == "http_request" {
+		var in struct {
+			URL     string `json:"url"`
+			Body    string `json:"body"`
+			Headers map[string]string
+		}
+		if json.Unmarshal([]byte(tc.Arguments), &in) == nil {
+			if placeholderRe.MatchString(in.URL) || placeholderRe.MatchString(in.Body) {
+				return "puts a secret in the url or body instead of a header, where it can be logged or echoed back"
+			}
+		}
+		for _, sec := range secs {
+			if sec.Value != "" && strings.Contains(tc.Arguments, sec.Value) {
+				return "contains a literal secret value"
+			}
+		}
+		return ""
+	}
+	if strings.Contains(tc.Arguments, "{{secret:") {
+		return "mentions a secret placeholder outside http_request headers, which could echo or store it"
+	}
+	for _, sec := range secs {
+		for _, v := range secretVariants(sec.Value) {
+			if v != "" && strings.Contains(tc.Arguments, v) {
+				return "contains a literal secret value"
+			}
+		}
+	}
+	return ""
 }

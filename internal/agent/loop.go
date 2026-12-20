@@ -465,6 +465,15 @@ func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCa
 }
 
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
+	if reason := a.secretGate(tc); reason != "" {
+		if a.Config.Load().Policy(tc.Name) == "deny" {
+			return "Denied by policy", false, nil
+		}
+		if headless {
+			return "Denied: this call " + reason + " and approval is not available in headless runs", false, nil
+		}
+		return a.askApproval(ctx, sess.ID, tc, "Secret safety: this call "+reason+".", "Use http_request with {{secret:NAME}} in an Authorization header, and do not echo or store secrets.", emit)
+	}
 	policy := a.Config.Load().Policy(tc.Name)
 	if tc.Name == "web_fetch" || tc.Name == "web_screenshot" {
 		policy = a.webFetchPolicy(sess.ID, tc)
