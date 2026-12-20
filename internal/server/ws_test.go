@@ -146,7 +146,7 @@ func TestWSSecondPromptSteersRunningTurn(t *testing.T) {
 	}
 	found := false
 	for _, m := range calls[1] {
-		if m.Content != nil && m.Content.ContentStr != nil && *m.Content.ContentStr == "change course" {
+		if m.Content != nil && m.Content.ContentStr != nil && strings.HasSuffix(*m.Content.ContentStr, "] change course") {
 			found = true
 		}
 	}

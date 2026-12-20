@@ -324,10 +324,26 @@ func (a *Agent) load(ctx context.Context, sess store.Session) (loaded, error) {
 		if err := json.Unmarshal([]byte(r.PayloadJSON), &m); err != nil {
 			return loaded{}, fmt.Errorf("message %d: %w", r.ID, err)
 		}
+		stampMessage(&m, r.CreatedAt)
 		l.ids = append(l.ids, r.ID)
 		l.msgs = append(l.msgs, m)
 	}
 	return l, nil
+}
+
+// stampMessage prefixes the text of a user or assistant message with the time it
+// was stored, so the model can see when each turn happened. It only touches the
+// copy sent to the model, never the stored message, and it leaves messages with
+// no plain text (tool calls, structured content) alone.
+func stampMessage(m *schemas.ChatMessage, at time.Time) {
+	if at.IsZero() || (m.Role != schemas.ChatMessageRoleUser && m.Role != schemas.ChatMessageRoleAssistant) {
+		return
+	}
+	if m.Content == nil || m.Content.ContentStr == nil || *m.Content.ContentStr == "" {
+		return
+	}
+	stamped := "[" + at.UTC().Format(time.RFC3339) + "] " + *m.Content.ContentStr
+	m.Content = &schemas.ChatMessageContent{ContentStr: &stamped}
 }
 
 func (a *Agent) request(ctx context.Context, sess store.Session, history []schemas.ChatMessage) []schemas.ChatMessage {

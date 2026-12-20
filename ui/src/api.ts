@@ -22,8 +22,8 @@ export type MediaConfig = {
 };
 
 export type ChatItem =
-  | { type: "user"; id?: number; text: string; attachments?: AttachmentJSON[]; steering?: boolean }
-  | { type: "assistant"; id?: number; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
+  | { type: "user"; id?: number; at?: string; text: string; attachments?: AttachmentJSON[]; steering?: boolean }
+  | { type: "assistant"; id?: number; at?: string; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
   | {
       type: "tool";
       id?: number;

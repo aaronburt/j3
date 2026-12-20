@@ -234,12 +234,12 @@ export function toChatItems(rows: MessageJSON[]): ChatItem[] {
   for (const row of rows) {
     if (row.role === "user") {
       const attachments = payloadAttachments(row.payload);
-      items.push({ type: "user", id: row.id, text: row.text, attachments });
+      items.push({ type: "user", id: row.id, at: row.created_at, text: row.text, attachments });
       continue;
     }
     if (row.role === "assistant") {
       if (row.text !== "") {
-        items.push({ type: "assistant", id: row.id, text: row.text, tokensIn: row.tokens_in, tokensOut: row.tokens_out, costUsd: row.cost_usd });
+        items.push({ type: "assistant", id: row.id, at: row.created_at, text: row.text, tokensIn: row.tokens_in, tokensOut: row.tokens_out, costUsd: row.cost_usd });
       }
       for (const call of toolCalls(row.payload)) {
         const item = { ...toolItem(call.name, call.arguments), id: row.id };

@@ -639,7 +639,7 @@ func (k *keyedLLM) StreamTurn(_ context.Context, _, _ string, msgs []schemas.Cha
 	key := ""
 	for _, m := range msgs {
 		if m.Role == schemas.ChatMessageRoleUser {
-			key = messageText(m)
+			key = unstamped(m)
 			break
 		}
 	}

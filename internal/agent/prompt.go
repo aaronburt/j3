@@ -80,7 +80,7 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	}
 
 	parts = append(parts, fmt.Sprintf(
-		"Current model: %s\nReasoning effort: %s\nCurrent time (UTC): %s\nWorking directory: %s",
+		"Current model: %s\nReasoning effort: %s\nCurrent time (UTC): %s\nWorking directory: %s\nMessages in the conversation start with a [UTC timestamp] that the system added when each one was sent. Use them to reason about elapsed time. Never write such a timestamp at the start of your own replies.",
 		modelLabel(sess.Provider, sess.Model),
 		a.reasoningEffortLabel(),
 		time.Now().UTC().Format(time.RFC3339),

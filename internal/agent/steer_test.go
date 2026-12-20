@@ -104,7 +104,7 @@ func TestSteerInterruptsStreamingTurn(t *testing.T) {
 	}
 	found := false
 	for _, m := range calls[1] {
-		if m.Role == schemas.ChatMessageRoleUser && messageText(m) == "change course" {
+		if m.Role == schemas.ChatMessageRoleUser && unstamped(m) == "change course" {
 			found = true
 		}
 	}
@@ -178,7 +178,7 @@ func TestSteerPossiblyDuringTool(t *testing.T) {
 		t.Fatalf("follow-up roles: %s", got)
 	}
 	last := calls[1][len(calls[1])-1]
-	if messageText(last) != "after tool completes" {
+	if txt := messageText(last); !strings.HasPrefix(txt, "[") || !strings.HasSuffix(txt, "Z] after tool completes") {
 		t.Fatalf("steering prompt: %q", messageText(last))
 	}
 	rows, err := a.Store.Messages(context.Background(), "s", 0)

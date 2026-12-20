@@ -953,6 +953,7 @@ mark.shielded.as-placeholder { font-family: var(--f-mono); font-size: .9em; text
 .msg .del:hover, .msg .del.confirm { color: var(--fg); background: var(--accent-soft); }
 .msg.user { flex-wrap: wrap; }
 .msg.user .user-actions { flex-basis: 100%; display: flex; justify-content: flex-end; }
+.msg.user .user-time { font: 400 11.5px var(--f-mono); color: var(--muted); opacity: .8; margin-right: 6px; }
 @media (hover: none) { .msg .del { opacity: .7; } }
 .history-entry .conv-delete { flex: none; min-width: 32px; min-height: 40px; border: 0; background: none; color: var(--muted); font-size: 12px; border-radius: 8px; opacity: 0; }
 .history-entry:hover .conv-delete, .history-entry:focus-within .conv-delete { opacity: 1; }
