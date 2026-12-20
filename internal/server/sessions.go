@@ -20,6 +20,7 @@ type sessionJSON struct {
 	Title     string    `json:"title"`
 	Provider  string    `json:"provider"`
 	Model     string    `json:"model"`
+	ParentID  string    `json:"parent_id,omitempty"`
 	TokensIn  int       `json:"tokens_in"`
 	TokensOut int       `json:"tokens_out"`
 	CostUSD   float64   `json:"cost_usd"`
@@ -54,6 +55,7 @@ func (s *Server) sessionResponse(ctx context.Context, x store.Session) (sessionJ
 		Title:     x.Title,
 		Provider:  x.Provider,
 		Model:     x.Model,
+		ParentID:  x.ParentID,
 		TokensIn:  tokensIn,
 		TokensOut: tokensOut,
 		CostUSD:   costUSD,
@@ -80,6 +82,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 			Title:     x.Title,
 			Provider:  x.Provider,
 			Model:     x.Model,
+			ParentID:  x.ParentID,
 			TokensIn:  c.TokensIn,
 			TokensOut: c.TokensOut,
 			CostUSD:   c.CostUSD,

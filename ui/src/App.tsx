@@ -69,7 +69,7 @@ function cancelPendingChats(all: Record<string, ChatItem[]>): Record<string, Cha
 function toSession(s: SessionJSON): SessionRow {
   const when = relativeTime(s.updated_at) || "now";
   const meta = s.provider ? `${when} · ${s.provider}` : when;
-  return { id: s.id, title: s.title, meta, snippet: "", provider: s.provider, model: s.model };
+  return { id: s.id, title: s.title, meta, snippet: "", parentId: s.parent_id || undefined, provider: s.provider, model: s.model };
 }
 
 function sessionIdFromHash(): string {

@@ -164,6 +164,7 @@ func TestAuditSourceMigrationOnExistingDB(t *testing.T) {
     method TEXT NOT NULL, allowed INTEGER NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL);
 INSERT INTO egress_audit (domain, method, allowed) VALUES ('old.test', 'GET', 1);
 PRAGMA user_version = 1;`); err != nil {
 		t.Fatal(err)
@@ -180,7 +181,7 @@ PRAGMA user_version = 1;`); err != nil {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 2 {
+	if version != 3 {
 		t.Fatalf("user_version %d", version)
 	}
 	if err := s.LogEgress(ctx, "browser", "new.test", "GET", false); err != nil {
@@ -256,5 +257,22 @@ func TestDeleteMessageCascadesToolResults(t *testing.T) {
 	}
 	if err := s.DeleteMessage(ctx, "a", u); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("want not found, got %v", err)
+	}
+}
+
+func TestSubagentSessionsFollowParent(t *testing.T) {
+	ctx := context.Background()
+	s, _ := open(t)
+	s.CreateSession(ctx, Session{ID: "p", Title: "P", Provider: "p", Model: "m"})
+	s.CreateSession(ctx, Session{ID: "c", Title: "[subagent] x", Provider: "p", Model: "m", ParentID: "p"})
+	got, err := s.GetSession(ctx, "c")
+	if err != nil || got.ParentID != "p" {
+		t.Fatalf("parent id = %q, %v", got.ParentID, err)
+	}
+	if err := s.DeleteSession(ctx, "p"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetSession(ctx, "c"); err == nil {
+		t.Error("subagent session survived its parent")
 	}
 }
