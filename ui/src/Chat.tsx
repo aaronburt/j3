@@ -28,6 +28,7 @@ import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
 import { SecretForm } from "./SecretForm";
+import { protectTokens, snapCaret, splitTokens } from "./secretTokens";
 import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
 import { clockTime, fullTime } from "./time";
@@ -116,6 +117,8 @@ export function Chat({
   const [draft, setDraft] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
   const [secretBar, setSecretBar] = useState(false);
+  const pendingCaret = useRef<number | null>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
   const [secretNote, setSecretNote] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -224,6 +227,10 @@ export function Chat({
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    if (pendingCaret.current !== null) {
+      el.setSelectionRange(pendingCaret.current, pendingCaret.current);
+      pendingCaret.current = null;
+    }
   }, [draft]);
 
   useEffect(() => {
@@ -450,6 +457,13 @@ export function Chat({
     }
     setDraft(name + " ");
     setSlashIndex(0);
+    inputRef.current?.focus();
+  };
+
+  const insertSecret = (name: string) => {
+    const text = (draft && !/\s$/.test(draft) ? draft + " " : draft) + secretPlaceholder(name) + " ";
+    pendingCaret.current = text.length;
+    setDraft(text);
     inputRef.current?.focus();
   };
 
@@ -745,11 +759,14 @@ export function Chat({
           <div className="slash-menu p-3" role="dialog" aria-label="Add secret">
             <SecretForm
               onCancel={() => setSecretBar(false)}
+              onPick={(name) => {
+                setSecretBar(false);
+                insertSecret(name);
+              }}
               onSaved={(name) => {
                 setSecretBar(false);
                 setSecretNote(`🔒 ${name} saved. It is hidden from the model; it sees only ${secretPlaceholder(name)}.`);
-                setDraft((d) => (d ? d + " " : "") + secretPlaceholder(name) + " ");
-                inputRef.current?.focus();
+                insertSecret(name);
               }}
             />
           </div>
@@ -996,12 +1013,39 @@ export function Chat({
                 {uploadError}
               </div>
             )}
+            <div className="rich-input">
+              <div ref={mirrorRef} className="rich-mirror" aria-hidden="true">
+                {splitTokens(draft).map((seg, i) =>
+                  seg.token ? (
+                    <span key={i} className="secret-token">
+                      {seg.text}
+                    </span>
+                  ) : (
+                    <span key={i}>{seg.text}</span>
+                  ),
+                )}
+                {"\u200b"}
+              </div>
             <textarea
               ref={inputRef}
               id="msg"
               rows={1}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onScroll={(e) => {
+                if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
+              }}
+              onSelect={(e) => {
+                const el = e.currentTarget;
+                if (el.selectionStart !== el.selectionEnd) return;
+                const snapped = snapCaret(el.value, el.selectionStart);
+                if (snapped !== el.selectionStart) el.setSelectionRange(snapped, snapped);
+              }}
+              onChange={(e) => {
+                const next = e.target.value;
+                const fixed = protectTokens(draft, next);
+                if (fixed.text !== next) pendingCaret.current = fixed.caret;
+                setDraft(fixed.text);
+              }}
               onKeyDown={(e) => {
                 if (slashMatches.length > 0) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1031,6 +1075,7 @@ export function Chat({
               placeholder={running ? "Steer the running turn, or type / for commands" : "Ask Jammy anything, / for commands, @secret to add a key"}
               aria-label="Message Jammy"
             />
+            </div>
             <div className="bar">
               <button
                 type="button"
