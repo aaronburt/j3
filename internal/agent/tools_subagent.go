@@ -115,7 +115,7 @@ func subagentRun(ctx context.Context, a *Agent, raw json.RawMessage, cwd string)
 
 func (a *Agent) runSubagent(ctx context.Context, parent store.Session, cwd, task string, steps int) string {
 	id := newSubagentID()
-	sess := store.Session{ID: id, Title: autoTitleSub(task), Provider: parent.Provider, Model: parent.Model, WorkingDir: cwd}
+	sess := store.Session{ID: id, Title: autoTitleSub(task), Provider: parent.Provider, Model: parent.Model, WorkingDir: cwd, ParentID: parent.ID}
 	if err := a.Store.CreateSession(ctx, sess); err != nil {
 		return "error: " + err.Error()
 	}

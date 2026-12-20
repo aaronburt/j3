@@ -1,6 +1,6 @@
 export type Page = "chat" | "sessions" | "brain" | "network" | "crons" | "settings";
 
-export type Session = { id: string; title: string; meta: string; snippet: string };
+export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
 
 export type ToolKind = "search" | "fetch" | "shell";
 
@@ -84,6 +84,7 @@ export type SessionJSON = {
   title: string;
   provider: string;
   model: string;
+  parent_id?: string;
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;

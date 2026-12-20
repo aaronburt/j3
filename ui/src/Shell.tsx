@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
 import { ApiError, search, type Page, type SearchHitJSON, type Session } from "./api";
 import { Icon, Jar, type IconName } from "./icons";
+import { displayTitle, groupSessions } from "./history";
 import { cx } from "./ui";
 
 type DockProps = {
@@ -77,53 +78,104 @@ type HistoryPanelProps = {
 
 export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession }: HistoryPanelProps) {
   const [confirming, setConfirming] = useState("");
+  const [filter, setFilter] = useState<"chats" | "cron">("chats");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const { chats, subagents, cron } = useMemo(() => groupSessions(sessions), [sessions]);
+  const view = filter === "cron" && cron.length > 0 ? "cron" : "chats";
+  const activeParent = sessions.find((x) => x.id === sessionId)?.parentId;
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  const row = (s: Session, extra?: { children?: Session[]; open?: boolean }) => {
+    const active = s.id === sessionId;
+    const kids = extra?.children ?? [];
+    const label = displayTitle(s);
+    return (
+      <div key={s.id} className="history-entry">
+        {kids.length > 0 && (
+          <button
+            type="button"
+            className="conv-expand"
+            aria-expanded={extra?.open}
+            aria-label={`${extra?.open ? "Hide" : "Show"} ${kids.length} subagent${kids.length === 1 ? "" : "s"} for ${label}`}
+            title={`${kids.length} subagent${kids.length === 1 ? "" : "s"}`}
+            onClick={() => toggle(s.id)}
+          >
+            <Icon name={extra?.open ? "chevron" : "chevronRight"} size={14} />
+            <span className="count">{kids.length}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => pickSession(s.id)}
+          aria-current={active ? "true" : undefined}
+          className={cx("conv", active && "active")}
+        >
+          <span className="conv-label">
+            <span className="t">{label}</span>
+          </span>
+        </button>
+        {confirming === s.id ? (
+          <button
+            type="button"
+            className="conv-delete"
+            aria-label={`Confirm delete ${label}`}
+            onClick={() => {
+              setConfirming("");
+              deleteSession(s.id);
+            }}
+            onBlur={() => setConfirming("")}
+            autoFocus
+          >
+            Delete?
+          </button>
+        ) : (
+          <button type="button" className="conv-delete" aria-label={`Delete chat ${label}`} onClick={() => setConfirming(s.id)}>
+            ✕
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <aside className="history" aria-label="Chat history">
       <div className="in">
         <div className="head">
           <h2>Your chats</h2>
-          <span className="eyebrow">{sessions.length} chats</span>
+          <span className="eyebrow">{chats.length} chats</span>
         </div>
         <SessionSearch sessions={sessions} pickSession={pickSession} />
+        {cron.length > 0 && (
+          <div className="chips" role="group" aria-label="Chat filter">
+            <button type="button" className="chip" aria-pressed={view === "chats"} onClick={() => setFilter("chats")}>
+              Chats
+            </button>
+            <button type="button" className="chip" aria-pressed={view === "cron"} onClick={() => setFilter("cron")}>
+              Cron <span className="count">{cron.length}</span>
+            </button>
+          </div>
+        )}
         <div className="convs">
-          {sessions.length === 0 && <div className="px-2 py-3 text-[13px] text-muted">No chats yet.</div>}
-          {sessions.length > 0 && <div className="eyebrow">Recent</div>}
-          {sessions.map((s) => {
-            const active = s.id === sessionId;
-            return (
-              <div key={s.id} className="history-entry">
-                <button
-                  type="button"
-                  onClick={() => pickSession(s.id)}
-                  aria-current={active ? "true" : undefined}
-                  className={cx("conv", active && "active")}
-                >
-                  <span className="conv-label">
-                    <span className="t">{s.title}</span>
-                  </span>
-                </button>
-                {confirming === s.id ? (
-                  <button
-                    type="button"
-                    className="conv-delete"
-                    aria-label={`Confirm delete ${s.title}`}
-                    onClick={() => {
-                      setConfirming("");
-                      deleteSession(s.id);
-                    }}
-                    onBlur={() => setConfirming("")}
-                    autoFocus
-                  >
-                    Delete?
-                  </button>
-                ) : (
-                  <button type="button" className="conv-delete" aria-label={`Delete chat ${s.title}`} onClick={() => setConfirming(s.id)}>
-                    ✕
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          {view === "chats" && chats.length === 0 && <div className="px-2 py-3 text-[13px] text-muted">No chats yet.</div>}
+          {view === "chats" && chats.length > 0 && <div className="eyebrow">Recent</div>}
+          {view === "chats" &&
+            chats.map((s) => {
+              const kids = subagents.get(s.id) ?? [];
+              const open = expanded.has(s.id) || activeParent === s.id;
+              return (
+                <div key={s.id} className="history-group">
+                  {row(s, { children: kids, open })}
+                  {open && kids.length > 0 && <div className="history-children">{kids.map((k) => row(k))}</div>}
+                </div>
+              );
+            })}
+          {view === "cron" && <div className="eyebrow">Cron runs</div>}
+          {view === "cron" && cron.map((s) => row(s))}
         </div>
       </div>
     </aside>

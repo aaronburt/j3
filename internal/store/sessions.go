@@ -15,6 +15,7 @@ type Session struct {
 	WorkingDir        string
 	CompactionSummary string
 	CompactedBeforeID int64
+	ParentID          string // owning chat for subagent sessions, else empty
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
@@ -38,13 +39,13 @@ type SearchHit struct {
 	Snippet   string
 }
 
-const sessionCols = `id, title, provider, model, working_dir, compaction_summary, compacted_before_id, created_at, updated_at`
+const sessionCols = `id, title, provider, model, working_dir, compaction_summary, compacted_before_id, parent_id, created_at, updated_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSession(r scanner) (Session, error) {
 	var s Session
-	err := r.Scan(&s.ID, &s.Title, &s.Provider, &s.Model, &s.WorkingDir, &s.CompactionSummary, &s.CompactedBeforeID, &s.CreatedAt, &s.UpdatedAt)
+	err := r.Scan(&s.ID, &s.Title, &s.Provider, &s.Model, &s.WorkingDir, &s.CompactionSummary, &s.CompactedBeforeID, &s.ParentID, &s.CreatedAt, &s.UpdatedAt)
 	return s, err
 }
 
@@ -53,8 +54,8 @@ func (s *Store) CreateSession(ctx context.Context, sess Session) error {
 		sess.WorkingDir = "/workspace"
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions (id, title, provider, model, working_dir) VALUES (?, ?, ?, ?, ?)`,
-		sess.ID, sess.Title, sess.Provider, sess.Model, sess.WorkingDir)
+		`INSERT INTO sessions (id, title, provider, model, working_dir, parent_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.Title, sess.Provider, sess.Model, sess.WorkingDir, sess.ParentID)
 	return err
 }
 
@@ -119,6 +120,10 @@ func (s *Store) UpdateSession(ctx context.Context, id string, title, provider, m
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
+	// Subagent sessions belong to their parent chat and go with it.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE parent_id = ?`, id); err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
 	if err != nil {
 		return err
