@@ -26,7 +26,7 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, parseGoalCommand, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
 import type { ToolVisibility } from "./Settings";
 import { Terminal } from "./Terminal";
 import { cx } from "./ui";
@@ -443,7 +443,8 @@ export function Chat({
       path: f.path,
       content_type: f.content_type,
     }));
-    const prompt = text || "Review only the file(s) attached to this message. Do not inspect or modify other workspace files unless I ask.";
+    const goalTask = attachments.length === 0 ? parseGoalCommand(text) : null;
+    const prompt = goalTask ?? (text || "Review only the file(s) attached to this message. Do not inspect or modify other workspace files unless I ask.");
     setDraft("");
     setAttachments([]);
     setUploadError("");
@@ -464,6 +465,7 @@ export function Chat({
       type: "prompt_send",
       session_id: sessionId,
       prompt,
+      ...(goalTask && !steering ? { goal: true } : {}),
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
     });
   };

@@ -402,6 +402,7 @@ type runOptions struct {
 	maxSteps    int
 	headless    bool
 	subagent    bool
+	goal        bool
 }
 
 func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Event)) error {
@@ -538,6 +539,15 @@ func (a *Agent) RunTurn(ctx context.Context, handle *TurnHandle, prompt string, 
 	return a.execute(ctx, runOptions{sessionID: handle.sessionID, prompt: prompt, attachments: attachments}, handle.run, emit)
 }
 
+// RunGoal runs a /goal turn: the agent keeps working until the job is done or
+// the configured step cap is hit, at which point the classifier may extend it.
+func (a *Agent) RunGoal(ctx context.Context, handle *TurnHandle, prompt string, attachments []Attachment, emit func(Event)) error {
+	if handle == nil || handle.owner != a || handle.run == nil {
+		return errors.New("invalid turn handle")
+	}
+	return a.execute(ctx, runOptions{sessionID: handle.sessionID, prompt: goalPrompt(prompt), attachments: attachments, goal: true}, handle.run, emit)
+}
+
 func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emit func(Event)) error {
 	sessionID := opts.sessionID
 	defer func() {
@@ -563,6 +573,10 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	}
 	if maxSteps <= 0 {
 		maxSteps = 25
+	}
+	extensions, maxExtensions, extendBy := 0, 0, 0
+	if opts.goal {
+		maxSteps, extendBy, maxExtensions = a.Config.Load().GoalLimits()
 	}
 	if err := a.persistUserInput(ctx, sessionID, opts.prompt, opts.attachments, emit); err != nil {
 		return err
@@ -592,7 +606,28 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	steerRestarts := 0
-	for step := 0; step < maxSteps; step++ {
+	for step := 0; ; step++ {
+		if step >= maxSteps {
+			if !opts.goal || extensions >= maxExtensions {
+				break
+			}
+			hist, err := a.load(ctx, sess)
+			if err != nil {
+				return err
+			}
+			ok, reason, err := a.goalExtend(ctx, sess, hist.msgs)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				emit(Event{Type: "error", SessionID: sessionID, Text: fmt.Sprintf("goal stopped after %d steps: %s", step, reason)})
+				emit(Event{Type: "turn_done", SessionID: sessionID})
+				return nil
+			}
+			extensions++
+			maxSteps += extendBy
+			emit(Event{Type: "goal_extended", SessionID: sessionID, Text: fmt.Sprintf("Goal extended by %d steps (%d/%d): %s", extendBy, extensions, maxExtensions, reason)})
+		}
 		if err := a.applySteer(ctx, sessionID, run, emit); err != nil {
 			return err
 		}

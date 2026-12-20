@@ -117,19 +117,25 @@ func (m MediaConfig) EffectiveAudioInMode() string {
 }
 
 type RuntimeConfig struct {
-	Providers           map[string]Provider `json:"providers"`
-	DefaultProvider     string              `json:"default_provider"`
-	DefaultModel        string              `json:"default_model"`
-	Fallbacks           []string            `json:"fallbacks,omitempty"`
-	MaxSteps            int                 `json:"max_steps"`
-	CustomIntroductions bool                `json:"custom_introductions,omitempty"`
-	ReasoningEffort     string              `json:"reasoning_effort,omitempty"`
-	CompactLimit        int                 `json:"compact_limit,omitempty"`
-	Media               MediaConfig         `json:"media,omitempty"`
-	ClassifierModel     string              `json:"classifier_model,omitempty"`
-	Approvals           map[string]string   `json:"approvals,omitempty"`
-	Prices              map[string]Price    `json:"prices,omitempty"`
-	MCPServers          []MCPServer         `json:"mcp_servers,omitempty"`
+	Providers       map[string]Provider `json:"providers"`
+	DefaultProvider string              `json:"default_provider"`
+	DefaultModel    string              `json:"default_model"`
+	Fallbacks       []string            `json:"fallbacks,omitempty"`
+	MaxSteps        int                 `json:"max_steps"`
+	// Goal mode (/goal): GoalSteps is the initial step cap, GoalExtendSteps how
+	// many steps the classifier may add each time the cap is hit, and
+	// GoalMaxExtensions how many times it may do so. Zero means the default.
+	GoalSteps           int               `json:"goal_steps,omitempty"`
+	GoalExtendSteps     int               `json:"goal_extend_steps,omitempty"`
+	GoalMaxExtensions   int               `json:"goal_max_extensions,omitempty"`
+	CustomIntroductions bool              `json:"custom_introductions,omitempty"`
+	ReasoningEffort     string            `json:"reasoning_effort,omitempty"`
+	CompactLimit        int               `json:"compact_limit,omitempty"`
+	Media               MediaConfig       `json:"media,omitempty"`
+	ClassifierModel     string            `json:"classifier_model,omitempty"`
+	Approvals           map[string]string `json:"approvals,omitempty"`
+	Prices              map[string]Price  `json:"prices,omitempty"`
+	MCPServers          []MCPServer       `json:"mcp_servers,omitempty"`
 	// SSHApprovals sets how ssh_exec is approved per gateway login: "ask"
 	// (always prompt) or "auto" (never prompt). A login with no entry follows
 	// the ssh_exec tool policy, which defaults to "smart" (the classifier).
@@ -261,3 +267,28 @@ func NewHolder(rc *RuntimeConfig) *Holder {
 func (h *Holder) Load() *RuntimeConfig { return h.p.Load() }
 
 func (h *Holder) Store(rc *RuntimeConfig) { h.p.Store(rc) }
+
+const (
+	DefaultGoalSteps         = 50
+	DefaultGoalExtendSteps   = 10
+	DefaultGoalMaxExtensions = 10
+)
+
+// GoalLimits returns the effective goal-mode step cap, extension size and
+// maximum number of extensions, applying defaults for unset values.
+func (rc *RuntimeConfig) GoalLimits() (steps, extend, maxExtensions int) {
+	steps, extend, maxExtensions = DefaultGoalSteps, DefaultGoalExtendSteps, DefaultGoalMaxExtensions
+	if rc == nil {
+		return
+	}
+	if rc.GoalSteps > 0 {
+		steps = rc.GoalSteps
+	}
+	if rc.GoalExtendSteps > 0 {
+		extend = rc.GoalExtendSteps
+	}
+	if rc.GoalMaxExtensions > 0 {
+		maxExtensions = rc.GoalMaxExtensions
+	}
+	return
+}

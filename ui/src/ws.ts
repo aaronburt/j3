@@ -24,6 +24,7 @@ export type ServerEvent =
   | (EventFields & { type: "user_message" })
   | (EventFields & { type: "turn_done" })
   | (EventFields & { type: "steer_applied" })
+  | (EventFields & { type: "goal_extended" })
   | (EventFields & { type: "error" })
   | (EventFields & { type: "session_updated" })
   | (EventFields & { type: "messages_deleted" })
@@ -34,7 +35,7 @@ export type ServerEvent =
   | (EventFields & { type: "pty_exit" });
 
 export type ClientMessage =
-  | { type: "prompt_send"; session_id: string; prompt: string; attachments?: AttachmentJSON[] }
+  | { type: "prompt_send"; session_id: string; prompt: string; goal?: boolean; attachments?: AttachmentJSON[] }
   | { type: "turn_cancel"; session_id?: string }
   | { type: "session_watch"; session_id: string }
   | { type: "approval_reply"; tool_call_id: string; approve: boolean }
@@ -55,6 +56,7 @@ const eventTypes = new Set<string>([
   "user_message",
   "turn_done",
   "steer_applied",
+  "goal_extended",
   "error",
   "session_updated",
   "egress_blocked",

@@ -231,6 +231,8 @@ CREATE TABLE settings (
 - **UI (no component libraries):** Chat & sessions (streaming Markdown, collapsible tool cards, inline Approve/Deny, cost pill, Stop, FTS search); Brain (SOUL/MEMORY with 8 KB meter/skills); Network (allowlist editor, audit feed, 1-click allow); Settings & Crons; optional xterm drawer on `/pty/main`.
 - **Android app (`android/`):** a branded build of the separate `aaronburt/universal-webview` WebView shell, which loads this same SPA and uses the same session cookie. Only Jammy's `app-config.json` and icons live here; app-specific config never goes into the shell repo. `.github/workflows/android.yml` builds the APK. No server-side code or API differs for the app.
 
+**Goal mode (`/goal <task>`):** typing `/goal` in the chat sends `prompt_send` with `goal: true`. The loop runs like a normal turn but with the goal step cap instead of `max_steps`, and ends when the model replies without tool calls. When the cap is hit, the classifier (same model choice as tool approvals) judges recent progress and answers `continue` or `stop` (any failure or unclear answer stops). `continue` adds `goal_extend_steps` and emits `goal_extended`; at most `goal_max_extensions` extensions are granted. All three limits are settings (`goal_steps` 50, `goal_extend_steps` 10, `goal_max_extensions` 10 by default; Settings → /goal limits), never hardcoded.
+
 ### 8. Containers (`docker/`, `docker-compose.yml`)
 - `Dockerfile.core`: `node:22-alpine` → `golang:1.27-bookworm` → distroless static; `ui/dist` embedded.
 - `Dockerfile.workspace`: `golang:1.27-bookworm` (execd) → `ubuntu:26.04` + `ca-certificates curl git ripgrep fd-find jq python3 python3-venv build-essential`.

@@ -53,6 +53,7 @@ type clientMessage struct {
 	Type        string             `json:"type"`
 	SessionID   string             `json:"session_id"`
 	Prompt      string             `json:"prompt"`
+	Goal        bool               `json:"goal,omitempty"`
 	Attachments []agent.Attachment `json:"attachments,omitempty"`
 	ToolCallID  string             `json:"tool_call_id"`
 	Approve     bool               `json:"approve"`
@@ -259,7 +260,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				close(active.done)
 				turnsMu.Unlock()
 			}()
-			err := s.Agent.RunTurn(turnCtx, handle, m.Prompt, m.Attachments, emit)
+			var err error
+			if m.Goal {
+				err = s.Agent.RunGoal(turnCtx, handle, m.Prompt, m.Attachments, emit)
+			} else {
+				err = s.Agent.RunTurn(turnCtx, handle, m.Prompt, m.Attachments, emit)
+			}
 			switch {
 			case errors.Is(err, context.Canceled) || turnCtx.Err() != nil:
 				emit(agent.Event{Type: "turn_done", SessionID: m.SessionID, Text: "cancelled"})
