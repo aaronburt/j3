@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageJSON } from "./api";
-import { applyToolOutput, matchSlashCommands, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
+import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseHosts, secretPlaceholder, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
 
 function row(partial: Partial<MessageJSON>): MessageJSON {
   return { id: 0, role: "user", text: "", payload: null, tokens_in: 0, tokens_out: 0, cost_usd: 0, created_at: "", ...partial };
@@ -121,5 +121,19 @@ describe("matchSlashCommands", () => {
     expect(matchSlashCommands("/goal do it")).toEqual([]);
     expect(matchSlashCommands("hello /go")).toEqual([]);
     expect(matchSlashCommands("/x")).toEqual([]);
+  });
+});
+
+describe("@secret command", () => {
+  it("suggests @secret for a lone mention", () => {
+    expect(matchMentionCommands("@").map((c) => c.name)).toEqual(["@secret"]);
+    expect(matchMentionCommands("@sec").map((c) => c.name)).toEqual(["@secret"]);
+    expect(matchMentionCommands("@secret").map((c) => c.name)).toEqual(["@secret"]);
+    expect(matchMentionCommands("hi @sec")).toEqual([]);
+    expect(matchMentionCommands("@x")).toEqual([]);
+  });
+  it("parses hosts and builds placeholders", () => {
+    expect(parseHosts("API.example.com, *.x.io  api.example.com")).toEqual(["api.example.com", "*.x.io"]);
+    expect(secretPlaceholder("KEY")).toBe("{{secret:KEY}}");
   });
 });

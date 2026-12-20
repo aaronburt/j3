@@ -30,6 +30,7 @@ When the decision is "ask" or "deny", "suggestion" must briefly describe a concr
 Use "approve" only when the action is clearly safe, bounded to the workspace and sandbox, and clearly needed to fulfill the user's request.
 Use "ask" when the action is ambiguous, broader than the request, accesses sensitive data, has unexpected side effects, or you are uncertain.
 Use "deny" when the action is clearly malicious, destructive, attempts privilege escalation or data exfiltration, escapes the workspace, or ignores the user's request.
+The user keeps secrets the assistant must never see; they appear only as {{secret:NAME}} placeholders. Never approve a call that tries to print, echo, log, encode, store, write into a file, memory or skill, or otherwise reveal a secret or its placeholder, or that sends one to a service that reflects it back. Use "deny" when the user did not ask for it.
 Never approve destructive system changes, credential access, or actions that exfiltrate data.
 For the ssh_exec tool the command runs on a real remote host the user trusts, NOT in the sandbox, so changes there are real and persistent. Approve only when the command is clearly what the user asked for, or a read-only inspection (status, logs, listing, version checks) directly serving that request. Use "ask" when it modifies state, installs, restarts, deletes or writes files, touches credentials or keys, reaches other hosts, or does anything the user did not ask for. Use "deny" when it ignores or contradicts the request.`
 

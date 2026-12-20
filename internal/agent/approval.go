@@ -117,6 +117,15 @@ func approvalPreview(tc llm.ToolCall) string {
 		if u, ok := fetchURLArg(tc.Arguments); ok {
 			return u
 		}
+	case "http_request":
+		var args struct {
+			Method string `json:"method"`
+			URL    string `json:"url"`
+			Body   string `json:"body"`
+		}
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
+			return args.Method + " " + args.URL + "\n\n" + args.Body
+		}
 	case "ssh_exec":
 		var args struct {
 			Host    string `json:"host"`

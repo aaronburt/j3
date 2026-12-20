@@ -38,6 +38,9 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	parts = append(parts, untrustedMediaNotice)
 	parts = append(parts, untrustedMCPNotice)
 	parts = append(parts, untrustedSSHNotice)
+	if len(a.secrets()) > 0 {
+		parts = append(parts, secretNotice)
+	}
 	parts = append(parts, scopeNotice)
 
 	var memory string

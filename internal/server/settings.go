@@ -221,6 +221,12 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 	for k, v := range rc.Prices {
 		out.Prices[k] = v
 	}
+	if rc.Secrets != nil {
+		out.Secrets = make(map[string]config.Secret, len(rc.Secrets))
+		for k, v := range rc.Secrets {
+			out.Secrets[k] = config.Secret{Value: v.Value, Hosts: append([]string(nil), v.Hosts...)}
+		}
+	}
 	if rc.SSHApprovals != nil {
 		out.SSHApprovals = make(map[string]string, len(rc.SSHApprovals))
 		for k, v := range rc.SSHApprovals {

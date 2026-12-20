@@ -299,10 +299,11 @@ func (a *Agent) RunTool(ctx context.Context, name, arguments, cwd string) string
 		return "error: unknown tool " + name
 	}
 	out, err := t.run(ctx, a, json.RawMessage(arguments), cwd)
+	secs := a.secrets()
 	if err != nil {
-		return "error: " + err.Error()
+		return "error: " + redactSecrets(secs, err.Error())
 	}
-	return out
+	return redactSecrets(secs, out)
 }
 
 func shellExec(ctx context.Context, a *Agent, raw json.RawMessage, cwd string) (string, error) {
