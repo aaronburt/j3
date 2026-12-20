@@ -8,6 +8,7 @@ import (
 
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
+	"github.com/maximhq/bifrost/core/schemas"
 )
 
 func TestSmartPolicyAccepted(t *testing.T) {
@@ -331,5 +332,61 @@ func TestClassifierDenySuggestionReachesModel(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("suggestion did not reach the main model's next turn")
+	}
+}
+
+// reasoningRecorder wraps scriptedLLM, records the reasoning effort of each
+// call and reports whether the model supports reasoning.
+type reasoningRecorder struct {
+	*scriptedLLM
+	supports bool
+	efforts  []string
+}
+
+func (r *reasoningRecorder) StreamTurnWithReasoning(ctx context.Context, provider, model, reasoning string, msgs []schemas.ChatMessage, tools []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
+	r.efforts = append(r.efforts, reasoning)
+	return r.scriptedLLM.StreamTurn(ctx, provider, model, msgs, tools, onDelta)
+}
+
+func (r *reasoningRecorder) ModelSupportsReasoning(context.Context, string, string) bool {
+	return r.supports
+}
+
+func TestClassifierReasoningSetting(t *testing.T) {
+	run := func(t *testing.T, setting string, supports bool) []string {
+		t.Helper()
+		rec := &reasoningRecorder{supports: supports, scriptedLLM: &scriptedLLM{turns: []llm.Turn{
+			toolTurn("c1", "shell_exec", `{"command":"python3 script.py"}`),
+			{Text: `{"decision":"approve","reason":"ok"}`},
+			{Text: "done"},
+		}}}
+		rc := &config.RuntimeConfig{
+			MaxSteps:            5,
+			Approvals:           map[string]string{"shell_exec": "smart"},
+			ClassifierReasoning: setting,
+			Providers:           map[string]config.Provider{},
+		}
+		a, _ := approvalAgent(t, rec, rc)
+		if err := a.Run(context.Background(), "s", "run python3 script.py", func(Event) {}); err != nil {
+			t.Fatal(err)
+		}
+		return rec.efforts
+	}
+	for _, tc := range []struct {
+		setting  string
+		supports bool
+		want     []string
+	}{
+		{"high", true, []string{"high"}},
+		{"low", true, []string{"low"}},
+		{"off", true, []string{"none"}},
+		{"auto", true, nil},
+		{"", true, nil},
+		{"high", false, nil},
+		{"off", false, nil},
+	} {
+		if got := run(t, tc.setting, tc.supports); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("setting %q supports=%v: classifier efforts %v, want %v", tc.setting, tc.supports, got, tc.want)
+		}
 	}
 }

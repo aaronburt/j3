@@ -39,6 +39,7 @@ type settingsJSON struct {
 	CompactLimit        int                `json:"compact_limit"`
 	Media               config.MediaConfig `json:"media"`
 	ClassifierModel     string             `json:"classifier_model"`
+	ClassifierReasoning string             `json:"classifier_reasoning"`
 	Approvals           map[string]string  `json:"approvals"`
 	Providers           []providerJSON     `json:"providers"`
 }
@@ -56,6 +57,7 @@ type settingsUpdate struct {
 	CompactLimit        *int                `json:"compact_limit"`
 	Media               *config.MediaConfig `json:"media"`
 	ClassifierModel     *string             `json:"classifier_model"`
+	ClassifierReasoning *string             `json:"classifier_reasoning"`
 	Approvals           *map[string]string  `json:"approvals"`
 }
 
@@ -99,6 +101,17 @@ func validReasoningEffort(raw string) (string, bool) {
 	}
 }
 
+func validClassifierReasoning(raw string) (string, bool) {
+	switch v := strings.TrimSpace(raw); v {
+	case "", "auto":
+		return "auto", true
+	case "off", "low", "medium", "high":
+		return v, true
+	default:
+		return "", false
+	}
+}
+
 func validAudioInMode(raw string) (string, bool) {
 	switch v := strings.TrimSpace(raw); v {
 	case "", "transcription":
@@ -131,6 +144,10 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 	reasoningEffort := "auto"
 	if v, ok := validReasoningEffort(rc.ReasoningEffort); ok {
 		reasoningEffort = v
+	}
+	classifierReasoning := "auto"
+	if v, ok := validClassifierReasoning(rc.ClassifierReasoning); ok {
+		classifierReasoning = v
 	}
 	media := rc.Media
 	media.AudioInMode = media.EffectiveAudioInMode()
@@ -167,6 +184,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		CompactLimit:        rc.CompactLimit,
 		Media:               media,
 		ClassifierModel:     rc.ClassifierModel,
+		ClassifierReasoning: classifierReasoning,
 		Approvals:           approvals,
 		Providers:           providers,
 	}
@@ -187,6 +205,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		CompactLimit:        rc.CompactLimit,
 		Media:               rc.Media,
 		ClassifierModel:     rc.ClassifierModel,
+		ClassifierReasoning: rc.ClassifierReasoning,
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
@@ -309,6 +328,13 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			AudioOut:      audioOut,
 			AudioOutVoice: voice,
 		}
+	}
+	if req.ClassifierReasoning != nil {
+		v, ok := validClassifierReasoning(*req.ClassifierReasoning)
+		if !ok {
+			return fmt.Errorf("invalid classifier reasoning %q", strings.TrimSpace(*req.ClassifierReasoning))
+		}
+		rc.ClassifierReasoning = v
 	}
 	if req.ClassifierModel != nil {
 		v, err := validateMediaModel(rc, "classifier_model", *req.ClassifierModel)

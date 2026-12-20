@@ -62,7 +62,7 @@ func (a *Agent) goalExtend(ctx context.Context, sess store.Session, history []sc
 	provider, model := a.classifierModel(sess)
 	cctx, cancel := context.WithTimeout(ctx, goalClassifierTimeout)
 	defer cancel()
-	turn, err := a.LLM.StreamTurn(cctx, provider, model, msgs, nil, func(string) {})
+	turn, err := streamTurn(cctx, a.LLM, provider, model, a.classifierReasoning(cctx, provider, model), msgs, nil, func(string) {})
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, "", ctx.Err()

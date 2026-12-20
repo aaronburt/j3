@@ -125,14 +125,18 @@ type RuntimeConfig struct {
 	// Goal mode (/goal): GoalSteps is the initial step cap, GoalExtendSteps how
 	// many steps the classifier may add each time the cap is hit, and
 	// GoalMaxExtensions how many times it may do so. Zero means the default.
-	GoalSteps           int               `json:"goal_steps,omitempty"`
-	GoalExtendSteps     int               `json:"goal_extend_steps,omitempty"`
-	GoalMaxExtensions   int               `json:"goal_max_extensions,omitempty"`
-	CustomIntroductions bool              `json:"custom_introductions,omitempty"`
-	ReasoningEffort     string            `json:"reasoning_effort,omitempty"`
-	CompactLimit        int               `json:"compact_limit,omitempty"`
-	Media               MediaConfig       `json:"media,omitempty"`
-	ClassifierModel     string            `json:"classifier_model,omitempty"`
+	GoalSteps           int         `json:"goal_steps,omitempty"`
+	GoalExtendSteps     int         `json:"goal_extend_steps,omitempty"`
+	GoalMaxExtensions   int         `json:"goal_max_extensions,omitempty"`
+	CustomIntroductions bool        `json:"custom_introductions,omitempty"`
+	ReasoningEffort     string      `json:"reasoning_effort,omitempty"`
+	CompactLimit        int         `json:"compact_limit,omitempty"`
+	Media               MediaConfig `json:"media,omitempty"`
+	ClassifierModel     string      `json:"classifier_model,omitempty"`
+	// ClassifierReasoning is the reasoning level for classifier calls: "" or
+	// "auto" (provider default), "off", "low", "medium" or "high". Ignored for
+	// models that do not support reasoning.
+	ClassifierReasoning string            `json:"classifier_reasoning,omitempty"`
 	Approvals           map[string]string `json:"approvals,omitempty"`
 	Prices              map[string]Price  `json:"prices,omitempty"`
 	MCPServers          []MCPServer       `json:"mcp_servers,omitempty"`

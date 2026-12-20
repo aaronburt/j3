@@ -358,6 +358,21 @@ func (c *Client) lookupCachedContextLimit(provider, model string) (int, bool) {
 	return 0, false
 }
 
+// ModelSupportsReasoning reports whether the provider's model list says the
+// model supports reasoning. Unknown models and lookup failures report false.
+func (c *Client) ModelSupportsReasoning(ctx context.Context, provider, model string) bool {
+	models, err := c.ListProviderModels(ctx, provider, false)
+	if err != nil {
+		return false
+	}
+	for _, m := range models {
+		if modelNameMatches(m.ID, model) {
+			return m.SupportsReasoning
+		}
+	}
+	return false
+}
+
 func (c *Client) ListProviderModels(ctx context.Context, provider string, refresh bool) ([]ProviderModel, error) {
 	provider = strings.TrimSpace(provider)
 	if provider == "" {

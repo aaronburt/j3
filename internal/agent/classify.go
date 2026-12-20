@@ -275,6 +275,38 @@ func (a *Agent) classifierModel(sess store.Session) (string, string) {
 	return sess.Provider, sess.Model
 }
 
+type reasoningSupportLLM interface {
+	ModelSupportsReasoning(ctx context.Context, provider, model string) bool
+}
+
+// classifierReasoning maps the classifier_reasoning setting to the effort sent
+// with a classifier call. It returns "" (provider default) when the setting is
+// auto, or when the model is not known to support reasoning, so the setting is
+// ignored rather than rejected by such models. "off" becomes "none".
+func (a *Agent) classifierReasoning(ctx context.Context, provider, model string) string {
+	if a.Config == nil {
+		return ""
+	}
+	rc := a.Config.Load()
+	if rc == nil {
+		return ""
+	}
+	var effort string
+	switch v := strings.TrimSpace(rc.ClassifierReasoning); v {
+	case "off":
+		effort = "none"
+	case "low", "medium", "high":
+		effort = v
+	default:
+		return ""
+	}
+	rs, ok := a.LLM.(reasoningSupportLLM)
+	if !ok || !rs.ModelSupportsReasoning(ctx, provider, model) {
+		return ""
+	}
+	return effort
+}
+
 func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall) (string, string, string, error) {
 	if a.LLM == nil || sess.Provider == "" || sess.Model == "" {
 		return "ask", "classifier unavailable", "", nil
@@ -300,7 +332,7 @@ func (a *Agent) modelClassify(ctx context.Context, sess store.Session, history [
 	provider, model := a.classifierModel(sess)
 	cctx, cancel := context.WithTimeout(ctx, classifierTimeout)
 	defer cancel()
-	turn, err := a.LLM.StreamTurn(cctx, provider, model, msgs, nil, func(string) {})
+	turn, err := streamTurn(cctx, a.LLM, provider, model, a.classifierReasoning(cctx, provider, model), msgs, nil, func(string) {})
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", "", ctx.Err()
