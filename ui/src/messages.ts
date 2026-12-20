@@ -260,3 +260,11 @@ export function toChatItems(rows: MessageJSON[]): ChatItem[] {
 
   return items;
 }
+
+/** Parses a "/goal <task>" message; returns the task, or null when it is not one. */
+export function parseGoalCommand(text: string): string | null {
+  const m = /^\/goal(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!m) return null;
+  const task = (m[1] ?? "").trim();
+  return task === "" ? null : task;
+}

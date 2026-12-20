@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageJSON } from "./api";
-import { applyToolOutput, outputOk, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
+import { applyToolOutput, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
 
 function row(partial: Partial<MessageJSON>): MessageJSON {
   return { id: 0, role: "user", text: "", payload: null, tokens_in: 0, tokens_out: 0, cost_usd: 0, created_at: "", ...partial };
@@ -98,5 +98,15 @@ describe("toChatItems", () => {
   it("ignores tool results with no matching call", () => {
     const items = toChatItems([row({ role: "tool", tool_call_id: "missing", text: "orphan" })]);
     expect(items).toEqual([]);
+  });
+});
+
+describe("parseGoalCommand", () => {
+  it("extracts the task from /goal", () => {
+    expect(parseGoalCommand("/goal build a todo app")).toBe("build a todo app");
+    expect(parseGoalCommand("  /GOAL x\ny ")).toBe("x\ny");
+    expect(parseGoalCommand("/goal")).toBeNull();
+    expect(parseGoalCommand("/goals nope")).toBeNull();
+    expect(parseGoalCommand("hello /goal x")).toBeNull();
   });
 });

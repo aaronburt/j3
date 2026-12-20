@@ -31,6 +31,9 @@ type settingsJSON struct {
 	DefaultModel        string             `json:"default_model"`
 	Fallbacks           []string           `json:"fallbacks"`
 	MaxSteps            int                `json:"max_steps"`
+	GoalSteps           int                `json:"goal_steps"`
+	GoalExtendSteps     int                `json:"goal_extend_steps"`
+	GoalMaxExtensions   int                `json:"goal_max_extensions"`
 	CustomIntroductions bool               `json:"custom_introductions"`
 	ReasoningEffort     string             `json:"reasoning_effort"`
 	CompactLimit        int                `json:"compact_limit"`
@@ -45,6 +48,9 @@ type settingsUpdate struct {
 	DefaultModel        *string             `json:"default_model"`
 	Fallbacks           *[]string           `json:"fallbacks"`
 	MaxSteps            *int                `json:"max_steps"`
+	GoalSteps           *int                `json:"goal_steps"`
+	GoalExtendSteps     *int                `json:"goal_extend_steps"`
+	GoalMaxExtensions   *int                `json:"goal_max_extensions"`
 	CustomIntroductions *bool               `json:"custom_introductions"`
 	ReasoningEffort     *string             `json:"reasoning_effort"`
 	CompactLimit        *int                `json:"compact_limit"`
@@ -147,11 +153,15 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 			Models:     append([]string{}, p.Models...),
 		})
 	}
+	goalSteps, goalExtend, goalMaxExt := rc.GoalLimits()
 	return settingsJSON{
 		DefaultProvider:     rc.DefaultProvider,
 		DefaultModel:        rc.DefaultModel,
 		Fallbacks:           fallbacks,
 		MaxSteps:            rc.MaxSteps,
+		GoalSteps:           goalSteps,
+		GoalExtendSteps:     goalExtend,
+		GoalMaxExtensions:   goalMaxExt,
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     reasoningEffort,
 		CompactLimit:        rc.CompactLimit,
@@ -169,6 +179,9 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		DefaultModel:        rc.DefaultModel,
 		Fallbacks:           append([]string(nil), rc.Fallbacks...),
 		MaxSteps:            rc.MaxSteps,
+		GoalSteps:           rc.GoalSteps,
+		GoalExtendSteps:     rc.GoalExtendSteps,
+		GoalMaxExtensions:   rc.GoalMaxExtensions,
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     rc.ReasoningEffort,
 		CompactLimit:        rc.CompactLimit,
@@ -227,6 +240,24 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			return errors.New("max_steps must be between 1 and 100")
 		}
 		rc.MaxSteps = *req.MaxSteps
+	}
+	for _, g := range []struct {
+		name string
+		in   *int
+		out  *int
+		max  int
+	}{
+		{"goal_steps", req.GoalSteps, &rc.GoalSteps, 1000},
+		{"goal_extend_steps", req.GoalExtendSteps, &rc.GoalExtendSteps, 200},
+		{"goal_max_extensions", req.GoalMaxExtensions, &rc.GoalMaxExtensions, 100},
+	} {
+		if g.in == nil {
+			continue
+		}
+		if *g.in < 1 || *g.in > g.max {
+			return fmt.Errorf("%s must be between 1 and %d", g.name, g.max)
+		}
+		*g.out = *g.in
 	}
 	if req.CustomIntroductions != nil {
 		rc.CustomIntroductions = *req.CustomIntroductions

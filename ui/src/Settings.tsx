@@ -320,6 +320,21 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
     );
   };
 
+  const saveGoalLimit = (
+    key: "goal_steps" | "goal_extend_steps" | "goal_max_extensions",
+    raw: string,
+    max: number,
+    label: string,
+  ) => {
+    const value = Number(raw.trim());
+    if (!Number.isInteger(value) || value < 1 || value > max) {
+      setError(`${label} must be between 1 and ${max}.`);
+      return;
+    }
+    if (value === settings[key]) return;
+    void mutate(() => putSettings({ [key]: value }));
+  };
+
   const saveClassifier = () => {
     const value = classifierDraft.trim();
     if (value === (settings.classifier_model ?? "")) return;
@@ -622,6 +637,31 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           />
           <div className="text-xs text-muted">
             Context window comes from the selected provider/model. Leave empty for 75% of it, or set a lower token limit. Values above the model window are capped.
+          </div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-muted">/goal limits</div>
+          {(
+            [
+              ["goal_steps", "Initial step cap", 1000],
+              ["goal_extend_steps", "Steps added per extension", 200],
+              ["goal_max_extensions", "Maximum extensions", 100],
+            ] as const
+          ).map(([key, label, max]) => (
+            <label key={key} className="flex items-center justify-between gap-3 text-sm">
+              {label}
+              <input
+                type="number"
+                min={1}
+                max={max}
+                defaultValue={settings[key]}
+                key={`${key}-${settings[key]}`}
+                onBlur={(e) => saveGoalLimit(key, e.target.value, max, label)}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                className={cx(inputClass, "w-28 font-mono")}
+              />
+            </label>
+          ))}
+          <div className="text-xs text-muted">
+            A /goal run keeps working until the job is done. When it hits the step cap, the classifier decides whether to add more steps, up to the maximum number of extensions.
           </div>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order

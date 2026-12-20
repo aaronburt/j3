@@ -123,6 +123,9 @@ export type SettingsJSON = {
   default_model: string;
   fallbacks: string[];
   max_steps: number;
+  goal_steps: number;
+  goal_extend_steps: number;
+  goal_max_extensions: number;
   custom_introductions: boolean;
   reasoning_effort: string;
   compact_limit: number;
@@ -137,6 +140,9 @@ export type SettingsUpdate = {
   default_model?: string;
   fallbacks?: string[];
   max_steps?: number;
+  goal_steps?: number;
+  goal_extend_steps?: number;
+  goal_max_extensions?: number;
   custom_introductions?: boolean;
   reasoning_effort?: string;
   compact_limit?: number;
