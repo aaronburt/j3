@@ -813,6 +813,8 @@ button {
   display: flex;
   flex-direction: column;
   margin-bottom: -4px;
+  margin-inline: auto;
+  max-width: 760px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--bg);
@@ -832,4 +834,55 @@ button {
 .slash-item.active,
 .slash-item:hover {
   background: var(--glass);
+}
+
+.slash-menu form {
+  min-width: 0;
+}
+
+.secret-chip {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.secret-chip:hover {
+  border-color: var(--accent);
+}
+
+/* The textarea's text is drawn by .rich-mirror so {{secret:NAME}} can be highlighted as one block. */
+.rich-input {
+  position: relative;
+  min-width: 0;
+}
+
+.rich-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 6px 0 2px;
+  line-height: 1.5;
+  font-size: 15.5px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--fg);
+  pointer-events: none;
+}
+
+.rich-input textarea {
+  position: relative;
+  color: transparent;
+  caret-color: var(--fg);
+}
+
+.secret-token {
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--accent) 45%, transparent);
+}
+
+@media (max-width: 639px) {
+  .rich-mirror {
+    font-size: 16px;
+  }
 }
