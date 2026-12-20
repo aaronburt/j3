@@ -60,16 +60,17 @@ func (a *Agent) goalExtend(ctx context.Context, sess store.Session, history []sc
 		textMessage(schemas.ChatMessageRoleUser, string(payload)),
 	}
 	provider, model := a.classifierModel(sess)
-	cctx, cancel := context.WithTimeout(ctx, goalClassifierTimeout)
-	defer cancel()
-	turn, err := streamTurn(cctx, a.LLM, provider, model, a.classifierReasoning(cctx, provider, model), msgs, nil, func(string) {})
+	text, ok, err := a.classifierCall(ctx, "goal", provider, model, goalClassifierTimeout, msgs, func(s string) bool {
+		d, _ := parseGoalReply(s)
+		return d != ""
+	})
 	if err != nil {
-		if ctx.Err() != nil {
-			return false, "", ctx.Err()
-		}
+		return false, "", err
+	}
+	if !ok {
 		return false, "classifier unavailable", nil
 	}
-	decision, reason := parseGoalReply(turn.Text)
+	decision, reason := parseGoalReply(text)
 	if reason == "" {
 		reason = "no reason given"
 	}

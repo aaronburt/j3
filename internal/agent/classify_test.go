@@ -148,6 +148,7 @@ func TestSmartClassifierFailureFallsBackToAskHeadless(t *testing.T) {
 	script := &scriptedLLM{turns: []llm.Turn{
 		toolTurn("c1", "shell_exec", `{"command":"python3 script.py"}`),
 		{Text: "not json"},
+		{Text: "still not json"},
 		{Text: "done"},
 	}}
 	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
@@ -388,5 +389,22 @@ func TestClassifierReasoningSetting(t *testing.T) {
 		if got := run(t, tc.setting, tc.supports); strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Fatalf("setting %q supports=%v: classifier efforts %v, want %v", tc.setting, tc.supports, got, tc.want)
 		}
+	}
+}
+
+func TestSmartClassifierRetriesUnparseableReply(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{
+		toolTurn("c1", "shell_exec", `{"command":"python3 script.py"}`),
+		{Text: ""},
+		{Text: `{"decision":"approve","reason":"ok"}`},
+		{Text: "done"},
+	}}
+	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	a, ws := approvalAgent(t, script, rc)
+	if err := a.RunHeadless(context.Background(), "s", "run", 5, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.ran) != 1 {
+		t.Fatalf("command should run after the classifier's second attempt: %v", ws.ran)
 	}
 }
