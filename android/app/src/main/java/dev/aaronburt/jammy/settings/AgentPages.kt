@@ -65,6 +65,7 @@ private fun Limit(model: SettingsModel, title: String, field: String, value: Int
 private val fixedTools = listOf(
     "shell_exec" to "auto", "file_write" to "auto", "file_patch" to "auto", "memory_append" to "ask",
     "memory_replace" to "ask", "skill_save" to "ask", "web_fetch" to "ask", "web_screenshot" to "ask",
+    "browser_open" to "ask", "browser_click" to "ask", "browser_fill" to "ask",
     "attach_file" to "auto", "vision_analyze" to "auto", "ocr_extract" to "auto", "audio_transcribe" to "auto",
     "audio_speak" to "auto", "mcp_list_resources" to "auto", "mcp_read_resource" to "auto", "ssh_exec" to "smart",
     "http_request" to "ask", "app_save" to "auto", "goal_create" to "ask", "goal_update" to "ask",

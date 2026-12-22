@@ -5,10 +5,10 @@ server through its [API](../docs/API.md).
 
 | In the app | Opens in your browser |
 | --- | --- |
-| Chats with streaming replies, tool output, files and `/goal` | Models and settings |
-| Approvals, in a chat or from the inbox | The terminal |
-| Scheduled jobs | Goals, activity and pinned apps |
-| Settings: models, media, approvals, `/goal` limits | |
+| Chats with streaming replies, tool output, files and `/goal` | The terminal |
+| Approvals, in a chat or from the inbox | Goals, activity and pinned apps |
+| Scheduled jobs | |
+| Settings: models, media, approvals and `/goal` limits | |
 | Memory, soul and skills | |
 | Network, MCP, SSH, secrets, notifications and time zone | |
 
@@ -48,8 +48,9 @@ approval to "ask" first.
 
 - `android.yml` tests, lints and builds on any change under `android/`.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
-  an Android 15 emulator and walks through sign-in, the tabs, a settings page, a new chat and a
-  restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
+  an Android 15 emulator and walks through sign-in, the tabs, a settings page and form, a new
+  chat and a restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e`
+  artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.
