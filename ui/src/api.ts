@@ -573,3 +573,35 @@ export async function deleteSecret(name: string): Promise<SecretJSON[]> {
   const data = await request<{ secrets: SecretJSON[] | null }>("DELETE", `/api/secrets/${encodeURIComponent(name)}`);
   return data.secrets ?? [];
 }
+
+export type ApprovalJSON = {
+  id: string;
+  session_id: string;
+  title: string;
+  tool: string;
+  preview: string;
+  reason?: string;
+  created_at: string;
+};
+
+export async function listApprovals(): Promise<ApprovalJSON[]> {
+  return request<ApprovalJSON[]>("GET", "/api/approvals");
+}
+
+export async function replyApproval(id: string, approve: boolean): Promise<void> {
+  await request<void>("POST", `/api/approvals/${encodeURIComponent(id)}`, { approve });
+}
+
+export type NotificationsJSON = { url: string; has_token: boolean; public_url: string };
+
+export async function getNotifications(): Promise<NotificationsJSON> {
+  return request<NotificationsJSON>("GET", "/api/notifications");
+}
+
+export async function putNotifications(body: { url: string; token?: string; public_url: string }): Promise<NotificationsJSON> {
+  return request<NotificationsJSON>("PUT", "/api/notifications", body);
+}
+
+export async function testNotification(): Promise<void> {
+  await request<void>("POST", "/api/notifications/test");
+}

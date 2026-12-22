@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ApiError, createCron, deleteCron, runCron, updateCron, type CronJSON } from "./api";
+import { ApiError, createCron, deleteCron, replyApproval, runCron, updateCron, type ApprovalJSON, type CronJSON } from "./api";
 import { relativeTime } from "./time";
 import { Card, IconButton, Row, Toggle, cx, inputClass } from "./ui";
 
@@ -7,9 +7,11 @@ type Props = {
   crons: CronJSON[];
   refresh: () => void;
   onOpen: (sessionId: string) => void;
+  approvals: ApprovalJSON[];
+  refreshApprovals: () => void;
 };
 
-export function Crons({ crons, refresh, onOpen }: Props) {
+export function Crons({ crons, refresh, onOpen, approvals, refreshApprovals }: Props) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [schedule, setSchedule] = useState("");
@@ -41,6 +43,13 @@ export function Crons({ crons, refresh, onOpen }: Props) {
   const run = (c: CronJSON) => {
     setError("");
     runCron(c.id).then(() => {}, (err: unknown) => fail(err, "Could not start job."));
+  };
+
+  const decide = (a: ApprovalJSON, approve: boolean) => {
+    setError("");
+    replyApproval(a.id, approve)
+      .catch((err: unknown) => fail(err, "Could not answer the request."))
+      .finally(refreshApprovals);
   };
 
   const closeForm = () => {
@@ -78,7 +87,7 @@ export function Crons({ crons, refresh, onOpen }: Props) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3 sm:p-4 md:p-6">
       <div className="flex items-start gap-3">
-        <div className="text-muted">Headless runs. Tools set to ask are denied automatically so a job never hangs.</div>
+        <div className="text-muted">Jobs run without you. One that needs approval waits here for up to 24 hours. You can also ask in any chat, for example "check this every morning".</div>
         <IconButton
           icon="plus"
           label={open ? "Close new job form" : "New job"}
@@ -91,6 +100,33 @@ export function Crons({ crons, refresh, onOpen }: Props) {
         />
       </div>
       {error && <div className="text-sm font-semibold text-err">{error}</div>}
+      {approvals.length > 0 && (
+        <Card>
+          <div className="px-4 py-3.5 font-bold">Waiting for your approval</div>
+          {approvals.map((a) => (
+            <Row key={a.id} className="flex-wrap gap-y-2">
+              <div className="min-w-0 flex-1 basis-full">
+                <div className="font-semibold">
+                  {a.title} wants to use <code className="font-mono">{a.tool}</code>
+                </div>
+                {a.reason && <div className="text-xs text-warn">{a.reason}</div>}
+                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-[10px] border border-line bg-bg p-2 font-mono text-xs">{a.preview}</pre>
+              </div>
+              <div className="ml-auto flex items-center gap-2">
+                <button type="button" className="h-10 rounded-[10px] border border-line bg-surface px-3 font-semibold text-muted" onClick={() => onOpen(a.session_id)}>
+                  Open run
+                </button>
+                <button type="button" className="h-10 rounded-[10px] border border-line bg-surface px-3 font-semibold text-err" onClick={() => decide(a, false)}>
+                  Deny
+                </button>
+                <button type="button" className="h-10 rounded-[10px] border border-transparent bg-accent px-3 font-semibold text-on" onClick={() => decide(a, true)}>
+                  Approve
+                </button>
+              </div>
+            </Row>
+          ))}
+        </Card>
+      )}
       {open && (
         <Card>
           <form onSubmit={submit} className="flex flex-col gap-3 p-4">

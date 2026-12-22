@@ -18,6 +18,7 @@ import {
   type StatusJSON,
 } from "./api";
 import { MCPCard } from "./MCPCard";
+import { NotificationsCard } from "./NotificationsCard";
 import { SecretsCard } from "./SecretsCard";
 import { SSHCard } from "./SSHCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
@@ -994,6 +995,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       <SSHCard />
 
       <SecretsCard />
+
+      <NotificationsCard />
 
       <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
         <div className="font-bold">Access</div>

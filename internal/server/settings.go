@@ -209,6 +209,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		Approvals:           make(map[string]string, len(rc.Approvals)),
 		Prices:              make(map[string]config.Price, len(rc.Prices)),
 		MCPServers:          cloneMCPServers(rc.MCPServers),
+		Notify:              rc.Notify,
 	}
 	for name, p := range rc.Providers {
 		cp := p
