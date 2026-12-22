@@ -93,6 +93,14 @@ has closed. `GET /api/approvals` returns
 `POST /api/crons`, `PUT /api/crons/{id}` (the whole job), `DELETE /api/crons/{id}`
 and `POST /api/crons/{id}/run` manage them.
 
+## Time zone
+
+A schedule saved without a `CRON_TZ=` prefix is stored with the user's zone in
+front. A client should report its device's zone after signing in and when it
+returns to the foreground: `PUT /api/timezone` `{"detected": "Europe/London"}`.
+`{"choice": "<zone>"}` overrides it (`""` returns to automatic).
+`GET /api/timezone` returns `{zone, choice, detected}`.
+
 ## Goals, apps and activity
 
 `/api/goals`, `/api/apps` and `GET /api/activity` back those three screens.
