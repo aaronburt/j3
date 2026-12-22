@@ -25,7 +25,7 @@ See [PLAN.md](PLAN.md) for the full design and security model.
    cp .env.example .env
    # 32-byte master key (encrypts provider API keys at rest)
    echo "JAMMY_MASTER_KEY=$(openssl rand -hex 32)" >> .env
-   # login token for the web UI
+   # first sign-in key; once you set a username and password it is an API key
    echo "JAMMY_ACCESS_TOKEN=$(openssl rand -base64 32)" >> .env
    echo "SEARXNG_SECRET=$(openssl rand -hex 32)" >> .env
    ```
@@ -39,7 +39,8 @@ See [PLAN.md](PLAN.md) for the full design and security model.
    This pulls the prebuilt `jammy-core` and `jammy-workspace` images from
    GHCR (set `JAMMY_VERSION=1.2` to pin a release; default is `latest`). To
    build from your checkout instead, run `docker compose up -d --build`.
-3. Open <http://127.0.0.1:8080> and log in with `JAMMY_ACCESS_TOKEN`.
+3. Open <http://127.0.0.1:8080>, log in with `JAMMY_ACCESS_TOKEN`, and choose a
+   username and password.
 
 The [Android app](android/README.md) is attached to each
 [GitHub release](../../releases/latest).
@@ -92,15 +93,36 @@ schedules keep that local hour when the clocks change. **Settings > Time zone**
 overrides it. Schedules saved before this are unchanged and still run on the
 server's clock (UTC); edit the hour to move one.
 
-### Login security
+### Signing in
 
-- After 10 failed login or bearer-token attempts from one address within 5
-  minutes, that address gets `429 Too Many Requests` until the window ends.
-  Behind Docker's port mapping or a reverse proxy, every client can appear as
-  the same address, so a lockout can also block you briefly. A long random
-  `JAMMY_ACCESS_TOKEN` is still the real protection.
-- **Settings → Log out everywhere** revokes every session cookie. The access
-  token keeps working; change `JAMMY_ACCESS_TOKEN` and restart to revoke it.
+After the first sign-in with `JAMMY_ACCESS_TOKEN` you pick a username and
+password (12 characters or more). From then on the token no longer signs in; it
+carries on as an API key that you can rotate or revoke. **Settings** also has:
+
+- **Authenticator codes** (TOTP), with ten one-time recovery codes.
+- **Passkeys**, to sign in with a fingerprint, face or security key. They need
+  Jammy opened on a domain name over HTTPS, or on `localhost`; a bare IP
+  address will not do. Behind a proxy that changes the `Host` header, add your
+  domain to `JAMMY_ALLOWED_ORIGINS`.
+- **API keys**, named, with an optional expiry and full, chat-only or read-only
+  access.
+- **Signed-in devices**, each with its own sign-out, and **Log out everywhere**.
+  With Notifications set up, you are told when somewhere new signs in.
+
+If you lose your password or your authenticator and recovery codes, reset the
+login from the host. It removes the account and all API keys, so the access
+token signs in again:
+
+```sh
+docker compose exec jammy-core jammy-core reset-login
+docker compose restart jammy-core
+```
+
+After 10 failed attempts from one address within 5 minutes, that address gets
+`429 Too Many Requests` until the window ends, and wrong passwords are also
+capped across all addresses. Behind Docker's port mapping or a reverse proxy,
+every client can appear as the same address, so a lockout can also block you
+briefly.
 
 ## Development
 

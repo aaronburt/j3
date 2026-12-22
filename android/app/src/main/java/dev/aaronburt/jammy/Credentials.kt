@@ -23,7 +23,7 @@ import javax.net.ssl.X509TrustManager
 /**
  * What the app remembers between launches: the server, the session cookie and
  * any extra headers, the last two encrypted with a key held by the Android
- * Keystore. The access token is deliberately not among them.
+ * Keystore. Passwords and access keys are deliberately not among them.
  */
 open class Credentials(context: Context) {
     private val prefs = context.getSharedPreferences("jammy", Context.MODE_PRIVATE)
@@ -31,6 +31,10 @@ open class Credentials(context: Context) {
     var address: String
         get() = prefs.getString("address", "").orEmpty()
         set(value) = prefs.edit().putString("address", value).apply()
+
+    var username: String
+        get() = prefs.getString("username", "").orEmpty()
+        set(value) = prefs.edit().putString("username", value).apply()
 
     var certificate: String?
         get() = prefs.getString("certificate", null)

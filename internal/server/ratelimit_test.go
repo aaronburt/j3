@@ -107,7 +107,7 @@ func TestAuthBearerLockout(t *testing.T) {
 func loginCookieDirect(t *testing.T, ts *httptest.Server) {
 	t.Helper()
 	signer := &Server{SessionKey: testSessionKey}
-	c := &http.Cookie{Name: sessionCookieName, Value: signer.signSession(time.Now().Add(time.Hour).Unix())}
+	c := &http.Cookie{Name: sessionCookieName, Value: signer.signSession(time.Now().Add(time.Hour).Unix(), "")}
 	resp := requestWithCookie(t, ts, http.MethodGet, "/api/sessions", c)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -176,10 +176,10 @@ func TestLegacyCookieValidAtEpochZero(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	s := &Server{Store: st, SessionKey: testSessionKey}
-	if !s.validSession(legacyCookie(time.Now().Add(time.Hour).Unix())) {
+	if _, ok := s.parseSession(legacyCookie(time.Now().Add(time.Hour).Unix())); !ok {
 		t.Fatal("legacy cookie rejected at epoch 0")
 	}
-	if s.validSession(legacyCookie(time.Now().Add(-time.Hour).Unix())) {
+	if _, ok := s.parseSession(legacyCookie(time.Now().Add(-time.Hour).Unix())); ok {
 		t.Fatal("expired legacy cookie accepted")
 	}
 }

@@ -190,11 +190,14 @@ export type StatusJSON = {
 
 export class ApiError extends Error {
   status: number;
+  /** A password sign-in that also needs an authenticator or recovery code. */
+  codeRequired: boolean;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, codeRequired = false) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.codeRequired = codeRequired;
   }
 }
 
@@ -205,11 +208,13 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (res.status === 401 && path !== "/api/auth/login") {
+  // A refused sign-in is not a session ending.
+  if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/passkey/login") {
     window.dispatchEvent(new Event("jammy:unauthorized"));
   }
   if (!res.ok) {
-    throw new ApiError(res.status, await errorMessage(res));
+    const failure = await errorBody(res);
+    throw new ApiError(res.status, failure.message, failure.codeRequired);
   }
   if (res.status === 204) {
     return undefined as T;
@@ -217,20 +222,34 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   return (await res.json()) as T;
 }
 
-async function errorMessage(res: Response): Promise<string> {
+async function errorBody(res: Response): Promise<{ message: string; codeRequired: boolean }> {
+  let codeRequired = false;
   try {
     const data: unknown = await res.json();
     if (data && typeof data === "object" && "error" in data) {
-      const message = (data as { error?: unknown }).error;
-      if (typeof message === "string") return message;
+      const { error, code_required } = data as { error?: unknown; code_required?: unknown };
+      codeRequired = code_required === true;
+      if (typeof error === "string") return { message: error, codeRequired };
     }
   } catch {
   }
-  return res.statusText || `request failed (${res.status})`;
+  return { message: res.statusText || `request failed (${res.status})`, codeRequired };
+}
+
+async function errorMessage(res: Response): Promise<string> {
+  return (await errorBody(res)).message;
 }
 
 export async function login(token: string): Promise<void> {
   await request<void>("POST", "/api/auth/login", { token });
+}
+
+export async function passwordLogin(username: string, password: string, code: string): Promise<void> {
+  await request<void>("POST", "/api/auth/login", { username, password, code });
+}
+
+export async function authMethods(): Promise<{ account: boolean; passkey: boolean }> {
+  return request("GET", "/api/auth/methods");
 }
 
 export async function logout(): Promise<void> {

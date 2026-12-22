@@ -51,7 +51,12 @@ class AppViewModel @JvmOverloads constructor(
     private val credentials: Credentials = Credentials(application),
 ) : AndroidViewModel(application), Actions {
     private val _state = MutableStateFlow(
-        AppState(address = credentials.address, certificate = credentials.certificate, headers = credentials.headers),
+        AppState(
+            address = credentials.address,
+            certificate = credentials.certificate,
+            headers = credentials.headers,
+            username = credentials.username,
+        ),
     )
     val state: StateFlow<AppState> = _state.asStateFlow()
 
@@ -92,7 +97,7 @@ class AppViewModel @JvmOverloads constructor(
                 credentials.cookie = next.cookie
                 _state.update { it.copy(outdatedServer = !current) }
             } catch (e: ApiException) {
-                if (e.status == 401) return signedOut("Your session ended. Enter the access token again.")
+                if (e.status == 401) return signedOut("Your session ended. Sign in again.")
                 notice(e.message)
             } catch (e: java.io.IOException) {
                 notice("Can't reach your Jammy server yet.")
@@ -106,20 +111,24 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
-    override fun signIn(address: String, token: String, headers: String) {
-        _state.update { it.copy(busy = true, signInError = null, address = address, headers = headers) }
+    override fun signIn(address: String, secret: String, headers: String, username: String, code: String) {
+        val name = username.trim()
+        _state.update { it.copy(busy = true, signInError = null, address = address, headers = headers, username = name) }
         viewModelScope.launch {
+            var next: JammyClient? = null
             try {
-                val next = connect(address, headers, null)
-                next.login(token.trim())
+                next = connect(address, headers, null)
+                if (name.isEmpty()) next.login(secret.trim()) else next.login(name, secret, code.trim())
                 // Tells an old server apart, and leaves a fresh cookie.
                 val current = next.refresh()
                 client = next
                 credentials.address = next.origin.toString()
                 credentials.headers = headers
                 credentials.cookie = next.cookie
+                credentials.username = name
                 _state.update {
                     AppState(
+                        username = name,
                         phase = Phase.READY,
                         address = next.origin.toString(),
                         certificate = it.certificate,
@@ -131,8 +140,17 @@ class AppViewModel @JvmOverloads constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val message = if (e is ApiException && e.status == 401) "That access token is not right." else e.message
-                _state.update { it.copy(busy = false, signInError = message ?: "Could not sign in.") }
+                val refused = e is ApiException && e.status == 401
+                val asksForCode = e is ApiException && e.codeRequired
+                val message = when {
+                    // The first answer that asks for a code is a next step, not a mistake.
+                    asksForCode && code.isBlank() -> null
+                    refused && name.isEmpty() -> "That access key is not right."
+                    refused && !asksForCode && runCatching { next?.hasAccount() == false }.getOrDefault(false) ->
+                        "This server has no username and password yet. Use the access key."
+                    else -> e.message ?: "Could not sign in."
+                }
+                _state.update { it.copy(busy = false, signInError = message, codeRequired = asksForCode) }
             }
         }
     }
@@ -163,6 +181,7 @@ class AppViewModel @JvmOverloads constructor(
                 address = credentials.address,
                 certificate = credentials.certificate,
                 headers = credentials.headers,
+                username = credentials.username,
                 signInError = reason,
             )
         }
@@ -183,7 +202,7 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private fun failed(e: Exception) {
-        if (e is ApiException && e.status == 401) signedOut("Your session ended. Enter the access token again.")
+        if (e is ApiException && e.status == 401) signedOut("Your session ended. Sign in again.")
         else notice(e.message ?: "Something went wrong.")
     }
 
@@ -247,7 +266,7 @@ class AppViewModel @JvmOverloads constructor(
                 try {
                     current.me()
                 } catch (e: ApiException) {
-                    if (e.status == 401) signedOut("Your session ended. Enter the access token again.")
+                    if (e.status == 401) signedOut("Your session ended. Sign in again.")
                 } catch (_: java.io.IOException) {
                 }
                 delay(minOf(1000L shl minOf(attempt++, 5), 30_000L))

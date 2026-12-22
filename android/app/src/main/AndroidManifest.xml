@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Cleartext is enabled here and then limited in code to addresses on the
          local network or Tailscale (see net/ServerAddress.kt). -->

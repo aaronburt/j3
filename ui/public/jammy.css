@@ -970,3 +970,9 @@ mark.shielded.as-placeholder { font-family: var(--f-mono); font-size: .9em; text
 .pinned-apps { display: flex; flex-direction: column; margin-bottom: 10px; }
 .history-children { margin-inline-start: 18px; padding-inline-start: 6px; border-inline-start: 2px solid var(--line); }
 .history-children .conv .t { font-size: 13px; color: var(--muted); }
+
+/* Account forms and the password prompt */
+.account-form { display: flex; flex-direction: column; gap: 12px; }
+.account-form .btn { min-height: 44px; }
+.confirm-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / .45); }
+.confirm-box { width: min(380px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 22px; background: var(--bg); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
