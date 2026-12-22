@@ -54,3 +54,10 @@ func (h *Hub) PublishExcept(skip <-chan agent.Event, e agent.Event) {
 		}
 	}
 }
+
+// Listeners counts the connected subscribers.
+func (h *Hub) Listeners() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs)
+}

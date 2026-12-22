@@ -200,6 +200,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.live.cancel(r.PathValue("id"))
 	s.publishSessionsChanged(r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
 }
