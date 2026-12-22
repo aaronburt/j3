@@ -77,7 +77,7 @@ Server to client. Events for all chats arrive on every socket, so filter by
 | `cost_update` | `tokens_in`, `tokens_out`, `cost_usd`. |
 | `steer_applied`, `goal_extended` | The turn took a new message, or got more steps. |
 | `session_updated` | Reload the chat list. |
-| `cron_completed`, `egress_blocked` | A job finished; a request was blocked. |
+| `cron_completed`, `goal_checkin`, `apps_changed`, `egress_blocked` | A job or goal check-in finished, the pinned apps changed, a request was blocked. |
 | `error` | `text`. |
 
 ## Approvals inbox
