@@ -113,12 +113,12 @@ fun HomeScreen(state: AppState, actions: Actions) {
             when (state.tab) {
                 Tab.CHATS -> ExtendedFloatingActionButton(
                     onClick = actions::newChat,
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = "New chat") },
                     text = { Text("New chat") },
                 )
                 Tab.JOBS -> ExtendedFloatingActionButton(
                     onClick = { creating = true },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = "New job") },
                     text = { Text("New job") },
                 )
                 else -> {}

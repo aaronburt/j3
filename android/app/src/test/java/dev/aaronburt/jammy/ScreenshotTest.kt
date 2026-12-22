@@ -1,6 +1,7 @@
 package dev.aaronburt.jammy
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.aaronburt.jammy.chat.ChatItem
@@ -41,7 +42,11 @@ class ScreenshotTest {
     fun signIn() = capture("sign-in", AppState(phase = Phase.SIGNED_OUT))
 
     @Test
-    fun chats() = capture("chats", ready)
+    fun chats() {
+        capture("chats", ready)
+        // Screen readers, and the emulator test, find the button by this.
+        compose.onNodeWithContentDescription("New chat").assertExists()
+    }
 
     @Test
     fun chat() = capture(

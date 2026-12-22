@@ -127,7 +127,7 @@ for tab in Approvals Jobs More Chats; do
 done
 
 log "new chat"
-tap --text "New chat" || fail "no New chat button"
+tap --desc "New chat" || fail "no New chat button"
 wait_for "Message Jammy" 30 || fail "the new chat did not open"
 tap --class android.widget.EditText || fail "no composer"
 for _ in 1 2 3 4 5 6 7 8 9 10; do ime_shown && break; sleep 1; done
