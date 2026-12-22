@@ -372,6 +372,7 @@ private fun More(state: AppState, actions: Actions, modifier: Modifier) {
             colors = transparentItem,
             modifier = Modifier.clickable(onClick = actions::openWeb),
         )
+        LockSetting()
         ListItem(
             headlineContent = { Text("Sign out") },
             supportingContent = { Text(state.address) },
@@ -380,6 +381,6 @@ private fun More(state: AppState, actions: Actions, modifier: Modifier) {
         )
     }
     if (leaving) {
-        ConfirmDialog("Sign out?", "You will need the access token to sign in again.", "Sign out", actions::signOut) { leaving = false }
+        ConfirmDialog("Sign out?", "You will need your password to sign in again.", "Sign out", actions::signOut) { leaving = false }
     }
 }

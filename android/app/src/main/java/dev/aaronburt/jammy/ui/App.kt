@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.aaronburt.jammy.Actions
@@ -59,8 +60,11 @@ fun App(state: AppState, actions: Actions) {
 @Composable
 fun SignInScreen(state: AppState, actions: Actions) {
     var address by rememberSaveable { mutableStateOf(state.address) }
-    // Not saveable: the token must not end up in saved instance state.
-    var token by remember { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf(state.username) }
+    // Not saveable: secrets must not end up in saved instance state.
+    var secret by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var withKey by rememberSaveable { mutableStateOf(false) }
     var headers by rememberSaveable { mutableStateOf(state.headers) }
     var advanced by rememberSaveable { mutableStateOf(state.headers.isNotBlank() || state.certificate != null) }
     Column(
@@ -84,14 +88,33 @@ fun SignInScreen(state: AppState, actions: Actions) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (!withKey) {
+                OutlinedTextField(
+                    username, { username = it },
+                    label = { Text("Username") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             OutlinedTextField(
-                token, { token = it },
-                label = { Text("Access token") },
+                secret, { secret = it },
+                label = { Text(if (withKey) "Access key" else "Password") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (state.codeRequired && !withKey) {
+                OutlinedTextField(
+                    code, { code = it },
+                    label = { Text("Authenticator code") },
+                    supportingText = { Text("A recovery code works too.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (advanced) {
                 OutlinedTextField(
                     headers, { headers = it },
@@ -109,10 +132,17 @@ fun SignInScreen(state: AppState, actions: Actions) {
             }
             state.signInError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
-                onClick = { actions.signIn(address, token, headers) },
-                enabled = !state.busy && address.isNotBlank() && token.isNotBlank(),
+                onClick = { actions.signIn(address, secret, headers, if (withKey) "" else username, code) },
+                enabled = !state.busy && address.isNotBlank() && secret.isNotBlank() && (withKey || username.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (state.busy) "Signing in…" else "Sign in") }
+            TextButton(
+                onClick = {
+                    withKey = !withKey
+                    secret = ""
+                },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) { Text(if (withKey) "Use a username and password" else "Use an access key") }
         }
     }
 }

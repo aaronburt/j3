@@ -9,6 +9,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -46,6 +47,28 @@ class JammyClientTest {
         assertEquals("jammy_session=abc", list.headers["Cookie"])
         assertEquals("1", list.headers["X-Proxy"])
         assertNull(list.headers["Authorization"])
+    }
+
+    @Test
+    fun passwordSignInSendsTheCodeAndSaysWhenOneIsNeeded() = runBlocking {
+        reply(401, """{"error":"enter the code from your authenticator app","code_required":true}""")
+        val error = assertThrows(ApiException::class.java) { runBlocking { client.login("aaron", "correct horse", "") } }
+        assertTrue(error.codeRequired)
+        server.takeRequest()
+
+        reply(204, "", "Set-Cookie" to "jammy_session=abc; Path=/; HttpOnly")
+        client.login("aaron", "correct horse", "123456")
+        val sent = server.takeRequest()
+        assertEquals("""{"username":"aaron","password":"correct horse","code":"123456"}""", sent.body!!.utf8())
+        assertTrue(sent.headers["User-Agent"]!!.startsWith("JammyAndroid"))
+    }
+
+    @Test
+    fun serversWithoutAccountsSaySo() = runBlocking {
+        reply(200, """{"account":true,"passkey":false}""")
+        assertTrue(client.hasAccount())
+        reply(401, """{"error":"unauthorized"}""")
+        assertFalse(client.hasAccount())
     }
 
     @Test

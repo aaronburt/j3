@@ -11,9 +11,14 @@ server through its [API](../docs/API.md).
 
 ## Signing in
 
-Enter the server's address and your access token. The app keeps the session
-cookie, encrypted with a key in the Android Keystore, and never the token. "Log
-out everywhere" on the web signs the app out too.
+Enter the server's address, your username and password, and a code if you use
+an authenticator. **Use an access key** is for a server that has no username
+yet. The app keeps the session cookie, encrypted with a key in the Android
+Keystore, and never the password. Signing the phone out from the web, or "Log
+out everywhere", signs the app out too.
+
+**More > Fingerprint lock** (off by default, Android 11 or later) asks for your
+fingerprint or screen lock when you open the app or come back after 30 seconds.
 
 Plain `http://` is accepted only for addresses on your own network or
 Tailscale; use `https://` everywhere else. Under **Advanced** you can add

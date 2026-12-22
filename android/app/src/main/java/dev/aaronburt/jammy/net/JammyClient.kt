@@ -22,10 +22,13 @@ import okhttp3.WebSocketListener
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ApiException(val status: Int, message: String) : IOException(message)
+/** [codeRequired] is a password sign-in that also needs an authenticator or recovery code. */
+class ApiException(val status: Int, message: String, val codeRequired: Boolean = false) : IOException(message)
 
 private const val SESSION_COOKIE = "jammy_session"
 private const val MAX_DOWNLOAD = 12L * 1024 * 1024
+private val userAgent: String =
+    "JammyAndroid (${android.os.Build.MODEL.orEmpty().filter { it in ' '..'~' && it != '(' && it != ')' }})"
 
 /**
  * The client for one Jammy server. Every request goes to [origin] and
@@ -38,7 +41,7 @@ class JammyClient(
     base: OkHttpClient = OkHttpClient(),
     cookie: String? = null,
 ) {
-    /** The session cookie's value. The access token is never kept. */
+    /** The session cookie's value. Passwords and keys are never kept. */
     @Volatile
     var cookie: String? = cookie
         private set
@@ -56,6 +59,8 @@ class JammyClient(
         val url = origin.newBuilder().addPathSegments(path.removePrefix("/"))
         for ((k, v) in query) url.addQueryParameter(k, v)
         val builder = Request.Builder().url(url.build())
+        // Names this phone in the server's list of signed-in devices.
+        builder.header("User-Agent", userAgent)
         for ((name, value) in headers) builder.header(name, value)
         cookie?.let { builder.header("Cookie", "$SESSION_COOKIE=$it") }
         return builder
@@ -64,12 +69,12 @@ class JammyClient(
     private suspend fun <T> execute(request: Request, read: (Response) -> T): T = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                val message = runCatching {
-                    ApiJson.parseToJsonElement(response.peekBody(8192).string()).jsonObject["error"]!!.jsonPrimitive.content
-                }.getOrNull()
+                val error = runCatching { ApiJson.parseToJsonElement(response.peekBody(8192).string()).jsonObject }.getOrNull()
+                val message = runCatching { error!!["error"]!!.jsonPrimitive.content }.getOrNull()
                 throw ApiException(
                     response.code,
                     message ?: if (response.isRedirect) "The server redirected. Check the address." else "The server answered ${response.code}.",
+                    codeRequired = error?.get("code_required")?.toString() == "true",
                 )
             }
             for (c in Cookie.parseAll(origin, response.headers)) {
@@ -91,9 +96,31 @@ class JammyClient(
     private suspend fun <T> get(path: String, serializer: kotlinx.serialization.KSerializer<T>, query: Map<String, String> = emptyMap()): T =
         execute(request(path, query).build()) { ApiJson.decodeFromString(serializer, it.body.string()) }
 
-    suspend fun login(token: String) {
+    /** Signs in with the access key, which works until the server has a username and password. */
+    suspend fun login(token: String) = signIn(buildJsonObject { put("token", token) })
+
+    /** [code] is only needed when the account uses authenticator codes. */
+    suspend fun login(username: String, password: String, code: String) = signIn(
+        buildJsonObject {
+            put("username", username)
+            put("password", password)
+            put("code", code)
+        },
+    )
+
+    /** False if this server has no username and password, or is too old to have them. */
+    suspend fun hasAccount(): Boolean = try {
+        execute(request("api/auth/methods").build()) {
+            ApiJson.parseToJsonElement(it.body.string()).jsonObject["account"]?.jsonPrimitive?.content == "true"
+        }
+    } catch (e: ApiException) {
+        if (e.status != 401 && e.status != 404) throw e
+        false
+    }
+
+    private suspend fun signIn(credentials: JsonObject) {
         cookie = null
-        execute(request("api/auth/login").post(body(buildJsonObject { put("token", token) })).build()) {}
+        execute(request("api/auth/login").post(body(credentials)).build()) {}
         if (cookie == null) throw ApiException(0, "The server did not sign this app in.")
     }
 

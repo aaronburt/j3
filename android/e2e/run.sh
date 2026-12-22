@@ -111,6 +111,9 @@ log "sign in"
 launch
 wait_for "Sign in to Jammy" 90 || fail "no sign-in screen"
 shot sign-in
+# A new server has no username yet, so sign in with the access key.
+tap --text "Use an access key" || fail "no access key option"
+sleep 1
 fill 0 "$SERVER_URL"
 fill 1 "$TOKEN"
 tap --text "Sign in" --index -1 || fail "no Sign in button"
