@@ -134,6 +134,7 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
             type="button"
             className="conv-delete"
             aria-label={`Confirm delete ${label}`}
+            title="What Jammy did in this chat stays in Activity"
             onClick={() => {
               setConfirming("");
               deleteSession(s.id);
