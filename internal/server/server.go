@@ -45,6 +45,8 @@ type Server struct {
 	AccessToken     string
 	SessionKey      []byte
 	PTY             func(ctx context.Context, id string) (*websocket.Conn, error)
+	// PingInterval overrides wsPingInterval.
+	PingInterval time.Duration
 
 	authOnce     sync.Once
 	logins       *loginLimiter
@@ -158,6 +160,34 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// wsPingInterval is how often an open socket is checked, and how long it has to
+// answer. A phone that drops off the network never closes its socket, and its
+// turns detach (and their approvals reach the inbox) only once it is closed.
+const wsPingInterval = 30 * time.Second
+
+func (s *Server) keepAlive(ctx context.Context, conn *websocket.Conn) {
+	every := s.PingInterval
+	if every <= 0 {
+		every = wsPingInterval
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		pctx, cancel := context.WithTimeout(ctx, every)
+		err := conn.Ping(pctx)
+		cancel()
+		if err != nil {
+			conn.CloseNow()
+			return
+		}
+	}
+}
+
 type wsTurn struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -172,6 +202,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 	ctx, cancelWS := context.WithCancel(r.Context())
 	defer cancelWS()
+	go s.keepAlive(ctx, conn)
 
 	var (
 		turnsMu sync.Mutex

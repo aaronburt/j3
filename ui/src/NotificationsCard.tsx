@@ -44,8 +44,9 @@ export function NotificationsCard() {
     <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
       <div className="px-4 py-3.5 font-bold">Notifications</div>
       <div className="px-4 pb-3 text-xs text-muted">
-        Get a push when a scheduled job needs approval, has a report or fails. Install the ntfy app, subscribe to a long
-        random topic, and paste the topic address here. Messages name the job and tool only.
+        Get a push when Jammy needs your approval, finishes a reply after you've closed it, or a job reports or fails.
+        Install the ntfy app, subscribe to a long random topic, and paste the topic address here. Messages name the job
+        or tool only.
       </div>
       <form onSubmit={save} className="flex flex-col gap-3 px-4 pb-4">
         <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
