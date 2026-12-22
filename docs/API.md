@@ -9,15 +9,14 @@ errors are `{"error": "..."}`.
 | Request | Effect |
 | --- | --- |
 | `POST /api/auth/login` `{"token": "<JAMMY_ACCESS_TOKEN>"}` | Sets the `jammy_session` cookie (30 days). |
-| `POST /api/auth/refresh` | Reissues a valid cookie for another 30 days. Cookie only. |
 | `GET /api/auth/me` | 204 when signed in, 401 otherwise. |
 | `POST /api/auth/logout` | Clears this client's cookie. |
 | `POST /api/auth/logout-all` | Ends every session cookie. |
 
 Every other request, including `/ws`, needs the cookie or
-`Authorization: Bearer <JAMMY_ACCESS_TOKEN>`. An app should sign in once, keep
-the cookie and refresh it on start, so that it never stores the access token and
-"log out everywhere" can end it. Ten failed attempts from one address within
+`Authorization: Bearer <JAMMY_ACCESS_TOKEN>`. An app should sign in once and
+keep the cookie, so that it never stores the access token and "log out
+everywhere" can end it. Ten failed attempts from one address within
 five minutes return 429 with `Retry-After`.
 
 ## Chats

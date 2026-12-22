@@ -179,24 +179,6 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter().succeed(key)
-	s.setSessionCookie(w, r)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// authRefresh reissues a valid session cookie, so that an app used at least
-// once a month stays signed in without keeping the access token. It takes the
-// cookie only, and "log out everywhere" still ends the session.
-func (s *Server) authRefresh(w http.ResponseWriter, r *http.Request) {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || !s.validSession(c.Value) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return
-	}
-	s.setSessionCookie(w, r)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request) {
 	expiry := time.Now().Add(sessionLifetime)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -208,6 +190,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request) {
 		Secure:   isSecureRequest(r),
 		SameSite: http.SameSiteStrictMode,
 	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
