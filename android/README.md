@@ -6,8 +6,9 @@ server through its [API](../docs/API.md).
 | In the app | Opens in your browser |
 | --- | --- |
 | Chats with streaming replies, tool output, files and `/goal` | Models and settings |
-| Approvals, in a chat or from the inbox | Memory, soul and skills |
-| Scheduled jobs | Network, secrets, MCP, SSH and the terminal |
+| Home: approvals, goals in progress, pinned apps and a box to ask for something | Memory, soul and skills |
+| Goals, scheduled jobs and the activity feed | Network, secrets, MCP, SSH and the terminal |
+| HTML files and pinned apps, in a sandbox | Pinning, unpinning and refresh schedules for apps |
 
 ## Signing in
 
@@ -17,7 +18,8 @@ yet. The app keeps the session cookie, encrypted with a key in the Android
 Keystore, and never the password. Signing the phone out from the web, or "Log
 out everywhere", signs the app out too.
 
-**More > Fingerprint lock** (off by default, Android 11 or later) asks for your
+**Fingerprint lock** (in Settings, behind the gear on Home; off by default,
+Android 11 or later) asks for your
 fingerprint or screen lock when you open the app or come back after 30 seconds.
 
 Plain `http://` is accepted only for addresses on your own network or
@@ -27,6 +29,15 @@ authorities you installed on the phone are trusted.
 
 Replies keep running when you leave the app. To be told when one finishes or
 needs approval, set an ntfy topic in Settings on the web.
+
+## HTML from the agent
+
+HTML files and pinned apps open inside the app under the same policy the web UI
+applies: scripts run, but the page has no origin, network or storage. The app
+fetches the page itself, so the web view never holds your session. The page
+cannot leave on its own; a tapped link asks before it opens in your browser. A
+pinned app can save one JSON value of up to 64 KB, as on the web. HTML written
+into a reply is shown as text, never rendered.
 
 ## Building
 
@@ -48,8 +59,9 @@ approval to "ask" first.
 
 - `android.yml` tests, lints and builds on any change under `android/`.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
-  an Android 15 emulator and walks through sign-in, the tabs, a new chat and a
-  restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
+  an Android 15 emulator and walks through sign-in, the tabs, a new chat, a
+  pinned page that probes the sandbox, and a restart (`e2e/run.sh`). Screenshots
+  are in the run's `android-e2e` artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.

@@ -3,6 +3,7 @@ package dev.aaronburt.jammy.net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -179,6 +180,24 @@ class JammyClient(
 
     suspend fun deleteJob(id: String) = execute(request("api/crons/${segment(id)}").delete().build()) {}
 
+    suspend fun goals(): List<Goal> = get("api/goals", ListSerializer(Goal.serializer()))
+
+    suspend fun checkGoal(id: String) = execute(request("api/goals/${segment(id)}/check").post(empty).build()) {}
+
+    /** The newest activity, or what came before the cursor [before]. */
+    suspend fun activity(before: String = ""): ActivityPage =
+        get("api/activity", ActivityPage.serializer(), if (before.isEmpty()) emptyMap() else mapOf("before" to before))
+
+    suspend fun apps(): List<PinnedApp> = get("api/apps", ListSerializer(PinnedApp.serializer()))
+
+    /** An app's page, with its saved data in it. */
+    suspend fun appPage(id: String): ByteArray = bytes(request("api/apps/${segment(id)}/page").build())
+
+    /** Keeps the one JSON value an app's page asked to save. */
+    suspend fun saveAppState(id: String, state: JsonElement) = execute(
+        request("api/apps/${segment(id)}/state").put(body(buildJsonObject { put("state", state) })).build(),
+    ) {}
+
     suspend fun settings(): Settings = get("api/settings", Settings.serializer())
 
     suspend fun upload(name: String, contentType: String?, bytes: ByteArray): Attachment {
@@ -189,7 +208,9 @@ class JammyClient(
         return execute(request("api/uploads").post(form).build()) { ApiJson.decodeFromString(Attachment.serializer(), it.body.string()) }
     }
 
-    suspend fun download(uploadName: String): ByteArray = execute(request("api/uploads/${segment(uploadName)}").build()) {
+    suspend fun download(uploadName: String): ByteArray = bytes(request("api/uploads/${segment(uploadName)}").build())
+
+    private suspend fun bytes(request: Request): ByteArray = execute(request) {
         if (it.body.source().request(MAX_DOWNLOAD + 1)) throw ApiException(0, "That file is too large.")
         it.body.bytes()
     }

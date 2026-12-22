@@ -127,7 +127,7 @@ data class Transcript(
                 name == "shell_exec" || name == "ssh_exec" -> "command"
                 name == "file_search" -> "pattern"
                 name == "web_search" -> "query"
-                name == "web_fetch" || name == "web_screenshot" || name == "http_request" -> "url"
+                name == "web_fetch" || name == "web_screenshot" || name == "browser_open" || name == "http_request" -> "url"
                 name.startsWith("file_") || name == "attach_file" -> "path"
                 else -> null
             }

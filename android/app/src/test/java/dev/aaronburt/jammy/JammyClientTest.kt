@@ -1,6 +1,7 @@
 package dev.aaronburt.jammy
 
 import dev.aaronburt.jammy.net.ApiException
+import dev.aaronburt.jammy.net.ApiJson
 import dev.aaronburt.jammy.net.JammyClient
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -93,6 +94,39 @@ class JammyClientTest {
         reply(302, "", "Location" to "https://elsewhere.example/")
         assertThrows(ApiException::class.java) { runBlocking { client.sessions() } }
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun pinnedAppsAreListedOpenedAndSaved() = runBlocking {
+        reply(200, """[{"id":"a1","name":"Tracker","rev":3,"schedule":"","paused":false}]""")
+        assertEquals(3, client.apps().single().rev)
+        assertEquals("/api/apps", server.takeRequest().url.encodedPath)
+
+        reply(200, "<!DOCTYPE html><p>hi</p>")
+        assertEquals("<!DOCTYPE html><p>hi</p>", client.appPage("a1").decodeToString())
+        assertEquals("/api/apps/a1/page", server.takeRequest().url.encodedPath)
+
+        reply(204)
+        client.saveAppState("a1", ApiJson.parseToJsonElement("""{"done":[1]}"""))
+        val save = server.takeRequest()
+        assertEquals("PUT", save.method)
+        assertEquals("""{"state":{"done":[1]}}""", save.body!!.utf8())
+    }
+
+    @Test
+    fun goalsAndActivityAreRead() = runBlocking {
+        reply(200, """[{"id":"g1","title":"Water","plan":[{"text":"a","done":true}],"question":"When?","session_id":"s1","next_check_at":null}]""")
+        val goal = client.goals().single()
+        assertEquals("When?", goal.question)
+        assertEquals(true, goal.plan.single().done)
+        assertEquals("/api/goals", server.takeRequest().url.encodedPath)
+
+        reply(200, """{"entries":[{"id":"m1.0","type":"tool","tool":"shell_exec","status":"ok","summary":"ls"}],"next":"4.0"}""")
+        assertEquals("4.0", client.activity().next)
+        assertEquals(null, server.takeRequest().url.query)
+        reply(200, """{"entries":[]}""")
+        client.activity("4.0")
+        assertEquals("before=4.0", server.takeRequest().url.query)
     }
 
     @Test
