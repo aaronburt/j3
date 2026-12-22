@@ -157,6 +157,17 @@ type RuntimeConfig struct {
 	// live only in this encrypted blob and are never sent to the model, the
 	// workspace or the browser.
 	Secrets map[string]Secret `json:"secrets,omitempty"`
+	// Notify is where push notifications go.
+	Notify NotifyConfig `json:"notify,omitempty"`
+}
+
+// NotifyConfig is an ntfy topic (or any webhook that takes a text POST).
+type NotifyConfig struct {
+	URL   string `json:"url,omitempty"`
+	Token string `json:"token,omitempty"`
+	// PublicURL is the address this Jammy is opened at, used for the link in
+	// a notification.
+	PublicURL string `json:"public_url,omitempty"`
 }
 
 var DefaultApprovals = map[string]string{
@@ -187,9 +198,14 @@ var DefaultApprovals = map[string]string{
 	"ssh_exec":           "smart",
 	"secret_list":        "auto",
 	"http_request":       "ask",
-	"memory_append":      "ask",
-	"memory_replace":     "ask",
-	"skill_save":         "ask",
+	// Scheduled prompts run later without the user watching.
+	"schedule_list":   "auto",
+	"schedule_create": "ask",
+	"schedule_delete": "ask",
+	"previous_report": "auto",
+	"memory_append":   "ask",
+	"memory_replace":  "ask",
+	"skill_save":      "ask",
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {

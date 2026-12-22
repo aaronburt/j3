@@ -103,8 +103,10 @@ type Browser struct {
 }
 
 type tab struct {
-	// guarded by Browser.mu
+	// guarded by Browser.mu. holds counts actions in progress and pending
+	// approvals; busy counts only the actions.
 	holds    int
+	busy     int
 	lastUsed time.Time
 
 	// op serialises actions on the page; it guards everything down to evMu.
@@ -151,12 +153,7 @@ func (b *Browser) acquire(id string, create bool) (*tab, func(), error) {
 			limit = defaultMaxTabs
 		}
 		if len(b.tabs) >= limit {
-			oldest := ""
-			for key, other := range b.tabs {
-				if other.holds == 0 && (oldest == "" || other.lastUsed.Before(b.tabs[oldest].lastUsed)) {
-					oldest = key
-				}
-			}
+			oldest := b.evictable()
 			if oldest == "" {
 				return nil, nil, ErrBusy
 			}
@@ -180,6 +177,30 @@ func (b *Browser) acquire(id string, create bool) (*tab, func(), error) {
 			time.AfterFunc(b.idle(), b.sweep)
 		})
 	}, nil
+}
+
+// evictable picks the page to close to make room: the longest unused one, or
+// failing that one whose approval has been waiting longer than the idle
+// timeout, so that unanswered scheduled runs cannot keep the browser to
+// themselves. b.mu is held.
+func (b *Browser) evictable() string {
+	free, waiting := "", ""
+	for key, t := range b.tabs {
+		switch {
+		case t.holds == 0:
+			if free == "" || t.lastUsed.Before(b.tabs[free].lastUsed) {
+				free = key
+			}
+		case t.busy == 0 && time.Since(t.lastUsed) >= b.idle():
+			if waiting == "" || t.lastUsed.Before(b.tabs[waiting].lastUsed) {
+				waiting = key
+			}
+		}
+	}
+	if free != "" {
+		return free
+	}
+	return waiting
 }
 
 func (b *Browser) sweep() {
@@ -334,6 +355,14 @@ func (b *Browser) with(ctx context.Context, id string, create bool, fn func(opCt
 		return err
 	}
 	defer release()
+	b.mu.Lock()
+	t.busy++
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		t.busy--
+		b.mu.Unlock()
+	}()
 	t.op.Lock()
 	defer t.op.Unlock()
 	if t.closed {

@@ -205,3 +205,24 @@ func TestBrowserToolsOnlyWithBrowser(t *testing.T) {
 		t.Fatalf("browser tools missing: %v", names)
 	}
 }
+
+func TestBrowserScheduledRunWaitsInInbox(t *testing.T) {
+	script := &scriptedLLM{turns: []llm.Turn{toolTurn("c1", "browser_click", `{"ref":2}`), {Text: "done"}}}
+	a, _ := approvalAgent(t, script, nil)
+	b := shopBrowser()
+	a.Browser = b
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var card string
+	if err := a.RunUnattended(ctx, "s", "run", 5, func(e Event) {
+		if e.Type == "approval_required" {
+			card = e.Text
+			a.Approvals.Reply(e.ToolCallID, true)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.clicked) != 1 || !strings.Contains(card, "pay.example.net") {
+		t.Fatalf("clicked=%v card=%q", b.clicked, card)
+	}
+}

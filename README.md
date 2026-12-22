@@ -69,6 +69,13 @@ choose "Always ask me" or "Never ask". To turn SSH off, remove
 `COMPOSE_PROFILES=ssh` and the two `JAMMY_SSH_*` lines and run
 `docker compose up -d --remove-orphans`.
 
+### Phone notifications (optional)
+
+Install the [ntfy](https://ntfy.sh) app, subscribe to a long random topic, and
+paste the topic address into **Settings > Notifications**. Jammy then tells you
+when a scheduled job needs approval, has a report or fails. Anyone who knows a
+public topic can read it, so the messages name only the job and tool.
+
 ### Login security
 
 - After 10 failed login or bearer-token attempts from one address within 5

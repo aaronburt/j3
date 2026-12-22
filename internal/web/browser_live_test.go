@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const shopPage = `<!doctype html><html><head><title>Shop</title></head><body>
@@ -220,10 +221,19 @@ func TestLiveBrowserSessionsAndBlocked(t *testing.T) {
 	if _, err := b.Open(ctx, "b", srv.URL+"/next"); err != nil {
 		t.Fatal(err)
 	}
+	// An approval left unanswered past the idle timeout gives up its page.
+	hold := b.Hold("b")
+	b.IdleTimeout = time.Millisecond
+	time.Sleep(10 * time.Millisecond)
+	if _, err := b.Open(ctx, "c", srv.URL+"/next"); err != nil {
+		t.Fatalf("long-held page not evicted: %v", err)
+	}
+	hold()
+	b.IdleTimeout = 0
 	if _, err := b.Read(ctx, "a"); !errors.Is(err, ErrNoPage) {
 		t.Fatalf("evicted page: %v", err)
 	}
-	s, err := b.Open(ctx, "b", srv.URL+"/blocked")
+	s, err := b.Open(ctx, "c", srv.URL+"/blocked")
 	if !errors.Is(err, ErrBlocked) || len(s.Elements) != 0 || s.Text != "" {
 		t.Fatalf("blocked: %v %+v", err, s)
 	}

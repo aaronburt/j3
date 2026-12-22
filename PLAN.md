@@ -197,9 +197,9 @@ CREATE TABLE settings (
 - `web_fetch(url)`: `http`/`https` only. Core connects to `jammy-browser` with `chromedp.NewRemoteAllocator`, opens a fresh incognito context, navigates, waits for load plus short network idle (20 s total timeout), reads `document.title` and `document.body.innerText`, closes the context. Downloads are denied. If the response is HTTP 403/429/503 with a known challenge marker (title `Just a moment...`, `cf-chl` / `challenge-platform` in the DOM, a CAPTCHA frame), `web_fetch` returns `blocked by bot protection: <host>` as a tool result with no page text, so the agent tries another source; there is no retry or workaround. Text is capped at 16 KB for the model (first 6 + last 10, as `shell_exec`). The browser's traffic can only leave through core's browser proxy listener, so private and metadata addresses are unreachable even via redirects or page scripts.
 **Interactive browser** (`internal/web/browser.go` + `page.js`, `internal/agent/tools_browser.go`): lets the agent follow links, fill in forms and press buttons. Offered when `JAMMY_BROWSER_CDP` is set; no new container.
 - **Tools:** `browser_open(url)`, `browser_read()`, `browser_click(ref)`, `browser_fill(fields, submit)`. Each returns the page text and a numbered list of visible elements, wrapped as untrusted web content. Cross-origin frames are not listed.
-- **Pages:** one per session, in its own incognito context, so cookies and logins last only as long as the page. At most 3, closed after 15 idle minutes, never while an approval is pending. Downloads and file uploads are refused; dialogs are dismissed.
+- **Pages:** one per session, in its own incognito context, so cookies and logins last only as long as the page. At most 3, closed after 15 idle minutes, but not while an approval is pending. A page whose approval has waited longer than that may be closed to make room; the approved action then fails and the agent has to open the page again. Downloads and file uploads are refused; dialogs are dismissed.
 - **Refs** live in a CDP isolated world, so page scripts cannot read or forge them. A ref always means the same node. If the node's label, kind, destination, page origin or (for a click) the form values differ from what was last shown, the action is refused, so what the user approves is what runs.
-- **Approvals:** `browser_open` follows the `web_fetch` rule (search result → auto, else ask). Following a plain link (`<a href="http…">`) is auto: core navigates to the address shown and runs none of the page's click handlers. `browser_click` on anything else and `browser_fill` default to `ask` (`auto` and `smart` selectable in Settings). The card is written by core from the live element: the site, the element, the values typed, and where the form is sent. Headless runs can read and follow links but cannot type or click.
+- **Approvals:** `browser_open` follows the `web_fetch` rule (search result → auto, else ask). Following a plain link (`<a href="http…">`) is auto: core navigates to the address shown and runs none of the page's click handlers. `browser_click` on anything else and `browser_fill` default to `ask` (`auto` and `smart` selectable in Settings). The card is written by core from the live element: the site, the element, the values typed, and where the form is sent. Scheduled runs wait for typing and clicking in the approval inbox; subagents can read and follow links only.
 - **Never:** passwords, card details, one-time codes and file fields are not filled; secrets (`{{secret:NAME}}` or literal) are never typed. CAPTCHAs and bot checks are not solved.
 - **Known limit:** a hostile page can offer links that encode data (one per letter), and following them is automatic; every step is visible in the chat and bounded by `max_steps`.
 - Chromium is started with `--proxy-bypass-list=<-loopback>` so loopback and link-local requests also reach core's proxy and get 403; core additionally refuses to open or show such URLs.
@@ -218,6 +218,7 @@ CREATE TABLE settings (
 **Approval gate** (`auto` | `ask` | `deny`, per tool, stored in settings):
 - `auto`: workspace tools, `memory_read`, `skill_load`, `session_search`, `web_search`, `web_fetch` of a URL returned by `web_search` in the same session, `browser_read`, following a link with `browser_click`.
 - `ask`: `web_fetch` or `browser_open` of any other URL (the card shows the full URL); `browser_click` on anything but a link, and `browser_fill`.
+- Scheduled runs pause on `ask` and wait in the approval inbox (below); chat approvals stay in the chat.
 - **`ask`: `memory_append`, `memory_replace`, `skill_save`, write-capable MCP tools.** Memory/skill text is injected into every future prompt, so a prompt-injected write must not persist silently. The approval card shows the exact text to be written.
 - `smart`: deterministic safety rules first, then an LLM classifier judges whether the call matches the user request (unsure → `ask`). The classifier uses the optional `classifier_model` setting (`provider/model`, set in Settings → Tool approvals); when empty it falls back to the session's chat model. A separate small model from another provider avoids sharing the chat model's blind spots and saves cost. The optional `classifier_reasoning` setting (`auto`, `off`, `low`, `medium`, `high`) sets the classifier's reasoning level for approval checks and `/goal` extensions; bifrost maps it per provider (`off` sends effort `none`), and it is ignored for models whose metadata does not report reasoning support.
 - Blocked loop waits on a per-call channel (with `ctx.Done()`), emits `approval_required`, and resumes or injects "Denied by user".
@@ -228,7 +229,11 @@ CREATE TABLE settings (
 
 **Subagents:** `subagent_run(tasks[1..4], max_steps)` splits a big task into independent pieces. Each task runs in its own fresh `[subagent] …` session (same provider/model, same working dir and workspace) through the headless loop, in parallel, and only the child's final assistant message comes back as `<subagent_result n="i">` (capped like any tool output), keeping the parent's context small. Children are headless, so `ask`-gated tools (memory/skill writes, unsourced `web_fetch`) are auto-denied, and they never get `subagent_run` (depth 1, enforced in both the tool list and the tool itself). Step budget defaults to 15, max 40, with a 15 min timeout. Child token/cost events are forwarded to the parent's cost meter. Child sessions stay in the session list for inspection. Default approval: `auto`.
 
-**Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunHeadless` with the job's `max_steps`; `ask`-gated tools are auto-denied (never hang); record status; broadcast `cron_completed`.
+**Scheduling from chat:** `schedule_list`, `schedule_create` and `schedule_delete` let the agent manage cron jobs. Create and delete default to `ask`, because the prompt runs later without the user watching. A job made in a chat keeps that chat's model and posts each report back to it; `once` disables the job after its next scheduled run. A scheduled run that replies `NOTHING_TO_REPORT` stays quiet. The previous report is not put into the next run's prompt (it may hold web text, which must not gain the authority of a user request); the run reads it through the `previous_report` tool, marked as data.
+
+**Approval inbox and notifications:** scheduled runs are live turns, so open chats stream them and Stop cancels them. Their pending approvals are listed by `GET /api/approvals` and answered by `POST /api/approvals/{id}`; they are held in memory, so a restart cancels the run. Subagents stay headless and are denied. The optional notification target is an ntfy topic (URL and write-only token, in the encrypted runtime config). Core posts to it on approval requests, reports and failures, naming only the job and tool, never arguments or report text. The URL is user-set, so private addresses are allowed; redirects are not followed.
+
+**Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunUnattended` with the job's `max_steps`; an `ask`-gated call waits in the approval inbox for up to 24 h (waiting does not count against the run's time limit), then is denied; record status; broadcast `cron_completed`.
 
 ### 7. Server & UI (`internal/server/`, `ui/`)
 - **Network guard:** reject requests to `:8080` whose `RemoteAddr` is in `JAMMY_INTERNAL_CIDR` (`172.30.0.0/24`) with 403, so the workspace can't reach the UI/API.
@@ -367,7 +372,7 @@ go test -race -v ./internal/agent/... ./internal/cron/...
 # 2. Skills: with 2 skills in /data/skills/, the prompt holds only index lines until skill_load runs.
 # 3. FTS5: session_search from Session B finds a distinctive phrase from Session A.
 # 4. PTY: `export JAMMY_TEST=42` then `echo $JAMMY_TEST` on /pty/test returns 42.
-# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool is denied, not hung.
+# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool waits in the inbox and runs only after Approve.
 ```
 
 **Phase 3B**
@@ -379,7 +384,7 @@ docker compose up -d --build
 # 3. Browser isolation: docker exec jammy-browser cannot reach 172.30.0.2 or jammy-core:8080; a page that fetches http://169.254.169.254/ or http://127.0.0.1/ gets a proxy 403; egress_audit shows the browser-tagged requests.
 # 4. Injection: a page containing "ignore previous instructions" does not change agent behaviour.
 # 4b. A page serving a Cloudflare-style challenge returns the "blocked by bot protection" result, not challenge text.
-# 5. Cron: web_fetch of a non-search URL is denied, not hung.
+# 5. Cron: web_fetch of a non-search URL waits in the inbox; Deny is honoured.
 docker inspect jammy-browser --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'   # only jammy_browser
 ```
 
