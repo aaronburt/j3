@@ -203,6 +203,9 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 		if name == "web_fetch" && a.Fetch == nil {
 			continue
 		}
+		if strings.HasPrefix(name, "browser_") && a.Browser == nil {
+			continue
+		}
 		if name == "web_screenshot" && (a.Fetch == nil || !a.hasVision()) {
 			continue
 		}
