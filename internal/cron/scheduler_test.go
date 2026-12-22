@@ -21,7 +21,7 @@ type fakeRunner struct {
 	fn func(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error
 }
 
-func (f *fakeRunner) RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
+func (f *fakeRunner) RunScheduled(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error {
 	return f.fn(ctx, sessionID, prompt, maxSteps, emit)
 }
 
@@ -741,5 +741,45 @@ func TestConcurrentReloadAndStopNoLeak(t *testing.T) {
 	after := runtime.NumGoroutine()
 	if after > before+8 {
 		t.Fatalf("leaked goroutines: before %d after %d", before, after)
+	}
+}
+
+func TestRunClockPauses(t *testing.T) {
+	var expired atomic.Bool
+	c := newRunClock(80*time.Millisecond, func() { expired.Store(true) })
+	defer c.stop()
+	c.pause()
+	time.Sleep(160 * time.Millisecond)
+	if expired.Load() {
+		t.Fatal("expired while waiting for the user")
+	}
+	c.resume()
+	time.Sleep(200 * time.Millisecond)
+	if !expired.Load() {
+		t.Fatal("did not expire after resuming")
+	}
+}
+
+func TestRunJobDeliversReport(t *testing.T) {
+	ctx := context.Background()
+	for reply, want := range map[string]string{"fare dropped": "fare dropped", "NOTHING_TO_REPORT.": ""} {
+		st := openStore(t)
+		if err := st.SaveCron(ctx, job("j1")); err != nil {
+			t.Fatal(err)
+		}
+		r := &fakeRunner{fn: func(ctx context.Context, sessionID, _ string, _ int, _ func(agent.Event)) error {
+			_, err := st.AddMessage(ctx, store.Message{SessionID: sessionID, Role: "assistant", Text: reply, PayloadJSON: "{}"})
+			return err
+		}}
+		s := New(st, r, holder("p", "m"), nil)
+		var got []Result
+		s.Deliver = func(_ context.Context, res Result) { got = append(got, res) }
+		s.runJob(ctx, job("j1"))
+		if len(got) != 1 || got[0].Report != want || got[0].Status != "ok" {
+			t.Fatalf("%q: delivered %+v", reply, got)
+		}
+		if saved := getCron(t, st, "j1").LastReport; saved != want {
+			t.Fatalf("%q: saved report %q", reply, saved)
+		}
 	}
 }

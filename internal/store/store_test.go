@@ -165,6 +165,7 @@ func TestAuditSourceMigrationOnExistingDB(t *testing.T) {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+CREATE TABLE cron_jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 INSERT INTO egress_audit (domain, method, allowed) VALUES ('old.test', 'GET', 1);
 PRAGMA user_version = 1;`); err != nil {
 		t.Fatal(err)
@@ -181,7 +182,7 @@ PRAGMA user_version = 1;`); err != nil {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 3 {
+	if version != 5 {
 		t.Fatalf("user_version %d", version)
 	}
 	if err := s.LogEgress(ctx, "browser", "new.test", "GET", false); err != nil {

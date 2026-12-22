@@ -89,6 +89,18 @@ func (a *Approvals) Reply(id string, approve bool) bool {
 
 func approvalPreview(tc llm.ToolCall) string {
 	switch tc.Name {
+	case "schedule_create":
+		var args scheduleArgs
+		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
+			when := args.Schedule
+			if args.Once {
+				when += " (once)"
+			}
+			if args.AppID != "" {
+				when += "\nkeeps pinned app " + args.AppID + " updated"
+			}
+			return args.Name + "\n" + when + "\n\n" + args.Prompt
+		}
 	case "memory_append":
 		var args struct {
 			Text string `json:"text"`

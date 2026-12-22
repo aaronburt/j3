@@ -1,4 +1,4 @@
-export type Page = "chat" | "sessions" | "brain" | "network" | "crons" | "activity" | "settings";
+export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "crons" | "activity" | "settings";
 
 export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
 
@@ -438,6 +438,43 @@ export async function runCron(id: string): Promise<void> {
   await request<{ status: string }>("POST", `/api/crons/${encodeURIComponent(id)}/run`);
 }
 
+export type AppJSON = {
+  id: string;
+  name: string;
+  rev: number;
+  updated_at: string;
+  schedule: string;
+  instructions: string;
+  cron_id: string;
+  paused: boolean;
+  last_run_at: string | null;
+  last_status: string;
+};
+
+export async function listApps(): Promise<AppJSON[]> {
+  return request<AppJSON[]>("GET", "/api/apps");
+}
+
+export async function pinApp(name: string, path: string): Promise<AppJSON> {
+  return request<AppJSON>("POST", "/api/apps", { name, path });
+}
+
+export async function deleteApp(id: string): Promise<void> {
+  await request<void>("DELETE", `/api/apps/${encodeURIComponent(id)}`);
+}
+
+export async function saveAppState(id: string, state: unknown): Promise<void> {
+  await request<void>("PUT", `/api/apps/${encodeURIComponent(id)}/state`, { state });
+}
+
+export async function setAppSchedule(id: string, schedule: string, instructions: string): Promise<AppJSON> {
+  return request<AppJSON>("PUT", `/api/apps/${encodeURIComponent(id)}/schedule`, { schedule, instructions });
+}
+
+export function appPageURL(id: string, rev: number): string {
+  return `/api/apps/${encodeURIComponent(id)}/page?rev=${rev}`;
+}
+
 export function uploadPreviewURL(filePath: string): string | null {
   const prefix = "/workspace/uploads/";
   if (!filePath.startsWith(prefix)) return null;
@@ -607,4 +644,36 @@ export async function putSecret(name: string, hosts: string[], value?: string): 
 export async function deleteSecret(name: string): Promise<SecretJSON[]> {
   const data = await request<{ secrets: SecretJSON[] | null }>("DELETE", `/api/secrets/${encodeURIComponent(name)}`);
   return data.secrets ?? [];
+}
+
+export type ApprovalJSON = {
+  id: string;
+  session_id: string;
+  title: string;
+  tool: string;
+  preview: string;
+  reason?: string;
+  created_at: string;
+};
+
+export async function listApprovals(): Promise<ApprovalJSON[]> {
+  return request<ApprovalJSON[]>("GET", "/api/approvals");
+}
+
+export async function replyApproval(id: string, approve: boolean): Promise<void> {
+  await request<void>("POST", `/api/approvals/${encodeURIComponent(id)}`, { approve });
+}
+
+export type NotificationsJSON = { url: string; has_token: boolean; public_url: string };
+
+export async function getNotifications(): Promise<NotificationsJSON> {
+  return request<NotificationsJSON>("GET", "/api/notifications");
+}
+
+export async function putNotifications(body: { url: string; token?: string; public_url: string }): Promise<NotificationsJSON> {
+  return request<NotificationsJSON>("PUT", "/api/notifications", body);
+}
+
+export async function testNotification(): Promise<void> {
+  await request<void>("POST", "/api/notifications/test");
 }

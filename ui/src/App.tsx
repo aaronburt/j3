@@ -4,13 +4,17 @@ import {
   ApiError,
   createSession,
   deleteSession,
+  listApps,
   listAudit,
+  listApprovals,
   listCrons,
   listMessages,
   listSessions,
   logout as apiLogout,
   logoutAll as apiLogoutAll,
   me,
+  type AppJSON,
+  type ApprovalJSON,
   type AuditEntry,
   type ChatItem,
   type CronJSON,
@@ -18,6 +22,7 @@ import {
   type Session,
   type SessionJSON,
 } from "./api";
+import { Apps } from "./Apps";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
@@ -31,6 +36,7 @@ import { cx } from "./ui";
 import { Socket } from "./ws";
 
 const titles: Partial<Record<Page, string>> = {
+  apps: "Apps",
   brain: "Brain",
   network: "Network and security",
   crons: "Scheduled jobs",
@@ -124,7 +130,11 @@ export function App() {
   const [state, setState] = useState<AppState>({ sessions: [] });
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [crons, setCrons] = useState<CronJSON[]>([]);
-  const [page, setPage] = useState<Page>("chat");
+  const [apps, setApps] = useState<AppJSON[]>([]);
+  const [appId, setAppId] = useState("");
+  // A "needs approval" notification links to #approvals.
+  const [page, setPage] = useState<Page>(() => (window.location.hash === "#approvals" ? "crons" : "chat"));
+  const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
@@ -141,6 +151,14 @@ export function App() {
 
   const refreshCrons = useCallback(() => {
     listCrons().then(setCrons, () => {});
+  }, []);
+
+  const refreshApps = useCallback(() => {
+    listApps().then(setApps, () => {});
+  }, []);
+
+  const refreshApprovals = useCallback(() => {
+    listApprovals().then(setApprovals, () => {});
   }, []);
 
   const refreshSessions = useCallback(() => {
@@ -179,6 +197,9 @@ export function App() {
       setState({ sessions: [] });
       setAudit([]);
       setCrons([]);
+      setApps([]);
+      setAppId("");
+      setApprovals([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -266,15 +287,27 @@ export function App() {
       } else if (event.type === "cron_completed") {
         refreshCrons();
         refreshSessions();
+        refreshApps();
+      } else if (event.type === "approvals_changed") {
+        refreshApprovals();
       } else if (event.type === "egress_blocked") {
         refreshAudit();
+      }
+      // Tools change apps and their refresh jobs; the server announces the rest.
+      if (event.type === "apps_changed" || event.type === "turn_done" || (event.type === "tool_end" && /^(app|schedule)_/.test(event.name ?? ""))) {
+        refreshApps();
       }
     });
     return () => {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions, refreshAudit]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals]);
+
+  // Also covers requests made while this device was disconnected.
+  useEffect(() => {
+    if (authed && connected) refreshApprovals();
+  }, [authed, connected, refreshApprovals]);
 
   useEffect(() => {
     if (!sessionId || sessionIdFromHash() === sessionId) return;
@@ -283,6 +316,10 @@ export function App() {
 
   useEffect(() => {
     const onHashChange = () => {
+      if (window.location.hash === "#approvals") {
+        setPage("crons");
+        return;
+      }
       const id = sessionIdFromHash();
       if (!id || !state.sessions.some((s) => s.id === id)) return;
       setActionError("");
@@ -310,7 +347,8 @@ export function App() {
   useEffect(() => {
     if (!authed) return;
     refreshCrons();
-  }, [authed, refreshCrons]);
+    refreshApps();
+  }, [authed, refreshCrons, refreshApps]);
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
   if (!authed) {
@@ -325,6 +363,7 @@ export function App() {
   }
 
   const navigate = (next: Page) => {
+    if (next === "apps") setAppId("");
     setPage(next);
     if (window.innerWidth <= 760) setHistoryOpen(false);
   };
@@ -348,6 +387,12 @@ export function App() {
     } catch {
       // Best effort: a leftover blank session is harmless and gets reused by New chat.
     }
+  };
+
+  const openApp = (id: string) => {
+    setAppId(id);
+    setPage("apps");
+    if (window.innerWidth <= 760) setHistoryOpen(false);
   };
 
   const pickSession = (id: string) => {
@@ -423,6 +468,8 @@ export function App() {
     setState({ sessions: [] });
     setAudit([]);
     setCrons([]);
+    setApps([]);
+    setAppId("");
     setSessionId("");
     setPage("chat");
     setChats({});
@@ -451,10 +498,19 @@ export function App() {
           toggleHistory={() => setHistoryOpen((v) => !v)}
           newChat={() => void newChat()}
           blocked={blockedCount(audit)}
+          approvals={approvals.length}
           dark={theme.dark}
           toggleDark={theme.toggleDark}
         />
-        <HistoryPanel sessions={state.sessions} sessionId={sessionId} pickSession={pickSession} deleteSession={(id) => void removeSession(id)} />
+        <HistoryPanel
+          sessions={state.sessions}
+          sessionId={sessionId}
+          pickSession={pickSession}
+          deleteSession={(id) => void removeSession(id)}
+          apps={apps}
+          appId={page === "apps" ? appId : ""}
+          openApp={openApp}
+        />
         <div className="stage">
           <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
           {actionError && (
@@ -479,9 +535,10 @@ export function App() {
               toolVisibility={toolPrefs.toolVisibility}
             />
           )}
+          {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
-          {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
+          {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} approvals={approvals} refreshApprovals={refreshApprovals} />}
           {page === "activity" && <Activity socket={socket} sessions={state.sessions} onOpen={pickSession} />}
           {page === "settings" && (
             <Settings

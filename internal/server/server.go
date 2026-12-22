@@ -33,6 +33,7 @@ type Server struct {
 	Allow           *proxy.Allowlist
 	Hub             *Hub
 	live            liveRegistry
+	inbox           approvalInbox
 	Cron            CronControl
 	SyncProviders   func(rc *config.RuntimeConfig) error
 	settingsMu      sync.Mutex
@@ -112,11 +113,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/mcp/test", s.testMCP)
 	mux.HandleFunc("POST /api/mcp/{name}/refresh", s.refreshMCP)
 	mux.HandleFunc("POST /api/mcp/{name}/reconnect", s.reconnectMCP)
+	mux.HandleFunc("GET /api/apps", s.listApps)
+	mux.HandleFunc("POST /api/apps", s.createApp)
+	mux.HandleFunc("DELETE /api/apps/{id}", s.deleteApp)
+	mux.HandleFunc("GET /api/apps/{id}/page", s.getAppPage)
+	mux.HandleFunc("PUT /api/apps/{id}/state", s.putAppState)
+	mux.HandleFunc("PUT /api/apps/{id}/schedule", s.putAppSchedule)
 	mux.HandleFunc("GET /api/crons", s.listCrons)
 	mux.HandleFunc("POST /api/crons", s.createCron)
 	mux.HandleFunc("PUT /api/crons/{id}", s.updateCron)
 	mux.HandleFunc("DELETE /api/crons/{id}", s.deleteCron)
 	mux.HandleFunc("POST /api/crons/{id}/run", s.runCron)
+	mux.HandleFunc("GET /api/approvals", s.listApprovals)
+	mux.HandleFunc("POST /api/approvals/{id}", s.replyApproval)
+	mux.HandleFunc("GET /api/notifications", s.getNotifications)
+	mux.HandleFunc("PUT /api/notifications", s.putNotifications)
+	mux.HandleFunc("POST /api/notifications/test", s.testNotification)
 	mux.HandleFunc("POST /api/run", s.runCode)
 	mux.HandleFunc("GET /ws", s.ws)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
