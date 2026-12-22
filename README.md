@@ -14,7 +14,7 @@ internet access.
 | `jammy-core` | Trusted control plane: web UI, agent loop, SQLite, LLM/MCP router, SSRF-hardened egress proxy. |
 | `jammy-workspace` | Untrusted Ubuntu sandbox running `jammy-execd`. Internal network only; reaches the internet through core's allowlisting proxy. |
 | `jammy-search` | Stock SearXNG for `web_search`. |
-| `jammy-browser` | Headless Chromium for `web_fetch`, driven over CDP; egress only through core. |
+| `jammy-browser` | Headless Chromium for `web_fetch` and for clicking and filling in forms (`browser_*` tools), driven over CDP; egress only through core. |
 
 See [PLAN.md](PLAN.md) for the full design and security model.
 
