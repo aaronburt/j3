@@ -258,13 +258,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		turnCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		active := &wsTurn{cancel: cancel, done: make(chan struct{})}
 		turns[m.SessionID] = active
-		s.live.begin(m.SessionID, cancel)
+		lt := s.live.begin(m.SessionID, cancel)
 		turnsMu.Unlock()
 		go func() {
 			emit(agent.Event{Type: "turn_started", SessionID: m.SessionID})
 			defer func() {
 				active.cancel()
-				s.endChat(m.SessionID)
+				s.endChat(m.SessionID, lt)
 				turnsMu.Lock()
 				if turns[m.SessionID] == active {
 					delete(turns, m.SessionID)

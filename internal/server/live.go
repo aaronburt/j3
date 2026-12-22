@@ -37,22 +37,15 @@ func (r *liveRegistry) begin(sessionID string, cancel context.CancelFunc) *liveT
 	return t
 }
 
-// endTurn drops t unless a newer turn has already taken its place.
-func (r *liveRegistry) endTurn(sessionID string, t *liveTurn) {
+// endTurn drops t unless a newer turn has already taken its place, and reports
+// whether t had been detached.
+func (r *liveRegistry) endTurn(sessionID string, t *liveTurn) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.turns[sessionID] == t {
 		delete(r.turns, sessionID)
 	}
-	r.mu.Unlock()
-}
-
-// end drops the session's turn and reports whether it had been detached.
-func (r *liveRegistry) end(sessionID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	t := r.turns[sessionID]
-	delete(r.turns, sessionID)
-	return t != nil && t.detached
+	return t.detached
 }
 
 // detach marks the session's turn as having no owning connection and passes

@@ -52,8 +52,8 @@ func (s *Server) observeChat(e agent.Event) {
 	}
 }
 
-func (s *Server) endChat(sessionID string) {
-	if s.live.end(sessionID) {
+func (s *Server) endChat(sessionID string, turn *liveTurn) {
+	if s.live.endTurn(sessionID, turn) {
 		s.inbox.remove(func(i inboxItem) bool { return i.SessionID == sessionID })
 		s.publish(agent.Event{Type: "approvals_changed"})
 	}

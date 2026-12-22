@@ -94,6 +94,10 @@ has closed. `GET /api/approvals` returns
 `POST /api/crons`, `PUT /api/crons/{id}` (the whole job), `DELETE /api/crons/{id}`
 and `POST /api/crons/{id}/run` manage them.
 
+## Goals, apps and activity
+
+`/api/goals`, `/api/apps` and `GET /api/activity` back those three screens.
+
 ## Settings and administration
 
 `/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/memory`,
