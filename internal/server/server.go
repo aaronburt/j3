@@ -121,6 +121,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/apps/{id}/page", s.getAppPage)
 	mux.HandleFunc("PUT /api/apps/{id}/state", s.putAppState)
 	mux.HandleFunc("PUT /api/apps/{id}/schedule", s.putAppSchedule)
+	mux.HandleFunc("GET /api/timezone", s.getTimeZone)
+	mux.HandleFunc("PUT /api/timezone", s.putTimeZone)
 	mux.HandleFunc("GET /api/crons", s.listCrons)
 	mux.HandleFunc("POST /api/crons", s.createCron)
 	mux.HandleFunc("PUT /api/crons/{id}", s.updateCron)

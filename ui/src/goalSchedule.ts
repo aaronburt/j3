@@ -6,10 +6,25 @@ export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 
 export const defaultSchedule: ScheduleForm = { frequency: "weekly", time: "09:00", day: 1, custom: "" };
 
-export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+let chosenZone = "";
+
+/** Sets the zone core reads the user's times in, which may differ from the browser's. */
+export function setUserZone(zone: string) {
+  chosenZone = zone;
+}
+
+export const userZone = () => chosenZone || browserZone();
+
+/** A schedule without the prefix naming the user's own zone. */
+export function localSchedule(schedule: string, zone: string = userZone()): string {
+  const prefix = `CRON_TZ=${zone} `;
+  return schedule.startsWith(prefix) ? schedule.slice(prefix.length) : schedule;
+}
 
 /** The cron expression for a form, fired at local time in zone. */
-export function buildSchedule(f: ScheduleForm, zone: string = localZone()): string {
+export function buildSchedule(f: ScheduleForm, zone: string = userZone()): string {
   if (f.frequency === "manual") return "";
   if (f.frequency === "custom") return f.custom.trim();
   const [hour, minute] = f.time.split(":").map(Number);
@@ -27,7 +42,7 @@ function simple(schedule: string): Simple | null {
 }
 
 /** The form for a stored schedule. Anything a preset cannot hold exactly stays custom. */
-export function parseSchedule(schedule: string, zone: string = localZone()): ScheduleForm {
+export function parseSchedule(schedule: string, zone: string = userZone()): ScheduleForm {
   if (!schedule) return { ...defaultSchedule, frequency: "manual" };
   const s = simple(schedule);
   if (!s || s.zone !== zone) return { ...defaultSchedule, frequency: "custom", custom: schedule };
@@ -35,7 +50,7 @@ export function parseSchedule(schedule: string, zone: string = localZone()): Sch
   return { frequency, time: s.time, day: frequency === "weekly" ? Number(s.days) : 1, custom: "" };
 }
 
-export function describeSchedule(schedule: string, zone: string = localZone()): string {
+export function describeSchedule(schedule: string, zone: string = userZone()): string {
   if (!schedule) return "Only when you ask";
   const s = simple(schedule);
   if (!s) return schedule;

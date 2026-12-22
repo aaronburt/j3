@@ -14,8 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	robfig "github.com/robfig/cron/v3"
-
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
 )
@@ -33,8 +31,6 @@ const (
 	goalSessionPrefix = "Goal: "
 )
 
-var goalScheduleParser = robfig.NewParser(robfig.Minute | robfig.Hour | robfig.Dom | robfig.Month | robfig.Dow)
-
 var goalRecordClose = regexp.MustCompile(`(?i)</\s*goal_record\b[^>]*>`)
 
 // NextGoalCheck returns the first time after `after` that the schedule fires,
@@ -43,7 +39,7 @@ func NextGoalCheck(schedule string, after time.Time) (*time.Time, error) {
 	if schedule == "" {
 		return nil, nil
 	}
-	s, err := goalScheduleParser.Parse(schedule)
+	s, err := ParseSchedule(schedule)
 	if err != nil {
 		return nil, fmt.Errorf("invalid schedule: %w", err)
 	}
@@ -170,21 +166,36 @@ func (a *Agent) goalContext(ctx context.Context, sessionID string) string {
 		"If you need something from the user, put the question in goal_progress and stop. Finish with a short report of what changed. (Goal id " + g.ID + ".)"
 }
 
-// preview is approvalPreview, naming the goal a goal_update is about.
+// preview is approvalPreview, naming the goal a goal_update is about and
+// showing schedules in the user's time zone.
 func (a *Agent) preview(ctx context.Context, tc llm.ToolCall) string {
-	text := approvalPreview(tc)
-	if tc.Name != "goal_update" || a.Store == nil {
-		return text
+	switch tc.Name {
+	case "schedule_create":
+		var args scheduleArgs
+		if json.Unmarshal([]byte(tc.Arguments), &args) == nil {
+			args.Schedule = ZonedSchedule(args.Schedule, a.userZone(ctx))
+			if raw, err := json.Marshal(args); err == nil {
+				tc.Arguments = string(raw)
+			}
+		}
+	case "goal_create":
+		if text, ok := goalPreview(tc.Arguments, a.userZone(ctx), ""); ok {
+			return text
+		}
+	case "goal_update":
+		var args struct {
+			GoalID string `json:"goal_id"`
+		}
+		if a.Store == nil || json.Unmarshal([]byte(tc.Arguments), &args) != nil {
+			break
+		}
+		g, err := a.Store.GetGoal(ctx, args.GoalID)
+		if err != nil {
+			break
+		}
+		if text, ok := goalPreview(tc.Arguments, a.userZone(ctx), g.Schedule); ok {
+			return "Changes to \"" + g.Title + "\"\n" + text
+		}
 	}
-	var args struct {
-		GoalID string `json:"goal_id"`
-	}
-	if json.Unmarshal([]byte(tc.Arguments), &args) != nil {
-		return text
-	}
-	g, err := a.Store.GetGoal(ctx, args.GoalID)
-	if err != nil {
-		return text
-	}
-	return "Changes to \"" + g.Title + "\"\n" + text
+	return approvalPreview(tc)
 }

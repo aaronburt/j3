@@ -110,7 +110,7 @@ function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () =>
         )}
         {schedule.frequency === "custom" && (
           <label className={cx(field, "min-w-48 flex-1")}>
-            Cron expression (UTC)
+            Cron expression (your time zone)
             <input value={schedule.custom} required onChange={(e) => set({ custom: e.target.value })} placeholder="0 9 1 * *" className={cx(inputClass, "font-mono")} />
           </label>
         )}

@@ -66,6 +66,15 @@ func TestGoalsAPI(t *testing.T) {
 	do("PUT", "/api/goals/"+g.ID, `{"status":"later"}`, http.StatusBadRequest)
 	do("PUT", "/api/goals/none", `{}`, http.StatusNotFound)
 	do("POST", "/api/goals/"+g.ID+"/check", ``, http.StatusServiceUnavailable)
+	if err := st.SetDetectedTimeZone(t.Context(), "Asia/Tokyo"); err != nil {
+		t.Fatal(err)
+	}
+	if got := do("POST", "/api/goals", `{"title":"Zoned","objective":"o","schedule":"0 9 * * *"}`, http.StatusCreated); got.Schedule != "CRON_TZ=Asia/Tokyo 0 9 * * *" {
+		t.Fatalf("%q", got.Schedule)
+	}
+	if got := do("PUT", "/api/goals/"+g.ID, `{"schedule":"0 8 * * *"}`, http.StatusOK); got.Schedule != "CRON_TZ=Asia/Tokyo 0 8 * * *" {
+		t.Fatalf("%q", got.Schedule)
+	}
 	do("DELETE", "/api/goals/"+g.ID, ``, http.StatusNoContent)
 	do("DELETE", "/api/goals/"+g.ID, ``, http.StatusNotFound)
 }
