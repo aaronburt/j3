@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity } from "./Activity";
 import {
   ApiError,
   createSession,
@@ -33,6 +34,7 @@ const titles: Partial<Record<Page, string>> = {
   brain: "Brain",
   network: "Network and security",
   crons: "Scheduled jobs",
+  activity: "Activity",
   settings: "Settings",
   sessions: "Sessions",
 };
@@ -480,6 +482,7 @@ export function App() {
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
           {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
+          {page === "activity" && <Activity socket={socket} sessions={state.sessions} onOpen={pickSession} />}
           {page === "settings" && (
             <Settings
               flavour={theme.flavour}

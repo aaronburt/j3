@@ -51,6 +51,7 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
       { key: "cmd-brain", section: "Pages", label: "Brain and memory", hint: "SOUL, memory and skills", icon: "brain", action: () => onNavigate("brain") },
       { key: "cmd-network", section: "Pages", label: "Network and security", hint: "Egress allowlist and audit", icon: "network", action: () => onNavigate("network") },
       { key: "cmd-crons", section: "Pages", label: "Scheduled jobs", hint: "Cron jobs and runs", icon: "clock", action: () => onNavigate("crons") },
+      { key: "cmd-activity", section: "Pages", label: "Activity", hint: "Everything Jammy did", icon: "activity", action: () => onNavigate("activity") },
       { key: "cmd-settings", section: "Pages", label: "Settings", hint: "Providers, models and approvals", icon: "settings", action: () => onNavigate("settings") },
       { key: "cmd-logout", section: "Account", label: "Log out", icon: "logout", danger: true, action: onLogout },
     ];

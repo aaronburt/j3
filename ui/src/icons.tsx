@@ -31,6 +31,7 @@ const paths = {
   smart: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z",
   copy: "M9 9h11v11H9zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
   play: "M8 5v14l11-7z",
+  activity: "M22 12h-4l-3 9L9 3l-3 9H2",
 } as const;
 
 export type IconName = keyof typeof paths;
