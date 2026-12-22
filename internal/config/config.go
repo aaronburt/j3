@@ -183,9 +183,14 @@ var DefaultApprovals = map[string]string{
 	"ssh_exec":           "smart",
 	"secret_list":        "auto",
 	"http_request":       "ask",
-	"memory_append":      "ask",
-	"memory_replace":     "ask",
-	"skill_save":         "ask",
+	// Scheduled prompts run later without the user watching.
+	"schedule_list":   "auto",
+	"schedule_create": "ask",
+	"schedule_delete": "ask",
+	"previous_report": "auto",
+	"memory_append":   "ask",
+	"memory_replace":  "ask",
+	"skill_save":      "ask",
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {

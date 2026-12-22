@@ -28,6 +28,7 @@ type cronJSON struct {
 	LastRunAt     *time.Time `json:"last_run_at"`
 	LastStatus    string     `json:"last_status"`
 	LastSessionID string     `json:"last_session_id"`
+	Once          bool       `json:"once"`
 }
 
 type cronRequest struct {
@@ -53,6 +54,7 @@ func toCronJSON(j store.CronJob) cronJSON {
 		LastRunAt:     j.LastRunAt,
 		LastStatus:    j.LastStatus,
 		LastSessionID: j.LastSessionID,
+		Once:          j.RunOnce,
 	}
 }
 

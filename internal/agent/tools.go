@@ -189,6 +189,8 @@ var toolOrder = []string{
 	"session_search", "web_search", "web_fetch", "web_screenshot",
 	"attach_file", "vision_analyze", "ocr_extract", "audio_transcribe", "audio_speak",
 	"mcp_list_resources", "mcp_read_resource",
+	"schedule_list", "schedule_create", "schedule_delete",
+	"previous_report",
 }
 
 func (a *Agent) ToolDefs() []schemas.ChatTool {
@@ -220,6 +222,13 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 			continue
 		}
 		if (name == "ssh_hosts" || name == "ssh_exec") && a.SSH == nil {
+			continue
+		}
+		// previous_report is added per run, only when there is one to read.
+		if name == "previous_report" {
+			continue
+		}
+		if strings.HasPrefix(name, "schedule_") && a.Scheduler == nil {
 			continue
 		}
 		out = append(out, toolTable[name].def)

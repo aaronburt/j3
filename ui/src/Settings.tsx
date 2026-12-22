@@ -56,6 +56,8 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "mcp_read_resource", fallback: "auto" },
   { name: "ssh_exec", fallback: "smart" },
   { name: "http_request", fallback: "ask" },
+  { name: "schedule_create", fallback: "ask" },
+  { name: "schedule_delete", fallback: "ask" },
 ];
 
 type Props = {

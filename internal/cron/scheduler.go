@@ -29,10 +29,21 @@ func ValidSchedule(schedule string) error {
 var errSchedulerNotRunning = errors.New("cron scheduler is not running")
 
 type Runner interface {
-	RunHeadless(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error
+	RunScheduled(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error
+}
+
+// Result is what a finished run has to tell the user. Report is empty when
+// there is nothing new.
+type Result struct {
+	Job       store.CronJob
+	SessionID string
+	Report    string
+	Status    string
 }
 
 type Scheduler struct {
+	// Deliver, when set, receives each run's result.
+	Deliver  func(context.Context, Result)
 	st       *store.Store
 	runner   Runner
 	cfg      *config.Holder
@@ -65,6 +76,9 @@ func New(st *store.Store, r Runner, cfg *config.Holder, onDone func(agent.Event)
 		locks:    map[string]*sync.Mutex{},
 	}
 }
+
+// Validate reports whether schedule is a five-field cron expression.
+func (s *Scheduler) Validate(schedule string) error { return ValidSchedule(schedule) }
 
 func (s *Scheduler) Start(ctx context.Context) error {
 	s.mu.Lock()
@@ -214,6 +228,15 @@ func (s *Scheduler) tick(job store.CronJob) {
 	if !started || base == nil {
 		return
 	}
+	if job.RunOnce {
+		ctx := context.WithoutCancel(base)
+		if err := s.st.DisableCron(ctx, job.ID); err != nil {
+			log.Printf("cron %s: disable one-off: %v", job.ID, err)
+		}
+		if err := s.Reload(ctx); err != nil {
+			log.Printf("cron %s: reload: %v", job.ID, err)
+		}
+	}
 	s.runJob(base, job)
 }
 
@@ -255,6 +278,14 @@ func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 		return
 	}
 	defer mu.Unlock()
+	// The job passed in is from the last Reload; pick up its latest report.
+	if jobs, err := s.st.ListCrons(ctx); err == nil {
+		for _, j := range jobs {
+			if j.ID == job.ID {
+				job.LastReport = j.LastReport
+			}
+		}
+	}
 	status, sessionID := s.execute(ctx, job)
 	if err := s.st.RecordCronRun(context.WithoutCancel(ctx), job.ID, status, sessionID); err != nil {
 		log.Printf("cron %s: record run: %v", job.ID, err)
@@ -262,6 +293,39 @@ func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 	if s.onDone != nil {
 		s.onDone(agent.Event{Type: "cron_completed", SessionID: sessionID, Name: job.Name, Text: status})
 	}
+	// A run cut short by shutdown has nothing to tell anyone.
+	if ctx.Err() != nil {
+		return
+	}
+	report := s.report(ctx, sessionID, status)
+	if report != "" {
+		if err := s.st.SetCronReport(ctx, job.ID, report); err != nil {
+			log.Printf("cron %s: save report: %v", job.ID, err)
+		}
+	}
+	if s.Deliver != nil {
+		s.Deliver(ctx, Result{Job: job, SessionID: sessionID, Report: report, Status: status})
+	}
+}
+
+// report is the run's final reply, or "" if it failed or had nothing to say.
+func (s *Scheduler) report(ctx context.Context, sessionID, status string) string {
+	if sessionID == "" || strings.HasPrefix(status, "error: ") {
+		return ""
+	}
+	msgs, err := s.st.Messages(ctx, sessionID, 0)
+	if err != nil {
+		log.Printf("cron: read report: %v", err)
+		return ""
+	}
+	if len(msgs) == 0 || msgs[len(msgs)-1].Role != "assistant" {
+		return ""
+	}
+	text := strings.TrimSpace(msgs[len(msgs)-1].Text)
+	if strings.Trim(text, " .*`\"'") == agent.NothingToReport {
+		return ""
+	}
+	return text
 }
 
 func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, string) {
@@ -286,14 +350,14 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	runCtx, cancel := context.WithTimeout(agent.WithPreviousReport(ctx, job.LastReport), timeout)
 	defer cancel()
 	var (
 		denied   atomic.Int64
 		errMu    sync.Mutex
 		runError string
 	)
-	err := s.runner.RunHeadless(runCtx, sessionID, job.Prompt, job.MaxSteps, func(e agent.Event) {
+	err := s.runner.RunScheduled(runCtx, sessionID, job.Prompt, job.MaxSteps, func(e agent.Event) {
 		if isDenied(e) {
 			denied.Add(1)
 		}

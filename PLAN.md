@@ -219,6 +219,8 @@ CREATE TABLE settings (
 
 **Subagents:** `subagent_run(tasks[1..4], max_steps)` splits a big task into independent pieces. Each task runs in its own fresh `[subagent] …` session (same provider/model, same working dir and workspace) through the headless loop, in parallel, and only the child's final assistant message comes back as `<subagent_result n="i">` (capped like any tool output), keeping the parent's context small. Children are headless, so `ask`-gated tools (memory/skill writes, unsourced `web_fetch`) are auto-denied, and they never get `subagent_run` (depth 1, enforced in both the tool list and the tool itself). Step budget defaults to 15, max 40, with a 15 min timeout. Child token/cost events are forwarded to the parent's cost meter. Child sessions stay in the session list for inspection. Default approval: `auto`.
 
+**Scheduling from chat:** `schedule_list`, `schedule_create` and `schedule_delete` let the agent manage cron jobs. Create and delete default to `ask`, because the prompt runs later without the user watching. A job made in a chat keeps that chat's model and posts each report back to it; `once` disables the job after its next scheduled run. A scheduled run that replies `NOTHING_TO_REPORT` stays quiet. The previous report is not put into the next run's prompt (it may hold web text, which must not gain the authority of a user request); the run reads it through the `previous_report` tool, marked as data.
+
 **Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunHeadless` with the job's `max_steps`; `ask`-gated tools are auto-denied (never hang); record status; broadcast `cron_completed`.
 
 ### 7. Server & UI (`internal/server/`, `ui/`)

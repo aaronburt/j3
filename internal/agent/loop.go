@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -178,7 +179,9 @@ type Agent struct {
 	Fetch     fetcher
 	SSH       SSHGateway
 	// HTTPClient overrides the SSRF-safe client used by http_request (tests).
-	HTTPClient    *http.Client
+	HTTPClient *http.Client
+	// Scheduler runs scheduled jobs; nil hides the schedule_* tools.
+	Scheduler     Scheduler
 	ContextTokens int
 	sourceMu      sync.Mutex
 	sourced       map[string]map[string]struct{}
@@ -436,6 +439,57 @@ func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSt
 	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt, maxSteps: maxSteps, headless: true}, emit)
 }
 
+// NothingToReport is what a scheduled run replies with when the user does not
+// need to hear from it.
+const NothingToReport = "NOTHING_TO_REPORT"
+
+const scheduledNote = "\n\n(This is a scheduled run. Your final reply is sent to the user as a report. If there is nothing new or worth telling them, reply with exactly " + NothingToReport + ".)"
+
+type previousReportKey struct{}
+
+// WithPreviousReport makes a scheduled run's last report available through the
+// previous_report tool. It is deliberately not put in the prompt: it may
+// contain web text, which must not gain the authority of a user request.
+func WithPreviousReport(ctx context.Context, report string) context.Context {
+	return context.WithValue(ctx, previousReportKey{}, report)
+}
+
+func previousReportFrom(ctx context.Context) string {
+	report, _ := ctx.Value(previousReportKey{}).(string)
+	return report
+}
+
+// RunScheduled runs a scheduled job. Like RunHeadless it cannot ask for
+// approval, so calls that need it are denied.
+func (a *Agent) RunScheduled(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
+	return a.RunHeadless(ctx, sessionID, prompt+scheduledNote, maxSteps, emit)
+}
+
+// PostReport adds a scheduled job's report to the chat it was scheduled from.
+// It returns ErrTurnAlreadyRunning while that chat is busy.
+func (a *Agent) PostReport(ctx context.Context, sessionID, jobName, report string, emit func(Event)) error {
+	if _, err := a.Store.GetSession(ctx, sessionID); err != nil {
+		return err
+	}
+	run, err := a.beginRun(sessionID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, in := range a.detachRun(sessionID, run) {
+			if err := a.persistUserInput(context.WithoutCancel(ctx), sessionID, in.Prompt, in.Attachments, emit); err != nil {
+				log.Printf("scheduled report: keep message: %v", err)
+			}
+		}
+		emit(Event{Type: "turn_done", SessionID: sessionID})
+	}()
+	marker := fmt.Sprintf("Scheduled job %q ran.", jobName)
+	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, marker), llm.Turn{}); err != nil {
+		return err
+	}
+	return a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleAssistant, report), llm.Turn{})
+}
+
 func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 	rc := a.Config.Load()
 	if explicit, ok := rc.ExplicitPolicy(tc.Name); ok && explicit != "auto" {
@@ -628,6 +682,9 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 		}
 	}
 	tools := a.toolDefs(ctx)
+	if previousReportFrom(ctx) != "" && !opts.subagent {
+		tools = append(tools, toolTable["previous_report"].def)
+	}
 	if opts.subagent {
 		tools = slices.DeleteFunc(tools, func(t schemas.ChatTool) bool { return t.Function != nil && t.Function.Name == "subagent_run" })
 	}

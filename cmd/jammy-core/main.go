@@ -287,7 +287,9 @@ func main() {
 		}
 	}
 	scheduler := cron.New(db, srv.Agent, runtimeCfg, srv.Hub.Publish)
+	scheduler.Deliver = srv.DeliverScheduled
 	srv.Cron = scheduler
+	ag.Scheduler = scheduler
 	if err := scheduler.Start(ctx); err != nil {
 		log.Fatal(err)
 	}
