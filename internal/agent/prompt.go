@@ -86,11 +86,17 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 		parts = append(parts, "## Summary of the earlier conversation\n"+sess.CompactionSummary)
 	}
 
+	now := time.Now()
+	clock := "Current time (UTC): " + now.UTC().Format(time.RFC3339)
+	if zone := a.userZone(ctx); zone != "" {
+		clock += fmt.Sprintf("\nUser's time zone: %s. Their local time: %s. Times the user mentions are in this zone unless they say otherwise; give times to them in it.", zone, inZone(now, zone).Format("Monday 2006-01-02 15:04 MST"))
+	}
+
 	parts = append(parts, fmt.Sprintf(
-		"Current model: %s\nReasoning effort: %s\nCurrent time (UTC): %s\nWorking directory: %s\nMessages in the conversation start with a [UTC timestamp] that the system added when each one was sent. Use them to reason about elapsed time. Never write such a timestamp at the start of your own replies.",
+		"Current model: %s\nReasoning effort: %s\n%s\nWorking directory: %s\nMessages in the conversation start with a [UTC timestamp] that the system added when each one was sent. Use them to reason about elapsed time. Never write such a timestamp at the start of your own replies.",
 		modelLabel(sess.Provider, sess.Model),
 		a.reasoningEffortLabel(),
-		time.Now().UTC().Format(time.RFC3339),
+		clock,
 		sess.WorkingDir,
 	))
 

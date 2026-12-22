@@ -29,6 +29,7 @@ import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
+import { reportTimeZone } from "./timeZone";
 import { Goals } from "./Goals";
 import { Login } from "./Login";
 import { dropPendingApprovals } from "./messages";
@@ -359,6 +360,17 @@ export function App() {
     return () => {
       cancel = true;
     };
+  }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
+    reportTimeZone();
+    // A phone can change zone while the app stays open in the background.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reportTimeZone();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [authed]);
 
   useEffect(() => {

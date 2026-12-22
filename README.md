@@ -84,6 +84,13 @@ example "save this as a goal and check in weekly". A check-in does the next
 piece of work, asks you when it is stuck, and waits for your approval like a
 scheduled job does. Changing a goal's plan or schedule needs your approval.
 
+### Time zone
+
+Times you give ("every weekday at 8") are read in your browser's time zone, and
+schedules keep that local hour when the clocks change. **Settings > Time zone**
+overrides it. Schedules saved before this are unchanged and still run on the
+server's clock (UTC); edit the hour to move one.
+
 ### Login security
 
 - After 10 failed login or bearer-token attempts from one address within 5

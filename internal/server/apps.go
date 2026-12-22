@@ -169,6 +169,14 @@ func (s *Server) putAppSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id := r.PathValue("id")
+	current, err := s.Store.GetApp(r.Context(), id)
+	if err != nil {
+		appError(w, err)
+		return
+	}
+	if schedule != current.Schedule {
+		schedule = agent.ZonedSchedule(schedule, s.userZone(r))
+	}
 	job := store.CronJob{ID: newID(), Schedule: schedule}
 	if _, err := s.Store.SetAppSchedule(r.Context(), id, job, req.Instructions); err != nil {
 		appError(w, err)

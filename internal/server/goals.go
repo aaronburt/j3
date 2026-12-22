@@ -130,6 +130,7 @@ func (s *Server) createGoal(w http.ResponseWriter, r *http.Request) {
 	}
 	g := store.Goal{ID: newID(), Status: store.GoalActive}
 	req.apply(&g)
+	g.Schedule = agent.ZonedSchedule(g.Schedule, s.userZone(r))
 	if err := agent.NormalizeGoal(&g, time.Now()); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -158,9 +159,13 @@ func (s *Server) updateGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var invalid error
+	zone := s.userZone(r)
 	g, err := s.Store.MutateGoal(r.Context(), r.PathValue("id"), func(g *store.Goal) (string, error) {
 		next, schedule, status := g.NextCheckAt, g.Schedule, g.Status
 		req.apply(g)
+		if strings.TrimSpace(g.Schedule) != schedule {
+			g.Schedule = agent.ZonedSchedule(g.Schedule, zone)
+		}
 		if invalid = agent.NormalizeGoal(g, time.Now()); invalid != nil {
 			return "", invalid
 		}

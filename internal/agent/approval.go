@@ -102,7 +102,7 @@ func approvalPreview(tc llm.ToolCall) string {
 			return args.Name + "\n" + when + "\n\n" + args.Prompt
 		}
 	case "goal_create", "goal_update":
-		if s, ok := goalPreview(tc.Arguments); ok {
+		if s, ok := goalPreview(tc.Arguments, "", ""); ok {
 			return s
 		}
 	case "memory_append":

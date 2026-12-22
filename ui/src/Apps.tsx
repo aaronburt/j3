@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, appPageURL, deleteApp, runCron, saveAppState, setAppSchedule, type AppJSON } from "./api";
+import { localSchedule, userZone } from "./goalSchedule";
 import { appBridgeValue, createSaver } from "./appBridge";
 import { relativeTime } from "./time";
 import { Card, IconButton, cx, inputClass } from "./ui";
@@ -17,7 +18,8 @@ function subtitle(app: AppJSON): string {
   return parts.join(" · ");
 }
 
-function scheduleLabel(schedule: string): string {
+function scheduleLabel(saved: string): string {
+  const schedule = localSchedule(saved);
   return presets.find((p) => p.value === schedule)?.label.toLowerCase() ?? `on ${schedule}`;
 }
 
@@ -153,7 +155,7 @@ function AppView({ app, onBack, refresh }: { app: AppJSON; onBack: () => void; r
 }
 
 function ScheduleForm({ app, onDone }: { app: AppJSON; onDone: () => void }) {
-  const [schedule, setSchedule] = useState(app.schedule || presets[1].value);
+  const [schedule, setSchedule] = useState(localSchedule(app.schedule) || presets[1].value);
   const [instructions, setInstructions] = useState(app.instructions);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -215,7 +217,7 @@ function ScheduleForm({ app, onDone }: { app: AppJSON; onDone: () => void }) {
             <IconButton type="submit" icon="save" label="Save schedule" tone="primary" disabled={saving} />
           </div>
         </div>
-        <div className="text-xs text-muted">Refreshes run unattended on the server's clock. Tools set to ask wait for your approval.</div>
+        <div className="text-xs text-muted">Refreshes run unattended, with times in {userZone()}. Tools set to ask wait for your approval.</div>
         {error && <div className="text-sm font-semibold text-err">{error}</div>}
       </form>
     </Card>

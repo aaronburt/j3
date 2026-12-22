@@ -18,7 +18,7 @@ func init() {
 	stringList := func(desc string) map[string]any {
 		return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
 	}
-	scheduleDesc := "5-field cron expression for check-ins, in UTC unless prefixed with CRON_TZ=<IANA zone>, e.g. \"CRON_TZ=Europe/London 0 9 * * 1\". Empty for manual check-ins only."
+	scheduleDesc := "5-field cron expression for check-ins, e.g. \"0 9 * * 1\". Hours are in the user's time zone when your instructions name one, else UTC; prefix CRON_TZ=<IANA zone> only if the user asks for another zone. Empty for manual check-ins only."
 	toolTable["goal_list"] = tool{
 		def: def("goal_list", "List the user's saved goals with their plans and latest progress.", nil),
 		run: goalList,
@@ -77,11 +77,11 @@ func ReplacePlan(old []store.GoalStep, texts []string) []store.GoalStep {
 	return out
 }
 
-func describeNext(g store.Goal) string {
+func describeNext(g store.Goal, zone string) string {
 	if g.NextCheckAt == nil {
 		return "no scheduled check-ins"
 	}
-	return "next check-in " + g.NextCheckAt.UTC().Format("Mon 2006-01-02 15:04 UTC")
+	return "next check-in " + inZone(*g.NextCheckAt, zone).Format("Mon 2006-01-02 15:04 MST")
 }
 
 func goalList(ctx context.Context, a *Agent, _ json.RawMessage, _ string) (string, error) {
@@ -118,7 +118,8 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	if err != nil {
 		return "", err
 	}
-	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: in.Schedule, Status: store.GoalActive}
+	zone := a.userZone(ctx)
+	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: ZonedSchedule(in.Schedule, zone), Status: store.GoalActive}
 	if err := NormalizeGoal(&g, time.Now()); err != nil {
 		return "", err
 	}
@@ -128,7 +129,7 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	if err := a.Store.CreateGoal(ctx, g); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, describeNext(g), goalSessionPrefix+g.Title), nil
+	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, describeNext(g, zone), goalSessionPrefix+g.Title), nil
 }
 
 func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -143,6 +144,7 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
 	}
+	zone := a.userZone(ctx)
 	g, err := a.Store.MutateGoal(ctx, in.GoalID, func(g *store.Goal) (string, error) {
 		if in.Title != nil {
 			g.Title = *in.Title
@@ -153,8 +155,9 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		if in.Plan != nil {
 			g.Plan = ReplacePlan(g.Plan, *in.Plan)
 		}
-		if in.Schedule != nil {
-			g.Schedule = *in.Schedule
+		// Repeating the current schedule must not move it to another zone.
+		if in.Schedule != nil && strings.TrimSpace(*in.Schedule) != g.Schedule {
+			g.Schedule = ZonedSchedule(*in.Schedule, zone)
 		}
 		if in.Status != nil {
 			g.Status = *in.Status
@@ -167,7 +170,7 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("updated goal %s: %s, %s", g.ID, g.Status, describeNext(g)), nil
+	return fmt.Sprintf("updated goal %s: %s, %s", g.ID, g.Status, describeNext(g, zone)), nil
 }
 
 func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -234,7 +237,9 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 }
 
 // goalPreview is what the approval card shows for a goal write.
-func goalPreview(arguments string) (string, bool) {
+// Times are shown in zone, and a schedule without one is shown as it will be
+// saved. current is the goal's schedule now, which repeating does not change.
+func goalPreview(arguments, zone, current string) (string, bool) {
 	var in struct {
 		Title     *string   `json:"title"`
 		Objective *string   `json:"objective"`
@@ -260,8 +265,12 @@ func goalPreview(arguments string) (string, bool) {
 		}
 	}
 	if in.Schedule != nil {
-		if next, err := NextGoalCheck(strings.TrimSpace(*in.Schedule), time.Now()); err == nil && next != nil {
-			fmt.Fprintf(&b, "Check-ins: %s (next %s)\n", *in.Schedule, next.Format("Mon 2006-01-02 15:04 UTC"))
+		schedule := strings.TrimSpace(*in.Schedule)
+		if schedule != current {
+			schedule = ZonedSchedule(schedule, zone)
+		}
+		if next, err := NextGoalCheck(schedule, time.Now()); err == nil && next != nil {
+			fmt.Fprintf(&b, "Check-ins: %s (next %s)\n", schedule, inZone(*next, zone).Format("Mon 2006-01-02 15:04 MST"))
 		} else {
 			line("Check-ins", in.Schedule)
 		}
