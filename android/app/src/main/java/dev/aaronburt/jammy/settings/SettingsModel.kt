@@ -96,7 +96,6 @@ class SettingsModel(
     /** Forgets the server's data, keeping how this phone looks. */
     fun reset() {
         job.cancelChildren()
-        reads = 0
         set { SettingsState(display = it.display) }
     }
 
@@ -134,11 +133,16 @@ class SettingsModel(
         }
     }
 
+    /**
+     * Reads take their turn among the changes, so an answer that was slow to
+     * come cannot replace what a later change returned. Anything slow that no
+     * change depends on is fetched outside the turn.
+     */
     private fun read(block: suspend (JammyClient) -> Unit) = launch {
         reads++
         set { s -> s.copy(loading = true) }
         try {
-            block(it)
+            writes.withLock { block(it) }
         } finally {
             if (--reads == 0) set { s -> s.copy(loading = false) }
         }
@@ -162,7 +166,7 @@ class SettingsModel(
             Page.MODELS, Page.MEDIA, Page.CHAT, Page.APPROVALS -> read { current ->
                 val settings = current.serverSettings()
                 applySettings(settings)
-                if (page != Page.CHAT) fetchModels(current, settings.providers.orEmpty(), refresh = false)
+                if (page != Page.CHAT) launch { fetchModels(it, settings.providers.orEmpty(), refresh = false) }
                 // Only the provider form needs these, so a failure costs nothing.
                 if (page == Page.MODELS) {
                     val presets = runCatching { current.presets() }.getOrDefault(emptyList())
@@ -193,7 +197,7 @@ class SettingsModel(
             Page.MCP -> read { current ->
                 val servers = current.mcpServers()
                 set { it.copy(mcp = servers) }
-                loadMcpStatus(current)
+                launch { loadMcpStatus(it) }
             }
             Page.SSH -> read { current ->
                 val ssh = current.sshHosts()

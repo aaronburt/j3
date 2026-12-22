@@ -1,12 +1,22 @@
 package dev.aaronburt.jammy
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.aaronburt.jammy.chat.ChatItem
+import dev.aaronburt.jammy.net.GoalStep
+import dev.aaronburt.jammy.net.Goal
+import dev.aaronburt.jammy.net.ActivityEntry
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import androidx.compose.ui.test.performClick
 import dev.aaronburt.jammy.chat.Transcript
 import dev.aaronburt.jammy.net.Approval
+import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.net.PinnedApp
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.Session
 import dev.aaronburt.jammy.ui.App
@@ -43,51 +53,142 @@ class ScreenshotTest {
 
     @Test
     fun chats() {
-        capture("chats", ready)
+        capture("chats", ready.copy(tab = Tab.CHATS))
         // Screen readers, and the emulator test, find the button by this.
         compose.onNodeWithContentDescription("New chat").assertExists()
     }
 
-    @Test
-    fun chat() = capture(
-        "chat",
-        ready.copy(
-            chat = ChatState(
-                "1",
-                Transcript(
-                    listOf(
-                        ChatItem.User("How full is the workspace disk?"),
-                        ChatItem.Reply("I'll check.", saved = true),
-                        ChatItem.Tool("c1", "shell_exec", "df -h /workspace", "Filesystem Size Used\n/dev/sda1 40G 12G\n[exit 0]"),
-                        ChatItem.Reply("The workspace is **30% full**:\n\n- 12 GB used\n- 28 GB free\n\n```\ndu -sh /workspace/*\n```", saved = true),
-                        ChatItem.User("Clear the cache too"),
-                        ChatItem.Approval("a1", "shell_exec", "rm -rf /workspace/.cache", "Deletes files."),
-                    ),
-                    running = true,
-                ),
-                syncing = false,
-            ),
+    private val approvals = listOf(Approval("a1", "1", "Tidy up the workspace", "shell_exec", """{"command":"rm -rf /workspace/build/cache"}"""))
+    private val goals = listOf(
+        Goal(
+            "g1", "Plan the garden watering", "Keep the beds watered without wasting water.",
+            listOf(GoalStep("Check the forecast", true), GoalStep("List the beds", true), GoalStep("Pick the days"), GoalStep("Set reminders")),
+            "CRON_TZ=UTC 0 9 * * *", question = "Which days can you water by hand?", sessionId = "1",
         ),
     )
+    private val apps = listOf(PinnedApp("a1", "Rain chart", schedule = "0 7 * * *"), PinnedApp("a2", "Shopping list"))
+    private val home = ready.copy(approvals = approvals, goals = goals, apps = apps)
 
-    @Test
-    fun approvals() = capture(
-        "approvals",
-        ready.copy(tab = Tab.APPROVALS, approvals = listOf(Approval("a1", "2", "Morning news", "web_fetch", "https://example.com/today"))),
-        dark = true,
+    private fun chatOf(vararg items: ChatItem, running: Boolean = false) =
+        ready.copy(chat = ChatState("1", Transcript(items.toList(), running = running), syncing = false))
+
+    private val asked = arrayOf(
+        ChatItem.User("How full is the workspace disk?"),
+        ChatItem.Tool("c1", "shell_exec", "df -h /workspace", "Filesystem Size Used\n/dev/sda1 40G 12G\n[exit 0]"),
+        ChatItem.Tool("c2", "file_read", "build.sh", "make"),
+        ChatItem.Reply("The workspace is **30% full**:\n\n- 12 GB used\n- 28 GB free\n\n```\ndu -sh /workspace/*\n```", saved = true),
+        ChatItem.User("Clear the cache too"),
     )
 
     @Test
-    fun jobs() = capture(
-        "jobs",
+    fun home() {
+        capture("home", home)
+        compose.onNodeWithText("Jammy wants to run a command").assertExists()
+        compose.onNodeWithContentDescription("Settings").assertExists()
+    }
+
+    @Test
+    fun homeDark() = capture("home-dark", home, dark = true)
+
+    @Test
+    fun homeEmpty() = capture("home-empty", ready)
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun review() {
+        compose.setContent { JammyTheme(false) { App(home, object : Actions {}) } }
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Allow once").assertExists()
+        compose.onNodeWithText("rm -rf /workspace/build/cache").assertExists()
+        captureScreenRoboImage("build/screenshots/review.png")
+    }
+
+    /** Markdown is parsed off the main thread, so wait for it before drawing. */
+    private fun show(state: AppState, text: String) {
+        compose.setContent { JammyTheme(false) { App(state, object : Actions {}) } }
+        compose.waitUntil(5000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun chat() {
+        show(chatOf(*asked, ChatItem.Reply("Done. That freed **1.2 GB**.", saved = true)), "That freed 1.2 GB")
+        compose.onNodeWithText("Ran a command and read a file").assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/chat.png")
+    }
+
+    @Test
+    fun chatAsking() {
+        val approval = ChatItem.Approval("a1", "shell_exec", """{"command":"rm -rf /workspace/.cache"}""", "")
+        show(chatOf(*asked, ChatItem.Tool("a1", "shell_exec", "rm -rf /workspace/.cache"), approval, running = true), "30% full")
+        compose.onNodeWithText("Run a command?").assertExists()
+        compose.onNodeWithText("Waiting for you").assertExists()
+        compose.onNodeWithText("Message Jammy").assertDoesNotExist()
+        compose.onRoot().captureRoboImage("build/screenshots/chat-asking.png")
+    }
+
+    @Test
+    fun chatStepsOpen() {
+        show(chatOf(*asked), "30% full")
+        compose.onNodeWithText("Ran a command and read a file").performClick()
+        compose.onNodeWithText("build.sh").assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/chat-steps-open.png")
+    }
+
+    @Test
+    fun goalsAndJobs() = capture(
+        "goals",
         ready.copy(
-            tab = Tab.JOBS,
+            tab = Tab.GOALS,
+            goals = goals,
             jobs = listOf(
-                Job("j1", "Morning news", "CRON_TZ=Europe/London 0 8 * * *", "Summarise the news", enabled = true, lastRunAt = "2026-12-19T08:00:00Z", lastStatus = "ok"),
+                Job("j1", "Morning news", "CRON_TZ=UTC 0 8 * * *", "Summarise the news", enabled = true, lastRunAt = "2026-12-19T08:00:00Z", lastStatus = "ok"),
                 Job("j2", "Check the backups", "0 3 * * 1", "Check", enabled = false),
             ),
         ),
     )
+
+    @Test
+    fun activity() = capture(
+        "activity",
+        ready.copy(
+            tab = Tab.ACTIVITY,
+            activity = listOf(
+                ActivityEntry("1", "tool", "2026-12-20T09:30:00Z", "1", "Tidy up the workspace", tool = "shell_exec", summary = "du -sh /workspace/*", status = "ok"),
+                ActivityEntry("2", "tool", "2026-12-20T09:29:00Z", "1", "Tidy up the workspace", tool = "web_fetch", summary = "https://example.com", status = "denied"),
+                ActivityEntry("3", "network", "2026-12-20T09:28:00Z", status = "blocked"),
+                ActivityEntry("4", "network", "2026-12-20T09:27:00Z", status = "blocked"),
+                ActivityEntry("5", "run", "2026-12-19T08:00:00Z", "2", "Morning news", summary = "Summarise the news", status = "started"),
+            ),
+            activityNext = "1.0",
+        ),
+    )
+
+    @Test
+    fun htmlInAReply() {
+        val reply = "## This week\n\nSome <b>bold</b> words.\n\n<div class=\"note\">\nA block of HTML\n</div>\n\nAfter it."
+        capture(
+            "html-in-reply",
+            ready.copy(
+                chat = ChatState(
+                    "1",
+                    Transcript(
+                        listOf(
+                            ChatItem.Reply(reply, saved = true),
+                            ChatItem.Tool("c1", "attach_file", "report.html", "attached", listOf(Attachment("report.html", "/workspace/uploads/a-report.html", "text/html"))),
+                        ),
+                    ),
+                    syncing = false,
+                ),
+            ),
+        )
+        // Shown as written, not dropped and not rendered. Markdown is parsed off the main thread.
+        compose.waitUntil(5000) { compose.onAllNodesWithText("A block of HTML", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Some <b>bold</b> words.").assertExists()
+        compose.onNodeWithText("<div class=\"note\">", substring = true).assertExists()
+        compose.onNodeWithText("After it.").assertExists()
+        compose.onNodeWithText("Open report.html").assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/html-in-reply.png")
+    }
 
     @Test
     fun more() = capture("more", ready.copy(tab = Tab.MORE))

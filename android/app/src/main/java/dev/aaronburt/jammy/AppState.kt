@@ -2,10 +2,13 @@ package dev.aaronburt.jammy
 
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.Transcript
+import dev.aaronburt.jammy.net.ActivityEntry
 import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.net.Goal
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.JobInput
+import dev.aaronburt.jammy.net.PinnedApp
 import dev.aaronburt.jammy.net.Provider
 import dev.aaronburt.jammy.net.SearchHit
 import dev.aaronburt.jammy.net.Session
@@ -13,7 +16,8 @@ import dev.aaronburt.jammy.settings.SettingsModel
 
 enum class Phase { STARTING, SIGNED_OUT, READY }
 
-enum class Tab { CHATS, APPROVALS, JOBS, MORE }
+/** The bottom tabs, and [MORE], which the gear on Home opens. */
+enum class Tab { HOME, CHATS, GOALS, ACTIVITY, MORE }
 
 data class ChatState(
     val id: String,
@@ -26,9 +30,19 @@ data class ChatState(
     val fresh: Boolean = false,
 )
 
+/** An HTML file, or a pinned app, open on screen. [html] is null while it loads. */
+data class PageState(
+    val title: String,
+    /** Set for a pinned app, the only kind of page that may save data. */
+    val appId: String? = null,
+    val rev: Int = 0,
+    val html: String? = null,
+    val error: String? = null,
+)
+
 data class AppState(
     val phase: Phase = Phase.STARTING,
-    val tab: Tab = Tab.CHATS,
+    val tab: Tab = Tab.HOME,
     val address: String = "",
     val connected: Boolean = false,
     val outdatedServer: Boolean = false,
@@ -42,6 +56,15 @@ data class AppState(
     val chat: ChatState? = null,
     val approvals: List<Approval> = emptyList(),
     val jobs: List<Job> = emptyList(),
+    val apps: List<PinnedApp> = emptyList(),
+    val page: PageState? = null,
+    val goals: List<Goal> = emptyList(),
+    val activity: List<ActivityEntry> = emptyList(),
+    /** The cursor for older activity, or empty at the end. */
+    val activityNext: String = "",
+    /** What is typed in Home's ask box, and whether its chat is being made. */
+    val ask: String = "",
+    val starting: Boolean = false,
     val providers: List<Provider> = emptyList(),
     val notice: String? = null,
 )
@@ -59,6 +82,11 @@ interface Actions {
     fun dismissNotice() {}
     fun search(query: String) {}
     fun newChat() {}
+    fun setAsk(text: String) {}
+    /** Opens a new chat and sends it what is in the ask box. */
+    fun startChat() {}
+    fun checkGoal(id: String) {}
+    fun olderActivity() {}
     fun openChat(id: String) {}
     fun closeChat() {}
     fun renameChat(id: String, title: String) {}
@@ -73,6 +101,11 @@ interface Actions {
     fun removeAttachment(attachment: Attachment) {}
     fun saveFile(attachment: Attachment) {}
     suspend fun imageBytes(attachment: Attachment): ByteArray? = null
+    fun openFile(attachment: Attachment) {}
+    fun openApp(id: String) {}
+    fun closePage() {}
+    /** [json] is what the open app's page asked to keep. */
+    fun savePage(appId: String, json: String) {}
     fun refresh() {}
     fun saveJob(id: String?, input: JobInput) {}
     fun runJob(id: String) {}

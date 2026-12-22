@@ -94,6 +94,17 @@ data class JobInput(
     val enabled: Boolean = true,
 )
 
+/** A mini-app pinned from chat. [rev] changes when its page does. */
+@Serializable
+data class PinnedApp(
+    val id: String,
+    val name: String = "",
+    val rev: Int = 0,
+    val schedule: String = "",
+    val paused: Boolean = false,
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
 @Serializable
 data class Provider(val name: String, val configured: Boolean = false, val models: List<String>? = null)
 
@@ -123,3 +134,38 @@ data class ClientMessage(
     @SerialName("tool_call_id") val toolCallId: String? = null,
     val approve: Boolean? = null,
 )
+
+@Serializable
+data class GoalStep(val text: String = "", val done: Boolean = false)
+
+@Serializable
+data class Goal(
+    val id: String,
+    val title: String = "",
+    val objective: String = "",
+    val plan: List<GoalStep> = emptyList(),
+    val schedule: String = "",
+    /** active, paused or done. */
+    val status: String = "active",
+    /** What Jammy is waiting to be told, or empty. */
+    val question: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+)
+
+/** One line of the activity feed: a tool call, a scheduled run or a network request. */
+@Serializable
+data class ActivityEntry(
+    val id: String,
+    val type: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    val session: String = "",
+    @SerialName("chat_deleted") val chatDeleted: Boolean = false,
+    val tool: String = "",
+    val summary: String = "",
+    /** ok, failed, denied, cancelled, pending, started, allowed or blocked. */
+    val status: String = "",
+)
+
+@Serializable
+data class ActivityPage(val entries: List<ActivityEntry> = emptyList(), val next: String = "")

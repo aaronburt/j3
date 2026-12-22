@@ -11,7 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
@@ -72,11 +72,13 @@ class MainActivity : ComponentActivity() {
                 ThemeChoice.DARK -> true
             }
             // The bar icons must contrast with the app's theme, not the phone's.
-            LaunchedEffect(dark) {
+            // Set before the screens below draw, so Home can still override it for its header.
+            DisposableEffect(dark) {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
                 }
+                onDispose {}
             }
             JammyTheme(dark, display.flavour) {
                 CompositionLocalProvider(LocalToolCalls provides display.tools) { App(state, actions) }
