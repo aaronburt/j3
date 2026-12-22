@@ -23,7 +23,7 @@ const (
 	activityBatch      = 100
 	activityMaxBatches = 20
 	activitySummaryMax = 200
-	activityDetailMax  = 4000
+	activityDetailMax  = store.ActivityTextMax
 )
 
 type activityEntryJSON struct {
@@ -33,12 +33,14 @@ type activityEntryJSON struct {
 	SessionID string    `json:"session_id,omitempty"`
 	Session   string    `json:"session,omitempty"`
 	Scheduled bool      `json:"scheduled,omitempty"`
-	Tool      string    `json:"tool,omitempty"`
-	Summary   string    `json:"summary"`
-	Arguments string    `json:"arguments,omitempty"`
-	Result    string    `json:"result,omitempty"`
-	Status    string    `json:"status"` // ok, failed, denied, cancelled, pending, started, allowed or blocked
-	Source    string    `json:"source,omitempty"`
+	// ChatDeleted marks history kept from a chat that no longer exists.
+	ChatDeleted bool   `json:"chat_deleted,omitempty"`
+	Tool        string `json:"tool,omitempty"`
+	Summary     string `json:"summary"`
+	Arguments   string `json:"arguments,omitempty"`
+	Result      string `json:"result,omitempty"`
+	Status      string `json:"status"` // ok, failed, denied, cancelled, pending, started, allowed or blocked
+	Source      string `json:"source,omitempty"`
 }
 
 type activityStatsJSON struct {
@@ -225,11 +227,12 @@ func networkEntry(e store.AuditEntry) activityEntryJSON {
 // fromMessage turns one stored message into feed entries, newest call first.
 func (f *activityFeed) fromMessage(ctx context.Context, m store.ActivityMessage) ([]activityEntryJSON, error) {
 	base := activityEntryJSON{
-		ID:        "m" + strconv.FormatInt(m.ID, 10),
-		CreatedAt: m.CreatedAt,
-		SessionID: m.SessionID,
-		Session:   m.Title,
-		Scheduled: isCronTitle(m.Title) || isCronTitle(m.ParentTitle),
+		ID:          "m" + strconv.FormatInt(m.ID, 10),
+		CreatedAt:   m.CreatedAt,
+		SessionID:   m.SessionID,
+		Session:     m.Title,
+		Scheduled:   isCronTitle(m.Title) || isCronTitle(m.ParentTitle),
+		ChatDeleted: m.ChatDeleted,
 	}
 	if m.Role == "user" {
 		if f.kind == "problems" {

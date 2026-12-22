@@ -188,7 +188,8 @@ const summaryClass = "flex cursor-pointer list-none items-center gap-3 px-4 py-2
 function Entry({ entry, canOpen, onOpen }: { entry: ActivityEntry; canOpen: boolean; onOpen: (id: string) => void }) {
   const { title, icon } = describe(entry);
   const chat = entry.session ? displayTitle({ title: entry.session }) : "";
-  const meta = entry.type === "network" ? `from ${entry.source}` : entry.scheduled ? `Scheduled · ${chat}` : chat;
+  const origin = entry.scheduled ? `Scheduled · ${chat}` : chat;
+  const meta = entry.type === "network" ? `from ${entry.source}` : entry.chat_deleted ? `${origin} · chat deleted` : origin;
   const summary = <Summary icon={icon} title={title} detail={entry.summary} meta={meta} at={entry.created_at} status={entry.status} />;
   if (entry.type === "network") return <div className={cx(rowClass, "flex items-center gap-3 px-4 py-2.5")}>{summary}</div>;
   return (

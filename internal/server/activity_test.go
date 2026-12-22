@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -185,5 +186,96 @@ func TestActivityRejectsBadInputAndRequiresAuth(t *testing.T) {
 		if res.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, res.StatusCode)
 		}
+	}
+}
+
+func TestActivitySurvivesDeletion(t *testing.T) {
+	ctx := context.Background()
+	ts, _, st := newTestServerWithStore(t, &fakeLLM{})
+	seedActivity(t, st)
+	c := loginClient(t, ts)
+
+	// A long result must keep its end, which carries the exit status.
+	if _, err := st.AddMessage(ctx, store.Message{SessionID: "chat", Role: "assistant", PayloadJSON: `{"role":"assistant","content":"secret reply","tool_calls":[{"id":"long","type":"function","function":{"name":"shell_exec","arguments":"{\"command\":\"make\"}"}}]}`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddMessage(ctx, store.Message{SessionID: "chat", Role: "tool", ToolCallID: "long", Text: strings.Repeat("é", 3*activityDetailMax) + "\n[exit 2]"}); err != nil {
+		t.Fatal(err)
+	}
+
+	byID := func(p activityPageJSON) map[string]activityEntryJSON {
+		out := map[string]activityEntryJSON{}
+		for _, e := range p.Entries {
+			e.ChatDeleted = false
+			out[e.ID] = e
+		}
+		return out
+	}
+	kinds := []string{"all", "actions", "scheduled", "problems", "network"}
+	before := map[string]activityPageJSON{}
+	for _, kind := range kinds {
+		before[kind] = getActivity(t, c, ts.URL+"/api/activity?kind="+kind)
+	}
+	check := func(stage string) {
+		t.Helper()
+		for _, kind := range kinds {
+			after := getActivity(t, c, ts.URL+"/api/activity?kind="+kind)
+			if got, want := byID(after), byID(before[kind]); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %s changed:\n got %+v\nwant %+v", stage, kind, got, want)
+			}
+			if got, want := *after.Last24h, *before[kind].Last24h; got != want {
+				t.Errorf("%s: %s stats %+v, want %+v", stage, kind, got, want)
+			}
+		}
+	}
+
+	// Deleting single messages: an assistant turn with its results, and a run prompt.
+	for _, sid := range []string{"chat", "cron"} {
+		msgs, err := st.Messages(ctx, sid, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := msgs[0]
+		if sid == "chat" {
+			first = msgs[1]
+		}
+		if err := st.DeleteMessage(ctx, sid, first.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("message delete")
+
+	// Deleting whole chats, including a subagent's session.
+	for _, sid := range []string{"chat", "cron"} {
+		if err := st.DeleteSession(ctx, sid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("chat delete")
+
+	all := getActivity(t, c, ts.URL+"/api/activity")
+	for _, e := range all.Entries {
+		if e.Type != "network" && !e.ChatDeleted {
+			t.Errorf("not marked as from a deleted chat: %+v", e)
+		}
+		if strings.Contains(e.Arguments+e.Result, "secret reply") {
+			t.Errorf("reply text kept: %+v", e)
+		}
+	}
+	// Cursor paging runs across kept rows too.
+	var paged []activityEntryJSON
+	for cursor := ""; ; {
+		page := getActivity(t, c, ts.URL+"/api/activity?limit=1&before="+cursor)
+		paged = append(paged, page.Entries...)
+		if cursor = page.Next; cursor == "" {
+			break
+		}
+	}
+	if len(paged) != len(all.Entries) {
+		t.Errorf("paged %d entries, want %d", len(paged), len(all.Entries))
+	}
+	// The conversation itself is gone.
+	if hits, err := st.SearchMessages(ctx, "fix", 10); err != nil || len(hits) != 0 {
+		t.Errorf("search after delete: %v %v", hits, err)
 	}
 }
