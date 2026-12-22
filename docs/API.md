@@ -147,3 +147,7 @@ returns to the foreground: `PUT /api/timezone` `{"detected": "Europe/London"}`.
 `/api/notifications`, `/api/status`, `/api/run` and `/api/speech` back the web
 UI's other screens. Their shapes are typed in [`ui/src/api.ts`](../ui/src/api.ts)
 and they are registered in `internal/server/server.go`.
+
+`GET /api/mcp` never returns headers. In `PUT /api/mcp`, a server sent without
+`headers` keeps the ones it has while its URL is unchanged; `"headers": {}`
+clears them.

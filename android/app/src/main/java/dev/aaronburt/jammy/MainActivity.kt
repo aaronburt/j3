@@ -9,12 +9,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.settings.LocalToolCalls
+import dev.aaronburt.jammy.settings.ThemeChoice
 import dev.aaronburt.jammy.ui.App
 import dev.aaronburt.jammy.ui.FingerprintLock
 import dev.aaronburt.jammy.ui.JammyTheme
@@ -67,11 +72,30 @@ class MainActivity : ComponentActivity() {
             val locking by lock.state.collectAsStateWithLifecycle()
             // Keeps drafts and scroll positions while the lock screen covers them.
             val screens = rememberSaveableStateHolder()
-            JammyTheme {
+            val settings by model.settings.state.collectAsStateWithLifecycle()
+            val display = settings.display
+            val dark = when (display.theme) {
+                ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+                ThemeChoice.LIGHT -> false
+                ThemeChoice.DARK -> true
+            }
+            // The bar icons must contrast with the app's theme, not the phone's.
+            // Set before the screens below draw, so Home can still override it for its header.
+            DisposableEffect(dark) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+                onDispose {}
+            }
+            JammyTheme(dark, display.flavour) {
                 if (locking.locked && state.phase == Phase.READY) {
                     LockScreen(onUnlock = { authenticate("Unlock Jammy", lock::unlocked) }, onSignOut = actions::signOut)
                 } else {
-                    CompositionLocalProvider(LocalFingerprintLock provides fingerprintLock(locking)) {
+                    CompositionLocalProvider(
+                        LocalFingerprintLock provides fingerprintLock(locking),
+                        LocalToolCalls provides display.tools,
+                    ) {
                         screens.SaveableStateProvider("app") { App(state, actions) }
                     }
                 }

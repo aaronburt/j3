@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -56,6 +58,10 @@ import dev.aaronburt.jammy.AppState
 import dev.aaronburt.jammy.Tab
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.Session
+import dev.aaronburt.jammy.settings.SectionTitle
+import dev.aaronburt.jammy.settings.SettingsList
+import dev.aaronburt.jammy.settings.SettingsScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private val tabs = listOf(
     Triple(Tab.HOME, "Home", JammyIcons.Home),
@@ -67,6 +73,14 @@ private val tabs = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(state: AppState, actions: Actions) {
+    val settings = actions.settings
+    if (settings != null) {
+        val page by settings.state.collectAsStateWithLifecycle()
+        if (state.tab == Tab.MORE && page.page != null) {
+            SettingsScreen(page, settings)
+            return
+        }
+    }
     var editing by remember { mutableStateOf<Job?>(null) }
     var creating by remember { mutableStateOf(false) }
     if (state.tab != Tab.HOME) BackHandler { actions.selectTab(Tab.HOME) }
@@ -255,10 +269,12 @@ fun Empty(text: String) {
 @Composable
 private fun More(state: AppState, actions: Actions, modifier: Modifier) {
     var leaving by remember { mutableStateOf(false) }
-    Column(modifier) {
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        actions.settings?.let { SettingsList(it) }
+        SectionTitle("More")
         ListItem(
-            headlineContent = { Text("Settings and everything else") },
-            supportingContent = { Text("Models, memory, network, secrets and the terminal open in your browser.") },
+            headlineContent = { Text("Open the web app") },
+            supportingContent = { Text("The terminal, and pinning apps, open in your browser.") },
             colors = transparentItem,
             modifier = Modifier.clickable(onClick = actions::openWeb),
         )

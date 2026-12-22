@@ -15,6 +15,8 @@ import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.net.ApiJson
 import dev.aaronburt.jammy.net.JammyClient
 import dev.aaronburt.jammy.net.JobInput
+import dev.aaronburt.jammy.settings.Page
+import kotlinx.serialization.json.put
 import dev.aaronburt.jammy.ui.App
 import dev.aaronburt.jammy.ui.JammyTheme
 import kotlinx.coroutines.runBlocking
@@ -67,6 +69,102 @@ class LiveServerTest {
             Thread.sleep(100)
         }
         fail("timed out waiting for $what")
+    }
+
+    /** Every settings page against the server: each loads, and each change sticks. */
+    private fun changeSettings(model: AppViewModel) {
+        val settings = model.settings
+        fun shown() = settings.state.value
+        fun idle(what: String, done: () -> Boolean) {
+            await(what) { shown().error != null || (!shown().saving && !shown().loading && done()) }
+            assertNull("$what failed", shown().error)
+        }
+
+        model.selectTab(Tab.MORE)
+        for (page in Page.entries.filter { it.parent == null }) {
+            settings.open(page)
+            idle("${page.name} to load") { true }
+        }
+
+        settings.open(Page.MODELS)
+        idle("the settings") { shown().settings != null }
+        val before = shown().settings!!
+        settings.saveProvider("e2e", "sk-e2e-key-1234", "https://llm.example.com/v1", listOf("a", "b")) {}
+        idle("the new provider") { shown().settings?.providers?.any { it.name == "e2e" && it.configured } == true }
+        assert(model.state.value.providers.any { it.name == "e2e" }) { "the chat's model list was not updated" }
+        settings.change { put("compact_limit", 4096) }
+        idle("the compaction limit") { shown().settings?.compactLimit == 4096 }
+        settings.change { put("compact_limit", before.compactLimit) }
+        settings.deleteProvider("e2e")
+        idle("the provider to go") { shown().settings?.providers?.none { it.name == "e2e" } == true }
+
+        val fileWrite = before.approvals?.get("file_write") ?: "auto"
+        settings.setApproval("file_write", "deny")
+        idle("an approval policy") { shown().settings?.approvals?.get("file_write") == "deny" }
+        assertEquals("another policy was lost", "ask", shown().settings?.approvals?.get("shell_exec"))
+        settings.setApproval("file_write", fileWrite)
+        idle("the policy back") { shown().settings?.approvals?.get("file_write") == fileWrite }
+
+        settings.open(Page.SOUL)
+        idle("the soul") { shown().soul != null }
+        val soul = shown().soul!!
+        settings.saveSoul(soul)
+        idle("the soul saved") { shown().message == "Saved." }
+        settings.open(Page.MEMORY)
+        idle("the memory") { shown().memory != null }
+        settings.saveMemory(shown().memory!!.content)
+        idle("the memory saved") { shown().message == "Saved." }
+        settings.saveSkill("e2e-skill", "For the test", "Say hello.")
+        idle("the skill") { shown().skills?.any { it.name == "e2e-skill" } == true }
+        settings.openSkill("e2e-skill")
+        idle("the skill's text") { shown().skill?.body?.trim() == "Say hello." }
+        settings.deleteSkill("e2e-skill")
+        idle("the skill to go") { shown().skills?.none { it.name == "e2e-skill" } == true }
+
+        settings.open(Page.NETWORK)
+        settings.allow("*.e2e.example.com")
+        idle("the domain") { shown().allow?.any { it.domain == "*.e2e.example.com" } == true }
+        settings.disallow("*.e2e.example.com")
+        idle("the domain to go") { shown().allow?.none { it.domain == "*.e2e.example.com" } == true }
+
+        settings.open(Page.MCP)
+        idle("the MCP servers") { shown().mcp != null }
+        settings.saveMcp("e2e_one", "https://one.example.com/mcp", mapOf("Authorization" to "Bearer x")) {}
+        idle("an MCP server") { shown().mcp?.any { it.name == "e2e_one" } == true }
+        settings.saveMcp("e2e_two", "https://two.example.com/mcp", emptyMap()) {}
+        idle("a second one") { shown().mcp?.size == 2 }
+        settings.removeMcp("e2e_one")
+        settings.removeMcp("e2e_two")
+        idle("them to go") { shown().mcp?.isEmpty() == true }
+
+        settings.open(Page.SECRETS)
+        settings.saveSecret("E2E_KEY", listOf("api.example.com"), "not-a-real-key") {}
+        idle("the secret") { shown().secrets?.any { it.name == "E2E_KEY" } == true }
+        settings.saveSecret("E2E_KEY", listOf("*.example.com"), "") {}
+        idle("its hosts") { shown().secrets?.first { it.name == "E2E_KEY" }?.hosts == listOf("*.example.com") }
+        settings.deleteSecret("E2E_KEY")
+        idle("the secret to go") { shown().secrets?.none { it.name == "E2E_KEY" } == true }
+
+        settings.open(Page.NOTIFICATIONS)
+        idle("notifications") { shown().notifications != null }
+        val notify = shown().notifications!!
+        settings.saveNotifications("https://ntfy.example.com/topic", "tk", "https://jammy.example.com")
+        idle("the topic") { shown().notifications?.hasToken == true }
+        settings.saveNotifications(notify.url, "", notify.publicUrl)
+        idle("the topic back") { shown().notifications?.url == notify.url }
+
+        settings.open(Page.TIME_ZONE)
+        idle("time zones") { shown().timeZones != null }
+        val choice = shown().timeZones!!.choice
+        settings.chooseTimeZone("Asia/Tokyo")
+        idle("Tokyo") { shown().timeZones?.zone == "Asia/Tokyo" }
+        settings.chooseTimeZone(choice)
+        idle("the zone back") { shown().timeZones?.choice == choice }
+
+        settings.open(Page.STATUS)
+        idle("the status") { shown().status?.core == "ok" }
+        shots += "live-settings" to model.state.value
+        settings.close()
     }
 
     private fun api(method: String, path: String, json: String?, cookie: String): String {
@@ -176,6 +274,8 @@ class LiveServerTest {
         await("the saved data") { state().page?.html?.contains(""""done":true""") == true }
         api("DELETE", "api/apps/$appId", null, credentials.cookie!!)
         await("an unpinned app to close") { state().page == null }
+
+        changeSettings(model)
 
         // A second launch needs no token.
         model.setVisible(false)

@@ -5,10 +5,13 @@ server through its [API](../docs/API.md).
 
 | In the app | Opens in your browser |
 | --- | --- |
-| Chats with streaming replies, tool output, files and `/goal` | Models and settings |
-| Home: approvals, goals in progress, pinned apps and a box to ask for something | Memory, soul and skills |
-| Goals, scheduled jobs and the activity feed | Network, secrets, MCP, SSH and the terminal |
-| HTML files and pinned apps, in a sandbox | Pinning, unpinning and refresh schedules for apps |
+| Chats with streaming replies, tool output, files and `/goal` | The terminal |
+| Home: approvals, goals in progress, pinned apps and a box to ask for something | Pinning, unpinning and refresh schedules for apps |
+| Goals, scheduled jobs and the activity feed | |
+| HTML files and pinned apps, in a sandbox | |
+| Settings: models, media, approvals and `/goal` limits | |
+| Memory, soul and skills | |
+| Network, MCP, SSH, secrets, notifications and time zone | |
 
 ## Signing in
 
@@ -28,7 +31,9 @@ headers for an access proxy, or pick a client certificate (mTLS). Certificate
 authorities you installed on the phone are trusted.
 
 Replies keep running when you leave the app. To be told when one finishes or
-needs approval, set an ntfy topic in Settings on the web.
+needs approval, set an ntfy topic under Settings, Notifications.
+
+Flavour, dark mode and how tool calls show are kept on the phone.
 
 ## HTML from the agent
 
@@ -60,8 +65,8 @@ approval to "ask" first.
 - `android.yml` tests, lints and builds on any change under `android/`.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
   an Android 15 emulator and walks through sign-in, the tabs, a new chat, a
-  pinned page that probes the sandbox, and a restart (`e2e/run.sh`). Screenshots
-  are in the run's `android-e2e` artifact.
+  settings page and form, a pinned page that probes the sandbox, and a restart
+  (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.

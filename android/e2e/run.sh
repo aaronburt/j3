@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Drives the Jammy Android app on a running emulator against a Jammy stack on
 # the host (reached at 10.0.2.2) and takes screenshots. It needs no model key:
-# it covers sign-in, the tabs, opening a chat, the sandbox around a pinned
-# app's page and staying signed in after the app is killed. Run by
-# .github/workflows/android-e2e.yml.
+# it covers sign-in, the tabs, opening a chat, a settings page and form, the
+# sandbox around a pinned app's page and staying signed in after the app is
+# killed. Run by .github/workflows/android-e2e.yml.
 #
 #   APK=app-release.apk JAMMY_ACCESS_TOKEN=... android/e2e/run.sh
 set -uo pipefail
@@ -160,8 +160,18 @@ log "settings"
 tap --text "Home" --index -1 || fail "no Home tab"
 sleep 2
 tap --desc "Settings" || fail "no Settings button"
-wait_for "Sign out" 30 || fail "settings did not open"
+wait_for "Models and providers" 30 || fail "settings did not open"
 shot settings
+tap --text "Models and providers" || fail "no settings list"
+wait_for "Default model" 30 || fail "the models page did not load"
+shot settings-models
+tap --text "Add provider" || fail "no Add provider button"
+wait_for "API key" 30 || fail "the provider form did not open"
+shot settings-provider-form
+tap --text "Cancel" || fail "no Cancel button"
+wait_for "Default model" 30 || fail "the provider form did not close"
+adb shell input keyevent 4 # back to the list
+wait_for "Models and providers" 30 || fail "Back did not return to the settings list"
 tap --desc "Back" || fail "no Back button"
 wait_for "Ask Jammy anything" 30 || fail "Back did not return to Home"
 

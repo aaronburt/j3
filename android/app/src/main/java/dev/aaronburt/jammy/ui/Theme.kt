@@ -1,6 +1,7 @@
 package dev.aaronburt.jammy.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -8,8 +9,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -17,6 +20,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import dev.aaronburt.jammy.R
+import dev.aaronburt.jammy.settings.Flavour
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val Light = lightColorScheme(
     primary = Color(0xFFC4085B),
@@ -59,6 +65,61 @@ private val Dark = darkColorScheme(
     outline = Color(0xFF9B7F87),
     outlineVariant = Color(0xFF4C353C),
 )
+
+/** Turns a colour's hue by [degrees] in Oklab, keeping how light and strong it is. */
+private fun Color.turn(degrees: Float): Color {
+    val lab = convert(ColorSpaces.Oklab)
+    val angle = Math.toRadians(degrees.toDouble())
+    val a = (lab.green * cos(angle) - lab.blue * sin(angle)).toFloat()
+    val b = (lab.green * sin(angle) + lab.blue * cos(angle)).toFloat()
+    return Color(lab.red, a, b, alpha, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
+}
+
+/** The strawberry scheme above, turned to another flavour. Error colours stay. */
+private fun ColorScheme.flavoured(flavour: Flavour): ColorScheme {
+    val by = flavour.hue - Flavour.STRAWBERRY.hue
+    if (by == 0f) return this
+    return copy(
+        primary = primary.turn(by),
+        onPrimary = onPrimary.turn(by),
+        primaryContainer = primaryContainer.turn(by),
+        onPrimaryContainer = onPrimaryContainer.turn(by),
+        inversePrimary = inversePrimary.turn(by),
+        secondary = secondary.turn(by),
+        secondaryContainer = secondaryContainer.turn(by),
+        onSecondaryContainer = onSecondaryContainer.turn(by),
+        tertiary = tertiary.turn(by),
+        background = background.turn(by),
+        onBackground = onBackground.turn(by),
+        surface = surface.turn(by),
+        onSurface = onSurface.turn(by),
+        surfaceVariant = surfaceVariant.turn(by),
+        onSurfaceVariant = onSurfaceVariant.turn(by),
+        surfaceTint = surfaceTint.turn(by),
+        surfaceContainerLowest = surfaceContainerLowest.turn(by),
+        surfaceContainerLow = surfaceContainerLow.turn(by),
+        surfaceContainer = surfaceContainer.turn(by),
+        surfaceContainerHigh = surfaceContainerHigh.turn(by),
+        surfaceContainerHighest = surfaceContainerHighest.turn(by),
+        outline = outline.turn(by),
+        outlineVariant = outlineVariant.turn(by),
+    )
+}
+
+/** Jammy's own colours, turned the same way. Green still means it worked. */
+private fun JammyColors.flavoured(flavour: Flavour): JammyColors {
+    val by = flavour.hue - Flavour.STRAWBERRY.hue
+    if (by == 0f) return this
+    return copy(
+        header = header.turn(by),
+        onHeader = onHeader.turn(by),
+        card = card.turn(by),
+        paper = paper.turn(by),
+        mine = mine.turn(by),
+        code = code.turn(by),
+        onCode = onCode.turn(by),
+    )
+}
 
 /** The colours Jammy uses that Material has no role for. */
 @Immutable
@@ -137,8 +198,14 @@ private val JammyType = Typography().let { type ->
 }
 
 @Composable
-fun JammyTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalJammyColors provides if (dark) DarkJammy else LightJammy) {
-        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = JammyType, content = content)
+fun JammyTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    flavour: Flavour = Flavour.STRAWBERRY,
+    content: @Composable () -> Unit,
+) {
+    val scheme = remember(dark, flavour) { (if (dark) Dark else Light).flavoured(flavour) }
+    val own = remember(dark, flavour) { (if (dark) DarkJammy else LightJammy).flavoured(flavour) }
+    CompositionLocalProvider(LocalJammyColors provides own) {
+        MaterialTheme(colorScheme = scheme, typography = JammyType, content = content)
     }
 }

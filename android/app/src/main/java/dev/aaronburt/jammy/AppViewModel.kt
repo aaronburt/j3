@@ -18,6 +18,8 @@ import dev.aaronburt.jammy.net.JammyClient
 import dev.aaronburt.jammy.net.JobInput
 import dev.aaronburt.jammy.net.ServerAddress
 import dev.aaronburt.jammy.net.ServerEvent
+import dev.aaronburt.jammy.settings.PreferenceDisplayStore
+import dev.aaronburt.jammy.settings.SettingsModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +63,13 @@ class AppViewModel @JvmOverloads constructor(
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     private var client: JammyClient? = null
+    override val settings = SettingsModel(
+        viewModelScope,
+        { client },
+        PreferenceDisplayStore(application),
+        onSignedOut = { signedOut("Your session ended. Sign in again.") },
+        onProviders = { list -> _state.update { it.copy(providers = list) } },
+    )
     private var socket: WebSocket? = null
     private var live: Job? = null
     private var searching: Job? = null
@@ -171,6 +180,7 @@ class AppViewModel @JvmOverloads constructor(
     private fun signedOut(reason: String?) {
         live?.cancel()
         client = null
+        settings.reset()
         pageLoad?.cancel()
         unsaved.clear()
         credentials.cookie = null

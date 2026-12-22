@@ -82,12 +82,16 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 import dev.aaronburt.jammy.Actions
 import dev.aaronburt.jammy.AppState
 import dev.aaronburt.jammy.ChatState
+import dev.aaronburt.jammy.Tab
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.ChatRow
 import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.chat.chatRows
 import dev.aaronburt.jammy.chat.pendingApprovals
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.settings.LocalToolCalls
+import dev.aaronburt.jammy.settings.Page
+import dev.aaronburt.jammy.settings.ToolCalls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.intellij.markdown.MarkdownElementTypes
@@ -136,9 +140,11 @@ fun ChatScreen(state: AppState, chat: ChatState, actions: Actions) {
                                     )
                                 }
                             }
-                            DropdownMenuItem(text = { Text("Add models in web settings") }, onClick = {
+                            DropdownMenuItem(text = { Text("Add models in settings") }, onClick = {
                                 models = false
-                                actions.openWeb()
+                                actions.closeChat()
+                                actions.selectTab(Tab.MORE)
+                                actions.settings?.open(Page.MODELS)
                             })
                         }
                     },
@@ -168,6 +174,11 @@ private fun Transcript(chat: ChatState, actions: Actions, modifier: Modifier) {
         if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0)
     }
     val links = rememberSafeLinks()
+    // Hidden steps with no file to show take no room.
+    val hidden = LocalToolCalls.current == ToolCalls.HIDDEN
+    val rows = chatRows(items).filterNot { row ->
+        hidden && row is ChatRow.Steps && row.tools.all { it.attachments.isEmpty() }
+    }
     CompositionLocalProvider(LocalUriHandler provides links) {
         LazyColumn(
             modifier,
@@ -179,7 +190,7 @@ private fun Transcript(chat: ChatState, actions: Actions, modifier: Modifier) {
             chat.transcript.error?.let { error ->
                 item(key = "error") { Text(error, color = MaterialTheme.colorScheme.error) }
             }
-            items(chatRows(items).asReversed(), key = { it.at }) { row ->
+            items(rows.asReversed(), key = { it.at }) { row ->
                 when (row) {
                     is ChatRow.Said -> when (val item = row.item) {
                         is ChatItem.User -> UserBubble(item, actions)
@@ -296,7 +307,15 @@ fun CodeBlock(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun Steps(row: ChatRow.Steps, running: Boolean, actions: Actions) {
     val tools = row.tools
-    var open by rememberSaveable(tools.first().callId) { mutableStateOf(false) }
+    val show = LocalToolCalls.current
+    if (show == ToolCalls.HIDDEN) {
+        // Files a tool made still belong in the chat.
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (tool in tools) for (attachment in tool.attachments) AttachmentView(attachment, actions)
+        }
+        return
+    }
+    var open by rememberSaveable(tools.first().callId, show) { mutableStateOf(show == ToolCalls.EXPANDED) }
     val current = tools.lastOrNull { it.output == null }
     val failed = tools.count { stepFailed(it.output) }
     val refused = tools.filter { stepRefused(it.output) }
@@ -325,15 +344,15 @@ private fun Steps(row: ChatRow.Steps, running: Boolean, actions: Actions) {
             Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide steps" else "Show steps", Modifier.size(18.dp), tint = muted)
         }
         if (open) {
-            for (tool in tools) Step(tool, alone = tools.size == 1)
+            for (tool in tools) Step(tool, startOpen = tools.size == 1 || show == ToolCalls.EXPANDED)
         }
         for (tool in tools) for (attachment in tool.attachments) AttachmentView(attachment, actions)
     }
 }
 
 @Composable
-private fun Step(item: ChatItem.Tool, alone: Boolean) {
-    var open by rememberSaveable(item.callId) { mutableStateOf(alone) }
+private fun Step(item: ChatItem.Tool, startOpen: Boolean) {
+    var open by rememberSaveable(item.callId, startOpen) { mutableStateOf(startOpen) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(start = 24.dp)) {
             val name = when {

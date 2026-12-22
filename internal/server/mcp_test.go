@@ -172,3 +172,42 @@ func TestPutMCPValidation(t *testing.T) {
 		}
 	}
 }
+
+// Headers are never sent to a client, so a client saving the list cannot send
+// them back.
+func TestPutMCPKeepsHeadersLeftOut(t *testing.T) {
+	ts, cfg, _ := newMCPSettingsServer(t)
+	client := loginClient(t, ts)
+	put := func(body string) {
+		t.Helper()
+		if resp, out := putMCP(t, client, ts, body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d body %s", resp.StatusCode, out)
+		}
+	}
+	headers := func(name string) string { // the Authorization header held for name
+		for _, s := range cfg.Load().MCPServers {
+			if s.Name == name {
+				return s.Headers["Authorization"]
+			}
+		}
+		return ""
+	}
+	put(`{"servers":[{"name":"a","url":"https://a.example/mcp","headers":{"Authorization":"Bearer a"}}]}`)
+
+	// Adding another server keeps the first one's headers.
+	put(`{"servers":[{"name":"a","url":"https://a.example/mcp"},{"name":"b","url":"https://b.example/mcp"}]}`)
+	if got := headers("a"); got != "Bearer a" {
+		t.Fatalf("headers after adding a server: %q", got)
+	}
+	// They do not follow the name to another address.
+	put(`{"servers":[{"name":"a","url":"https://elsewhere.example/mcp"}]}`)
+	if got := headers("a"); got != "" {
+		t.Fatalf("headers followed a new URL: %q", got)
+	}
+	// An empty object clears them.
+	put(`{"servers":[{"name":"a","url":"https://a.example/mcp","headers":{"Authorization":"Bearer a"}}]}`)
+	put(`{"servers":[{"name":"a","url":"https://a.example/mcp","headers":{}}]}`)
+	if got := headers("a"); got != "" {
+		t.Fatalf("headers not cleared: %q", got)
+	}
+}
