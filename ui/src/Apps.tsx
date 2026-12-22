@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type IframeHTMLAttributes, type RefObject } from "react";
 import { ApiError, appPageURL, deleteApp, runCron, saveAppState, setAppSchedule, type AppJSON } from "./api";
 import { localSchedule, userZone } from "./goalSchedule";
 import { appBridgeValue, createSaver } from "./appBridge";
+import { useAppTheme } from "./appTheme";
+import { scheduleWords } from "./approvalSummary";
 import { relativeTime } from "./time";
 import { Card, IconButton, cx, inputClass } from "./ui";
 
@@ -20,7 +22,10 @@ function subtitle(app: AppJSON): string {
 
 function scheduleLabel(saved: string): string {
   const schedule = localSchedule(saved);
-  return presets.find((p) => p.value === schedule)?.label.toLowerCase() ?? `on ${schedule}`;
+  const preset = presets.find((p) => p.value === schedule);
+  if (preset) return preset.label.toLowerCase();
+  const words = scheduleWords(schedule);
+  return words.startsWith("every ") ? words : `on ${schedule}`;
 }
 
 type Props = {
@@ -45,13 +50,60 @@ export function Apps({ apps, activeId, onOpen, refresh }: Props) {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {apps.map((a) => (
-            <button key={a.id} type="button" onClick={() => onOpen(a.id)} className="glass-card flex flex-col gap-1 p-4 text-start">
-              <span className="truncate font-semibold">{a.name}</span>
-              <span className="text-xs text-muted">{subtitle(a)}</span>
-            </button>
+            <div key={a.id} className="glass-card relative flex flex-col overflow-hidden">
+              <AppPreview app={a} />
+              <div className="flex flex-col gap-1 p-4">
+                <span className="truncate font-semibold">{a.name}</span>
+                <span className="text-xs text-muted">{subtitle(a)}</span>
+              </div>
+              {/* Covers the card, so the preview under it takes no clicks. */}
+              <button type="button" aria-label={`Open ${a.name}`} onClick={() => onOpen(a.id)} className="absolute inset-0 rounded-[inherit] -outline-offset-2" />
+            </div>
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// An app's page in its sandbox. The theme goes in the frame's name so the
+// first paint has it, and by message when it changes afterwards.
+function AppFrame({ app, frameRef, ...rest }: { app: AppJSON; frameRef?: RefObject<HTMLIFrameElement | null> } & IframeHTMLAttributes<HTMLIFrameElement>) {
+  const theme = useAppTheme();
+  const [first] = useState(theme);
+  const own = useRef<HTMLIFrameElement>(null);
+  const ref = frameRef ?? own;
+  const send = () => ref.current?.contentWindow?.postMessage(JSON.parse(theme), "*");
+  useEffect(() => {
+    ref.current?.contentWindow?.postMessage(JSON.parse(theme), "*");
+  }, [theme, ref]);
+  return (
+    <iframe
+      {...rest}
+      ref={ref}
+      name={first}
+      onLoad={send}
+      src={appPageURL(app.id, app.rev)}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+    />
+  );
+}
+
+// The app's own page at half size. It runs like the open app, but nothing
+// listens to its messages here, so a preview can never save over its data.
+function AppPreview({ app }: { app: AppJSON }) {
+  return (
+    <div className="h-[180px] overflow-hidden border-b border-line" aria-hidden="true">
+      <AppFrame
+        key={app.rev}
+        app={app}
+        title={`Preview of ${app.name}`}
+        loading="lazy"
+        scrolling="no"
+        tabIndex={-1}
+        className="pointer-events-none h-[200%] w-[200%] origin-top-left scale-50 border-0"
+      />
     </div>
   );
 }
@@ -141,15 +193,7 @@ function AppView({ app, onBack, refresh }: { app: AppJSON; onBack: () => void; r
           }}
         />
       )}
-      <iframe
-        ref={frame}
-        key={app.rev}
-        src={appPageURL(app.id, app.rev)}
-        title={app.name}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        className="min-h-0 w-full flex-1 rounded-lg border border-line bg-white"
-      />
+      <AppFrame key={app.rev} app={app} frameRef={frame} title={app.name} className="min-h-0 w-full flex-1 rounded-xl border-0" />
     </div>
   );
 }

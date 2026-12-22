@@ -230,6 +230,19 @@ func (s *Server) getAppPage(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(page))
 }
 
+// appThemeScript applies Jammy's colours, which the UI passes in the frame's
+// name and again by message when the theme changes. A themed page shows
+// Jammy's own background through.
+const appThemeScript = `(function(){function paint(m){var t=m&&m.jammyTheme;if(!t)return;var r=document.documentElement;` +
+	`["bg","surface","fg","muted","line","accent","accent-2"].forEach(function(n){if(typeof t[n]==="string")r.style.setProperty("--jammy-"+n,t[n])});` +
+	`r.style.setProperty("--jammy-backdrop","transparent");if(t.scheme==="light"||t.scheme==="dark")r.style.colorScheme=t.scheme}` +
+	`try{paint(JSON.parse(window.name))}catch(e){}addEventListener("message",function(e){if(e.source===parent)paint(e.data)})})()`
+
+// appBaseStyle is what a page looks like until its own styles say otherwise,
+// which they do by coming later with the same low specificity.
+const appBaseStyle = "<style>html{color-scheme:light dark;background:var(--jammy-backdrop,Canvas);color:var(--jammy-fg,CanvasText);" +
+	"scrollbar-width:thin;scrollbar-color:rgb(128 128 128/.45) transparent}</style>"
+
 // withAppBridge inserts window.jammy after the doctype (so the page keeps its
 // rendering mode). state is stored JSON and is escaped so it cannot close the
 // script element.
@@ -249,7 +262,7 @@ func withAppBridge(html, state string) string {
 		}
 	}
 	bridge := "<script>window.jammy=Object.freeze({state:" + safe.String() +
-		",save:function(v){parent.postMessage({jammyState:v},\"*\")}})</script>"
+		",save:function(v){parent.postMessage({jammyState:v},\"*\")}});" + appThemeScript + "</script>" + appBaseStyle
 	trimmed := strings.TrimLeft(html, " \t\r\n\ufeff")
 	if len(trimmed) > 9 && strings.EqualFold(trimmed[:9], "<!doctype") {
 		if end := strings.IndexByte(trimmed, '>'); end >= 0 {
