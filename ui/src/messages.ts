@@ -302,3 +302,19 @@ export function parseHosts(raw: string): string[] {
 export function secretPlaceholder(name: string): string {
   return `{{secret:${name}}}`;
 }
+
+export type ApprovalItem = Extract<ChatItem, { type: "approval" }>;
+
+// A turn replayed after a reconnect repeats its waiting approvals, so a request
+// already on screen is replaced rather than shown twice.
+export function upsertApproval(items: ChatItem[], approval: ApprovalItem): ChatItem[] {
+  const i = items.findIndex((x) => x.type === "approval" && x.toolCallId === approval.toolCallId);
+  return i < 0 ? [...items, approval] : items.map((x, j) => (j === i ? approval : x));
+}
+
+// On reconnect the server replays whatever is still waiting; anything else was
+// answered or ended while this device was away.
+export function dropPendingApprovals(items: ChatItem[]): ChatItem[] {
+  const next = items.filter((x) => x.type !== "approval" || x.state !== "pending");
+  return next.length === items.length ? items : next;
+}

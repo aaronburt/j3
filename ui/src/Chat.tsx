@@ -27,7 +27,7 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, upsertApproval, type ToolItem } from "./messages";
 import { SecretForm } from "./SecretForm";
 import { protectTokens, snapCaret, splitTokens } from "./secretTokens";
 import type { ToolVisibility } from "./Settings";
@@ -154,6 +154,10 @@ export function Chat({
   const toolItems = useRef(new Map<string, ToolItem>());
   const wasConnected = useRef(connected);
   const liveEventEpoch = useRef(0);
+  // The session whose history is loaded on this connection. A turn is replayed
+  // only on top of it, so one reconnect asks for one replay.
+  const historyOf = useRef("");
+  const reconnected = useRef(false);
   const contextProvider = session?.provider ?? "";
   const contextModel = (pickerOpen && pickModel.trim()) || session?.model || "";
   const contextKey = contextProvider && contextModel ? `${contextProvider}\x00${contextModel}` : "";
@@ -255,7 +259,10 @@ export function Chat({
     wasConnected.current = connected;
     if (previous === connected) return;
     setRunning(false);
-    if (connected) setReloadKey((k) => k + 1);
+    if (!connected) return;
+    historyOf.current = "";
+    reconnected.current = true;
+    setReloadKey((k) => k + 1);
   }, [connected]);
 
   useEffect(() => {
@@ -266,17 +273,23 @@ export function Chat({
     setLiveTotals(noTotals);
     setLastTokensIn(0);
     setLoadedSession("");
+    historyOf.current = "";
     if (!sessionId) return;
     let cancel = false;
     const epochAtStart = liveEventEpoch.current;
+    // After a reconnect what is on screen has a gap, so history wins over any
+    // events that arrive while it loads; the replay brings those back.
+    const replace = reconnected.current;
+    reconnected.current = false;
     listMessages(sessionId).then(
       (rows) => {
         if (cancel) return;
         setHistoryTotals(sumTotals(rows));
         setLastTokensIn(lastAssistantTokensIn(rows));
-        if (liveEventEpoch.current === epochAtStart) {
+        if (replace || liveEventEpoch.current === epochAtStart) {
           setItems(sessionId, () => toChatItems(rows));
         }
+        historyOf.current = sessionId;
         setLoadedSession(sessionId);
       },
       (err: unknown) => {
@@ -311,7 +324,7 @@ export function Chat({
   // Ask the server to replay a turn that is already streaming, e.g. one
   // started from another device, whenever this session or the link changes.
   useEffect(() => {
-    if (!socket || !connected || !sessionId || loadedSession !== sessionId) return;
+    if (!socket || !connected || !sessionId || loadedSession !== sessionId || historyOf.current !== sessionId) return;
     socket.send({ type: "session_watch", session_id: sessionId });
   }, [socket, connected, sessionId, loadedSession]);
 
@@ -379,16 +392,16 @@ export function Chat({
         }
         case "approval_required": {
           const tool = event.name ?? "";
-          const approval: ChatItem = {
-            type: "approval",
+          const approval = {
+            type: "approval" as const,
             tool,
             note: approvalNote(tool),
             diff: event.text ?? "",
             reason: event.reason,
-            state: "pending",
+            state: "pending" as const,
             toolCallId: event.tool_call_id ?? "",
           };
-          setItems(sessionId, (xs) => [...xs, approval]);
+          setItems(sessionId, (xs) => upsertApproval(xs, approval));
           break;
         }
         case "approval_resolved": {
