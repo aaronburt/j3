@@ -7,8 +7,9 @@ server through its [API](../docs/API.md).
 | --- | --- |
 | Chats with streaming replies, tool output, files and `/goal` | The terminal |
 | Home: approvals, goals in progress, pinned apps and a box to ask for something | Pinning, unpinning and refresh schedules for apps |
-| Goals, scheduled jobs and the activity feed | |
+| Goals, scheduled jobs and the activity feed | Adding passkeys |
 | HTML files and pinned apps, in a sandbox | |
+| Account and security: password, authenticator codes, API keys and signed-in devices | |
 | Settings: models, media, approvals and `/goal` limits | |
 | Memory, soul and skills | |
 | Network, MCP, SSH, secrets, notifications and time zone | |
@@ -20,6 +21,11 @@ an authenticator. **Use an access key** is for a server that has no username
 yet. The app keeps the session cookie, encrypted with a key in the Android
 Keystore, and never the password. Signing the phone out from the web, or "Log
 out everywhere", signs the app out too.
+
+**Account and security**, at the top of Settings, changes your username and
+password, turns authenticator codes on or off, creates, rotates and revokes API
+keys, and signs devices out. Passkeys can be removed there; add them in the web
+app.
 
 **Fingerprint lock** (in Settings, behind the gear on Home; off by default,
 Android 11 or later) asks for your
@@ -64,8 +70,8 @@ approval to "ask" first.
 
 - `android.yml` tests, lints and builds on any change under `android/`.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
-  an Android 15 emulator and walks through sign-in, the tabs, a new chat, a
-  settings page and form, a pinned page that probes the sandbox, and a restart
+  an Android 15 emulator and walks through sign-in, the tabs, a new chat,
+  settings pages and forms, creating a username and password, a pinned page that probes the sandbox, and a restart
   (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,

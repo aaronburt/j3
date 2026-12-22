@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Drives the Jammy Android app on a running emulator against a Jammy stack on
 # the host (reached at 10.0.2.2) and takes screenshots. It needs no model key:
-# it covers sign-in, the tabs, opening a chat, a settings page and form, the
+# it covers sign-in, the tabs, opening a chat, settings pages and forms, creating
+# a username and password, the
 # sandbox around a pinned app's page and staying signed in after the app is
 # killed. Run by .github/workflows/android-e2e.yml.
 #
@@ -162,6 +163,23 @@ sleep 2
 tap --desc "Settings" || fail "no Settings button"
 wait_for "Models and providers" 30 || fail "settings did not open"
 shot settings
+# The stack is new, so this creates the sign-in with the access key.
+tap --text "Account and security" || fail "no account row"
+wait_for "Create sign-in" 30 || fail "the account page did not load"
+fill 0 "e2e"
+fill 1 "correcthorsebattery"
+fill 2 "correcthorsebattery"
+fill 3 "$TOKEN"
+tap --text "Create sign-in" || fail "no Create sign-in button"
+wait_for "Tap to turn on" 30 || fail "the sign-in was not created"
+shot account
+tap --text "Authenticator codes" || fail "no codes row"
+wait_for "Turn on authenticator codes" 30 || fail "no password prompt"
+shot account-password
+tap --text "Cancel" || fail "no Cancel button"
+wait_for "Tap to turn on" 30 || fail "the password prompt did not close"
+adb shell input keyevent 4 # back to the list
+wait_for "Models and providers" 30 || fail "Back did not return to the settings list"
 tap --text "Models and providers" || fail "no settings list"
 wait_for "Default model" 30 || fail "the models page did not load"
 shot settings-models

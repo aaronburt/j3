@@ -18,6 +18,7 @@ import dev.aaronburt.jammy.net.JammyClient
 import dev.aaronburt.jammy.net.JobInput
 import dev.aaronburt.jammy.net.ServerAddress
 import dev.aaronburt.jammy.net.ServerEvent
+import dev.aaronburt.jammy.settings.AccountHost
 import dev.aaronburt.jammy.settings.PreferenceDisplayStore
 import dev.aaronburt.jammy.settings.SettingsModel
 import kotlinx.coroutines.CancellationException
@@ -69,6 +70,26 @@ class AppViewModel @JvmOverloads constructor(
         PreferenceDisplayStore(application),
         onSignedOut = { signedOut("Your session ended. Sign in again.") },
         onProviders = { list -> _state.update { it.copy(providers = list) } },
+        host = object : AccountHost {
+            override suspend fun renewingSession(change: suspend () -> Unit) {
+                // A change like this closes the live connection, and reconnecting
+                // before the new cookie arrives would look like being signed out.
+                live?.cancel()
+                try {
+                    change()
+                } finally {
+                    credentials.cookie = client?.cookie
+                    if (visible && client?.cookie != null) startLive()
+                }
+            }
+
+            override fun usernameChanged(username: String) {
+                credentials.username = username
+                _state.update { it.copy(username = username) }
+            }
+
+            override fun leftAccount() = signedOut(null)
+        },
     )
     private var socket: WebSocket? = null
     private var live: Job? = null

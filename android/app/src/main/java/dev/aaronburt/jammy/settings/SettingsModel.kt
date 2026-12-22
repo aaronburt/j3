@@ -37,6 +37,7 @@ enum class Page(val title: String) {
     SECRETS("Secrets"),
     NOTIFICATIONS("Notifications"),
     TIME_ZONE("Time zone"),
+    ACCOUNT("Account and security"),
     APPEARANCE("Appearance"),
     STATUS("Server status"),
     ;
@@ -71,7 +72,26 @@ data class SettingsState(
     val notifications: Notifications? = null,
     val timeZones: TimeZones? = null,
     val status: ServerStatus? = null,
+    val account: Account? = null,
+    /** An authenticator being set up, until a code from it is confirmed. */
+    val totpSetup: TotpSetup? = null,
+    val reveal: Reveal? = null,
 )
+
+/** A new API key or set of recovery codes, which the server shows only once. */
+data class Reveal(val title: String, val note: String, val value: String)
+
+/** What the app has to do when a change on the account page touches its own sign-in. */
+interface AccountHost {
+    /** Runs [change], which ends other sessions and may give this one a new cookie. */
+    suspend fun renewingSession(change: suspend () -> Unit) = change()
+    fun usernameChanged(username: String) {}
+
+    /** This phone has been signed out from here. */
+    fun leftAccount() {}
+
+    object None : AccountHost
+}
 
 /** Everything behind the settings screens. */
 class SettingsModel(
@@ -80,6 +100,7 @@ class SettingsModel(
     private val displayStore: DisplayStore = DisplayStore.None,
     private val onSignedOut: () -> Unit = {},
     private val onProviders: (List<Provider>) -> Unit = {},
+    private val host: AccountHost = AccountHost.None,
     initial: SettingsState = SettingsState(display = displayStore.load()),
 ) {
     // Its own job, so signing out can drop every request still in flight.
@@ -104,9 +125,9 @@ class SettingsModel(
         load(page)
     }
 
-    fun back() = set { it.copy(page = it.page?.parent, error = null, message = null) }
+    fun back() = set { it.copy(page = it.page?.parent, totpSetup = null, reveal = null, error = null, message = null) }
 
-    fun close() = set { it.copy(page = null, error = null, message = null) }
+    fun close() = set { it.copy(page = null, totpSetup = null, reveal = null, error = null, message = null) }
 
     fun clearNotes() = set { it.copy(error = null, message = null) }
 
@@ -220,6 +241,18 @@ class SettingsModel(
                 read { current ->
                     val status = current.serverStatus()
                     set { it.copy(status = status) }
+                }
+            }
+            Page.ACCOUNT -> {
+                set { it.copy(account = null, totpSetup = null, reveal = null) }
+                read { current ->
+                    try {
+                        val account = current.account()
+                        set { it.copy(account = account) }
+                    } catch (e: ApiException) {
+                        if (e.status != 404) throw e
+                        set { it.copy(error = "Update your server to manage your account here.") }
+                    }
                 }
             }
             Page.APPEARANCE -> {}
@@ -408,5 +441,81 @@ class SettingsModel(
     fun chooseTimeZone(choice: String) = write { current ->
         val zones = current.chooseTimeZone(choice)
         set { it.copy(timeZones = zones) }
+    }
+
+    // Account and security
+
+    /** After a change that worked, so a failure here must not look like the change failing. */
+    private suspend fun reloadAccount(current: JammyClient) {
+        try {
+            val account = current.account()
+            set { it.copy(account = account) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(e)
+        }
+    }
+
+    private fun changeAccount(done: () -> Unit = {}, block: suspend (JammyClient) -> Unit) = write(done) {
+        block(it)
+        reloadAccount(it)
+    }
+
+    /**
+     * Creates the sign-in, where [current] is the access key, or changes it,
+     * where it is the password in use now.
+     */
+    fun saveSignIn(username: String, password: String, current: String, done: () -> Unit = {}) = changeAccount(done) {
+        host.renewingSession { it.putAccount(username.trim(), password, current) }
+        host.usernameChanged(username.trim())
+    }
+
+    fun startTotp(current: String, done: () -> Unit = {}) = write(done) {
+        val setup = it.startTotp(current)
+        set { s -> s.copy(totpSetup = setup) }
+    }
+
+    fun cancelTotp() = set { it.copy(totpSetup = null, error = null) }
+
+    fun confirmTotp(code: String) = changeAccount { reveal(it.confirmTotp(code.trim())) }
+
+    fun newRecoveryCodes(current: String, done: () -> Unit = {}) = changeAccount(done) { reveal(it.newRecoveryCodes(current)) }
+
+    private fun reveal(codes: List<String>) = set {
+        val note = "Each works once in place of an authenticator code. Keep them somewhere safe; they are not shown again."
+        it.copy(totpSetup = null, reveal = Reveal("Recovery codes", note, codes.joinToString("\n")))
+    }
+
+    private fun reveal(key: ApiKey) = set {
+        it.copy(reveal = Reveal("Key for ${key.name}", "Copy it now; it is not shown again.", key.key))
+    }
+
+    fun dismissReveal() = set { it.copy(reveal = null) }
+
+    fun disableTotp(current: String, done: () -> Unit = {}) = changeAccount(done) { it.disableTotp(current) }
+
+    fun removePasskey(id: String, current: String, done: () -> Unit = {}) = changeAccount(done) { it.removePasskey(id, current) }
+
+    fun createKey(name: String, scope: String, expiresDays: Int, current: String, done: () -> Unit = {}) =
+        changeAccount(done) { reveal(it.createKey(name.trim(), scope, expiresDays, current)) }
+
+    fun rotateKey(id: String, current: String, done: () -> Unit = {}) = changeAccount(done) { reveal(it.rotateKey(id, current)) }
+
+    fun revokeKey(id: String) = changeAccount { it.revokeKey(id) }
+
+    fun signOutDevice(device: Device) = write {
+        if (device.current) {
+            host.renewingSession { it.signOutDevice(device.id) }
+            host.leftAccount()
+        } else {
+            it.signOutDevice(device.id)
+            reloadAccount(it)
+        }
+    }
+
+    fun signOutEverywhere() = write {
+        host.renewingSession { it.logoutEverywhere() }
+        host.leftAccount()
     }
 }

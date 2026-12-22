@@ -2,6 +2,8 @@ package dev.aaronburt.jammy
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import dev.aaronburt.jammy.settings.Account
+import dev.aaronburt.jammy.settings.Device
 import dev.aaronburt.jammy.settings.Notifications
 import dev.aaronburt.jammy.settings.Page
 import dev.aaronburt.jammy.settings.SettingsModel
@@ -38,6 +40,18 @@ class SettingsFormTest {
     @Test
     fun notifications() =
         show(SettingsState(page = Page.NOTIFICATIONS, notifications = Notifications("https://ntfy.sh/t")), "Send test")
+
+    private val device = Device("d1", "Jammy app on Pixel 8", "password", current = true)
+
+    @Test
+    fun theAccount() = show(
+        SettingsState(page = Page.ACCOUNT, account = Account(true, "sam", devices = listOf(device))),
+        "Sign out everywhere",
+    )
+
+    @Test
+    fun aServerWithNoAccountYet() =
+        show(SettingsState(page = Page.ACCOUNT, account = Account(devices = listOf(device))), "Create sign-in")
 
     @Test
     fun aSkill() =
