@@ -162,7 +162,7 @@ func (f *approvalLLM) callCount() int {
 	return f.calls
 }
 
-func approvalServer(t *testing.T, l agent.LLM) (*httptest.Server, *agent.Agent) {
+func approvalServer(t *testing.T, l agent.LLM, configure ...func(*Server)) (*httptest.Server, *agent.Agent) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {
@@ -181,6 +181,9 @@ func approvalServer(t *testing.T, l agent.LLM) (*httptest.Server, *agent.Agent) 
 		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
+	}
+	for _, c := range configure {
+		c(srv)
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
