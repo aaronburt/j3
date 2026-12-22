@@ -55,6 +55,7 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
       {item("memoryTab", "brain", "Brain and memory", "brain")}
       {item("mcpTab", "network", "Network and security", "network")}
       {item("jobsTab", "clock", "Scheduled jobs", "crons")}
+      {item("activityTab", "activity", "Activity", "activity")}
       <div className="spacer" />
       <button
         id="themeBtn"
@@ -363,6 +364,16 @@ export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarP
             }}
           >
             Scheduled jobs
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("activity");
+            }}
+          >
+            Activity
           </button>
           <button
             className="menu-nav"

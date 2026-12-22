@@ -1,4 +1,4 @@
-export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "crons" | "settings";
+export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "crons" | "activity" | "settings";
 
 export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
 
@@ -325,6 +325,41 @@ export async function removeAllow(domain: string): Promise<void> {
 
 export async function listAudit(limit = 100): Promise<AuditEntry[]> {
   return request<AuditEntry[]>("GET", `/api/egress/audit?limit=${limit}`);
+}
+
+export type ActivityKind = "all" | "actions" | "scheduled" | "problems" | "network";
+
+export type ActivityStatus = "ok" | "failed" | "denied" | "cancelled" | "pending" | "started" | "allowed" | "blocked";
+
+export type ActivityEntry = {
+  id: string;
+  type: "tool" | "run" | "network";
+  created_at: string;
+  session_id?: string;
+  session?: string;
+  scheduled?: boolean;
+  tool?: string;
+  summary: string;
+  arguments?: string;
+  result?: string;
+  status: ActivityStatus;
+  source?: string;
+};
+
+export type ActivityStats = {
+  actions: number;
+  problems: number;
+  scheduled_runs: number;
+  blocked: number;
+  cost_usd: number;
+};
+
+export type ActivityPage = { entries: ActivityEntry[]; next?: string; last_24h?: ActivityStats };
+
+export async function listActivity(kind: ActivityKind, before = ""): Promise<ActivityPage> {
+  const query = new URLSearchParams({ kind });
+  if (before) query.set("before", before);
+  return request<ActivityPage>("GET", `/api/activity?${query}`);
 }
 
 export type UploadJSON = {
