@@ -43,7 +43,7 @@ func init() {
 	}
 	toolTable["goal_progress"] = tool{
 		def: def("goal_progress", "Record progress on the saved goal that this chat tracks.", []string{"note"},
-			schemas.KV("note", str("What was done or learned since the last entry")),
+			schemas.KV("note", str("What was done or learned since the last entry, in one to three sentences; put long material in the chat or a workspace file")),
 			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished", "items": map[string]any{"type": "integer"}}),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
 			schemas.KV("question", str("Something you need the user to answer or do before you can go on; omit otherwise")),

@@ -10,9 +10,11 @@ type Props = {
   onOpen: (sessionId: string) => void;
 };
 
-const button = "h-10 rounded-[10px] border border-line bg-surface px-3 text-sm font-semibold disabled:opacity-40";
-const primary = "h-10 rounded-[10px] border border-transparent bg-accent px-3 text-sm font-semibold text-on disabled:opacity-40";
+const button = "btn min-h-10 disabled:opacity-40";
+const primary = "btn primary min-h-10 disabled:opacity-40";
 const field = "flex flex-col gap-1 text-xs font-semibold text-muted";
+
+const clip = (text: string) => (text.length > 140 ? `${text.slice(0, 140).trimEnd()}…` : text);
 
 /** Keeps the done mark of any step whose text is unchanged. */
 function toPlan(text: string, old: GoalStep[]): GoalStep[] {
@@ -200,17 +202,14 @@ function GoalCard({ goal, refresh, onOpen }: { goal: GoalJSON; refresh: () => vo
         {latest && (
           <details className="text-sm">
             <summary className="cursor-pointer text-muted">
-              <span className="font-semibold">{clockTime(latest.created_at)}</span> {latest.note}
+              <span className="font-semibold">{clockTime(latest.created_at)}</span> {clip(latest.note)}
             </summary>
-            <ul className="mt-2 flex flex-col gap-1 border-l border-line pl-3">
-              {goal.notes
-                .slice(0, -1)
-                .reverse()
-                .map((n) => (
-                  <li key={n.id}>
-                    <span className="font-semibold text-muted">{clockTime(n.created_at)}</span> {n.note}
-                  </li>
-                ))}
+            <ul className="mt-2 flex flex-col gap-2 border-l border-line pl-3">
+              {[...goal.notes].reverse().map((n) => (
+                <li key={n.id} className="whitespace-pre-wrap">
+                  <span className="font-semibold text-muted">{clockTime(n.created_at)}</span> {n.note}
+                </li>
+              ))}
             </ul>
           </details>
         )}
@@ -255,7 +254,7 @@ function GoalCard({ goal, refresh, onOpen }: { goal: GoalJSON; refresh: () => vo
           <div className="ml-auto flex gap-1">
             <IconButton icon="edit" label={`Edit ${goal.title}`} onClick={() => setEditing(true)} />
             {confirming ? (
-              <button type="button" className={cx(button, "text-err")} autoFocus onBlur={() => setConfirming(false)} onClick={() => act(deleteGoal(goal.id))}>
+              <button type="button" className="btn danger min-h-10" autoFocus onBlur={() => setConfirming(false)} onClick={() => act(deleteGoal(goal.id))}>
                 Delete?
               </button>
             ) : (
