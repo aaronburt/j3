@@ -126,8 +126,10 @@ export function App() {
   const [crons, setCrons] = useState<CronJSON[]>([]);
   const [apps, setApps] = useState<AppJSON[]>([]);
   const [appId, setAppId] = useState("");
-  // A "needs approval" notification links to #approvals.
-  const [page, setPage] = useState<Page>(() => (window.location.hash === "#approvals" ? "crons" : "chat"));
+  // A "needs approval" notification links to #approvals, a sign-in alert to #devices.
+  const [page, setPage] = useState<Page>(() =>
+    window.location.hash === "#approvals" ? "crons" : window.location.hash === "#devices" ? "settings" : "chat",
+  );
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
   const [goals, setGoals] = useState<GoalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
@@ -336,6 +338,10 @@ export function App() {
     const onHashChange = () => {
       if (window.location.hash === "#approvals") {
         setPage("crons");
+        return;
+      }
+      if (window.location.hash === "#devices") {
+        setPage("settings");
         return;
       }
       const id = sessionIdFromHash();

@@ -48,6 +48,9 @@ data class AppState(
     val outdatedServer: Boolean = false,
     val busy: Boolean = false,
     val signInError: String? = null,
+    val username: String = "",
+    /** The server asked for an authenticator or recovery code. */
+    val codeRequired: Boolean = false,
     val certificate: String? = null,
     val headers: String = "",
     val sessions: List<Session> = emptyList(),
@@ -73,7 +76,8 @@ data class AppState(
 interface Actions {
     /** The settings screens' own model. */
     val settings: SettingsModel? get() = null
-    fun signIn(address: String, token: String, headers: String) {}
+    /** With a [username], [secret] is its password; without one it is the access key. */
+    fun signIn(address: String, secret: String, headers: String, username: String = "", code: String = "") {}
     fun pickCertificate() {}
     fun clearCertificate() {}
     fun signOut() {}

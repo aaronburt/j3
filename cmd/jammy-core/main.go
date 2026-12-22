@@ -197,7 +197,29 @@ func (a *egressAuditor) close(ctx context.Context) {
 	}
 }
 
+// resetLogin is `jammy-core reset-login`, for an owner who has lost their
+// password or second factor. It needs the data directory, and so the host.
+func resetLogin() error {
+	dir := env("JAMMY_DATA_DIR", "/data")
+	db, err := store.Open(filepath.Join(dir, "jammy.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return server.ResetLogin(context.Background(), db)
+}
+
 func main() {
+	if len(os.Args) > 1 {
+		if os.Args[1] != "reset-login" {
+			log.Fatalf("unknown command %q", os.Args[1])
+		}
+		if err := resetLogin(); err != nil {
+			log.Fatalf("reset-login: %v", err)
+		}
+		fmt.Println("Login reset. Restart jammy-core, then sign in with JAMMY_ACCESS_TOKEN.")
+		return
+	}
 	blocked, err := parseCIDRs(env("JAMMY_INTERNAL_CIDR", defaultInternalCIDR))
 	if err != nil {
 		log.Fatalf("JAMMY_INTERNAL_CIDR: %v", err)
