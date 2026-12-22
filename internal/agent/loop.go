@@ -177,6 +177,7 @@ type Agent struct {
 	Approvals *Approvals
 	Search    *web.Searcher
 	Fetch     fetcher
+	Browser   pageBrowser
 	SSH       SSHGateway
 	// HTTPClient overrides the SSRF-safe client used by http_request (tests).
 	HTTPClient *http.Client
@@ -521,11 +522,16 @@ func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 }
 
 func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCall, reason, suggestion string, emit func(Event)) (string, bool, error) {
+	return a.askApprovalPreview(ctx, sessionID, tc, a.preview(ctx, tc), reason, suggestion, emit)
+}
+
+// askApprovalPreview asks the user, showing preview as what the call will do.
+func (a *Agent) askApprovalPreview(ctx context.Context, sessionID string, tc llm.ToolCall, preview, reason, suggestion string, emit func(Event)) (string, bool, error) {
 	if a.Approvals == nil {
 		return "Denied: approval is not available", false, nil
 	}
 	approvalID := a.Approvals.Register(tc.ID)
-	emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: a.preview(ctx, tc), Reason: reason})
+	emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: preview, Reason: reason})
 	waitCtx := ctx
 	unattended, _ := ctx.Value(unattendedKey{}).(bool)
 	if unattended {
@@ -555,6 +561,12 @@ func resolution(approved bool, err error) string {
 }
 
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall, emit func(Event)) (string, bool, error) {
+	if tc.Name == "browser_click" || tc.Name == "browser_fill" {
+		return a.browserApproval(ctx, headless, sess, history, tc, emit)
+	}
+	if tc.Name == "browser_open" && localURL(tc.Arguments) {
+		return "Denied: the browser only opens public addresses", false, nil
+	}
 	if reason := a.secretGate(tc); reason != "" {
 		if a.Config.Load().Policy(tc.Name) == "deny" {
 			return "Denied by policy", false, nil
@@ -565,7 +577,7 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 		return a.askApproval(ctx, sess.ID, tc, "Secret safety: this call "+reason+".", "Use http_request with {{secret:NAME}} in an Authorization header, and do not echo or store secrets.", emit)
 	}
 	policy := a.Config.Load().Policy(tc.Name)
-	if tc.Name == "web_fetch" || tc.Name == "web_screenshot" {
+	if tc.Name == "web_fetch" || tc.Name == "web_screenshot" || tc.Name == "browser_open" {
 		policy = a.webFetchPolicy(sess.ID, tc)
 	}
 	if tc.Name == "ssh_exec" {
