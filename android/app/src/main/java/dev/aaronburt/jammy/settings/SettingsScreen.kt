@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 /** The list of settings pages. */
 @Composable
 fun SettingsList(model: SettingsModel) {
+    SectionTitle("Account")
+    PageRow(model, Page.ACCOUNT, "Password, codes, API keys and devices")
     SectionTitle("Models")
     PageRow(model, Page.MODELS, "Providers, keys and the default model")
     PageRow(model, Page.MEDIA, "Vision, documents and audio")
@@ -71,6 +73,7 @@ fun SettingsScreen(state: SettingsState, model: SettingsModel) {
                     Page.SSH -> SshPage(state, model)
                     Page.SECRETS -> SecretsPage(state, model)
                     Page.NOTIFICATIONS -> NotificationsPage(state, model)
+                    Page.ACCOUNT -> AccountPage(state, model)
                     Page.APPEARANCE -> AppearancePage(state, model)
                     Page.STATUS -> StatusPage(state, model)
                     else -> {}

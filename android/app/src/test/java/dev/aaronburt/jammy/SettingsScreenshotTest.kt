@@ -4,7 +4,11 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.aaronburt.jammy.settings.Account
 import dev.aaronburt.jammy.settings.AllowEntry
+import dev.aaronburt.jammy.settings.ApiKey
+import dev.aaronburt.jammy.settings.Device
+import dev.aaronburt.jammy.settings.Passkey
 import dev.aaronburt.jammy.settings.AuditEntry
 import dev.aaronburt.jammy.settings.Display
 import dev.aaronburt.jammy.settings.Flavour
@@ -64,6 +68,30 @@ class SettingsScreenshotTest {
 
     @Test
     fun approvals() = capture("settings-approvals", SettingsState(page = Page.APPROVALS, settings = settings), dark = true, expect = "shell_exec")
+
+    @Test
+    fun account() {
+        val now = System.currentTimeMillis() / 1000
+        capture(
+            "settings-account",
+            SettingsState(
+                page = Page.ACCOUNT,
+                account = Account(
+                    account = true,
+                    username = "sam",
+                    totp = true,
+                    recoveryCodes = 9,
+                    passkeys = listOf(Passkey("p1", "Laptop", now - 86_400 * 12, now - 3_600)),
+                    keys = listOf(ApiKey("k1", "Backup script", "read", "…9f3c", now - 86_400 * 30, now - 7_200, now + 86_400 * 60)),
+                    devices = listOf(
+                        Device("d1", "Jammy app on Pixel 8", "password and code", now - 86_400, now, current = true),
+                        Device("d2", "Firefox on Linux", "passkey", now - 86_400 * 5, now - 86_400 * 2),
+                    ),
+                ),
+            ),
+            expect = "Signed-in devices",
+        )
+    }
 
     @Test
     fun network() = capture(
