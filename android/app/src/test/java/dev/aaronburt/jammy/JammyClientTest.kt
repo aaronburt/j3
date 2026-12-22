@@ -1,0 +1,80 @@
+package dev.aaronburt.jammy
+
+import dev.aaronburt.jammy.net.ApiException
+import dev.aaronburt.jammy.net.JammyClient
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+
+class JammyClientTest {
+    private val server = MockWebServer()
+    private lateinit var client: JammyClient
+
+    @Before
+    fun start() {
+        server.start()
+        client = JammyClient(server.url("/"), listOf("X-Proxy" to "1"))
+    }
+
+    @After
+    fun stop() = server.close()
+
+    private fun reply(code: Int, body: String = "", vararg headers: Pair<String, String>) {
+        val response = MockResponse.Builder().code(code).body(body)
+        for ((k, v) in headers) response.addHeader(k, v)
+        server.enqueue(response.build())
+    }
+
+    @Test
+    fun loginKeepsTheCookieAndSendsItWithTheExtraHeaders() = runBlocking {
+        reply(204, "", "Set-Cookie" to "jammy_session=abc; Path=/; HttpOnly")
+        client.login("secret")
+        assertEquals("abc", client.cookie)
+        val login = server.takeRequest()
+        assertEquals("""{"token":"secret"}""", login.body!!.utf8())
+
+        reply(200, "[]")
+        client.sessions()
+        val list = server.takeRequest()
+        assertEquals("jammy_session=abc", list.headers["Cookie"])
+        assertEquals("1", list.headers["X-Proxy"])
+        assertNull(list.headers["Authorization"])
+    }
+
+    @Test
+    fun refreshOnAnOlderServerFallsBackToCheckingTheSession() = runBlocking {
+        reply(404, """{"error":"not found"}""")
+        reply(204)
+        assertFalse(client.refresh())
+        assertEquals("/api/auth/refresh", server.takeRequest().url.encodedPath)
+        assertEquals("/api/auth/me", server.takeRequest().url.encodedPath)
+    }
+
+    @Test
+    fun errorsCarryTheServersMessage() {
+        reply(401, """{"error":"unauthorized"}""")
+        val error = assertThrows(ApiException::class.java) { runBlocking { client.sessions() } }
+        assertEquals(401, error.status)
+        assertEquals("unauthorized", error.message)
+    }
+
+    @Test
+    fun redirectsAreNotFollowed() {
+        reply(302, "", "Location" to "https://elsewhere.example/")
+        assertThrows(ApiException::class.java) { runBlocking { client.sessions() } }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun idsCannotChangeThePath() {
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { client.messages("../settings") } }
+        assertEquals(0, server.requestCount)
+    }
+}

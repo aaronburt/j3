@@ -41,7 +41,8 @@ See [PLAN.md](PLAN.md) for the full design and security model.
    build from your checkout instead, run `docker compose up -d --build`.
 3. Open <http://127.0.0.1:8080> and log in with `JAMMY_ACCESS_TOKEN`.
 
-The Android app is attached to each [GitHub release](../../releases/latest).
+The [Android app](android/README.md) is attached to each
+[GitHub release](../../releases/latest).
 
 The UI binds to `127.0.0.1` only. For remote access use a VPN (Tailscale,
 WireGuard) or a TLS reverse proxy, and set `JAMMY_ALLOWED_ORIGINS` to the

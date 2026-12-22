@@ -1,47 +1,56 @@
 # Jammy for Android
 
-The Android app is a branded build of
-[universal-webview](https://github.com/aaronburt/universal-webview), a
-config-driven WebView shell. Only Jammy's config and icons live here; the shell
-itself stays generic.
+A native Android app (Kotlin and Jetpack Compose) that talks to your Jammy
+server through its [API](../docs/API.md).
 
-- `app-config.json`: identity, colours and feature policies (schema in the
-  shell's `docs/STAMP_OUT_GUIDE.md`).
-- `res/`: Android resource overrides (launcher and Android 13+ themed icons).
+| In the app | Opens in your browser |
+| --- | --- |
+| Chats with streaming replies, tool output, files and `/goal` | Models and settings |
+| Approvals, in a chat or from the inbox | Memory, soul and skills |
+| Scheduled jobs | Network, secrets, MCP, SSH and the terminal |
+
+## Signing in
+
+Enter the server's address and your access token. The app keeps the session
+cookie, encrypted with a key in the Android Keystore, and never the token. "Log
+out everywhere" on the web signs the app out too.
+
+Plain `http://` is accepted only for addresses on your own network or
+Tailscale; use `https://` everywhere else. Under **Advanced** you can add
+headers for an access proxy, or pick a client certificate (mTLS). Certificate
+authorities you installed on the phone are trusted.
+
+Replies keep running when you leave the app. To be told when one finishes or
+needs approval, set an ntfy topic in Settings on the web.
 
 ## Building
 
-`.github/workflows/android.yml` checks out the shell, drops these files in as
-the `jammy` flavor, runs its unit tests and lint, and uploads a debug APK and a
-release APK as workflow artifacts. Run it from the Actions tab, or it runs on
-any change under `android/`.
-
-Release APKs are signed when these repository secrets are set, and unsigned
-otherwise: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
-
-To build locally (JDK 21 and an Android SDK with platform 36):
+With JDK 21 and an Android SDK (platform 37.1), from this directory:
 
 ```sh
-git clone https://github.com/aaronburt/universal-webview /tmp/uwv
-mkdir -p /tmp/uwv/apps/jammy /tmp/uwv/app/src/jammy
-cp android/app-config.json /tmp/uwv/apps/jammy/
-cp -r android/res /tmp/uwv/app/src/jammy/
-(cd /tmp/uwv && ./gradlew assembleJammyDebug)
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-## Emulator test
+The APK is written to `app/build/outputs/apk/debug/`. Screenshots of the main
+screens, drawn by the tests without an emulator, are in
+`app/build/screenshots/`.
 
-`.github/workflows/android-e2e.yml` starts the full Jammy stack on the runner,
-runs the debug APK in an Android 15 emulator against it (`android/e2e/run.sh`),
-logs in, and records screenshots and page layout metrics at several screen
-sizes with the keyboard open and closed. Download them from the run's
-`android-e2e` artifact. It needs no model key. Like the APK build, it runs only
-when something under `android/` changes, or on demand from the Actions tab.
+`LiveServerTest` drives the app against a running server with a working model
+when `JAMMY_E2E_URL` and `JAMMY_E2E_TOKEN` are set; set the `shell_exec`
+approval to "ask" first.
 
-## Server setup
+## CI
 
-The app talks to `jammy-core` like a browser does, using the same session
-cookie. If the phone reaches Jammy at an origin other than the one already in
-`JAMMY_ALLOWED_ORIGINS`, add it there. Plain HTTP is accepted only for LAN,
-`.local`, `.home.arpa` and Tailscale addresses; use HTTPS everywhere else.
+- `android.yml` tests, lints and builds on any change under `android/`.
+- `android-e2e.yml` starts the Jammy stack, installs a minified release build in
+  an Android 15 emulator and walks through sign-in, the tabs, a new chat and a
+  restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
+- Each release attaches both APKs. The release APK is signed when the
+  `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+  and `ANDROID_KEY_PASSWORD` repository secrets are set.
+
+## Moving from the earlier app
+
+Earlier releases were a WebView wrapper with the same application id. Android
+installs this app over it only if both are signed with the same key; otherwise
+uninstall the old one first. You sign in again either way.

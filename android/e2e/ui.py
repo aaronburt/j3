@@ -5,8 +5,6 @@
       print "x y", the centre of the Nth node matching the filters (-1 is the last)
   ui.py has DUMP SUBSTRING
       exit 0 if any node's text or content-desc contains SUBSTRING
-  ui.py webview DUMP
-      print "left top right bottom" of the first android.webkit.WebView
 """
 import re
 import sys
@@ -29,12 +27,6 @@ def main(argv):
         needle = rest[0].lower()
         for n in nodes(dump):
             if needle in (n.get("text", "") + " " + n.get("content-desc", "")).lower():
-                return 0
-        return 1
-    if cmd == "webview":
-        for n in nodes(dump):
-            if n.get("class") == "android.webkit.WebView":
-                print(*bounds(n))
                 return 0
         return 1
     if cmd == "center":

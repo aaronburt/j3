@@ -24,10 +24,6 @@ on:
         type: choice
         options: [none, minor, major]
         default: none
-      shell_ref:
-        description: "universal-webview branch, tag or SHA to build the APK against"
-        required: false
-        default: "main"
 
 # One release at a time so two merges can never compute the same version.
 # (GitHub keeps only the newest queued run; a skipped middle merge is simply
@@ -128,25 +124,11 @@ jobs:
 
   apk:
     name: Android APK
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: j3
-
-      - name: Check out universal-webview shell
-        uses: actions/checkout@v7
-        with:
-          repository: aaronburt/universal-webview
-          ref: ${{ inputs.shell_ref || 'main' }}
-          path: shell
-
-      - name: Add Jammy flavor to the shell
-        run: |
-          mkdir -p shell/apps/jammy shell/app/src/jammy
-          cp j3/android/app-config.json shell/apps/jammy/
-          cp -r j3/android/res shell/app/src/jammy/
 
       - uses: actions/setup-java@v5
         with:
@@ -163,17 +145,24 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Build APKs
-        working-directory: shell
+        working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleJammyDebug assembleJammyRelease
+          JAMMY_VERSION_CODE: ${{ github.run_number }}
+          JAMMY_VERSION_NAME: ${{ needs.version.outputs.tag }}
+        run: ./gradlew assembleDebug assembleRelease
 
       - name: Collect APKs
         run: |
           mkdir -p dist
-          cp shell/app/build/outputs/apk/jammy/debug/*.apk shell/app/build/outputs/apk/jammy/release/*.apk dist/
+          for type in debug release; do
+            for apk in android/app/build/outputs/apk/$type/*.apk; do
+              name=$(basename "$apk")
+              cp "$apk" "dist/jammy-${name#app-}"
+            done
+          done
           (cd dist && sha256sum *.apk > SHA256SUMS)
           ls -l dist
 

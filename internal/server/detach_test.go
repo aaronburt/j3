@@ -81,6 +81,38 @@ func TestDeleteSessionCancelsItsDetachedTurn(t *testing.T) {
 	waitFor(t, func() bool { return !srv.live.running(id) })
 }
 
+func TestAuthRefresh(t *testing.T) {
+	ts := newOriginsServer(t, &fakeLLM{}, nil)
+	cookie := loginCookie(t, ts)
+	post := func(path string, header http.Header) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = header
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	resp := post("/api/auth/refresh", cookieHeader(cookie))
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("refresh: %d", resp.StatusCode)
+	}
+	fresh := sessionCookie(t, resp)
+	if resp := post("/api/auth/refresh", authHeader()); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("refresh with bearer token: %d", resp.StatusCode)
+	}
+	if resp := post("/api/auth/logout-all", cookieHeader(fresh)); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout-all: %d", resp.StatusCode)
+	}
+	if resp := post("/api/auth/refresh", cookieHeader(fresh)); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("refresh after logout-all: %d", resp.StatusCode)
+	}
+}
+
 // A phone that loses its network leaves the socket open and silent.
 func TestWSSilentClientDetachesAndQueuesItsApproval(t *testing.T) {
 	l := &approvalLLM{turns: []llm.Turn{
