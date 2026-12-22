@@ -91,6 +91,22 @@ class JammyClientTest {
     }
 
     @Test
+    fun goalsAndActivityAreRead() = runBlocking {
+        reply(200, """[{"id":"g1","title":"Water","plan":[{"text":"a","done":true}],"question":"When?","session_id":"s1","next_check_at":null}]""")
+        val goal = client.goals().single()
+        assertEquals("When?", goal.question)
+        assertEquals(true, goal.plan.single().done)
+        assertEquals("/api/goals", server.takeRequest().url.encodedPath)
+
+        reply(200, """{"entries":[{"id":"m1.0","type":"tool","tool":"shell_exec","status":"ok","summary":"ls"}],"next":"4.0"}""")
+        assertEquals("4.0", client.activity().next)
+        assertEquals(null, server.takeRequest().url.query)
+        reply(200, """{"entries":[]}""")
+        client.activity("4.0")
+        assertEquals("before=4.0", server.takeRequest().url.query)
+    }
+
+    @Test
     fun idsCannotChangeThePath() {
         assertThrows(IllegalArgumentException::class.java) { runBlocking { client.messages("../settings") } }
         assertEquals(0, server.requestCount)

@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- The full-colour mascot, from ui/public/favicon.svg. -->
+    <path android:fillColor="#E4D2D6" android:pathData="M18,6 h28 a3,3 0 0 1 3,3 v3 a3,3 0 0 1 -3,3 h-28 a3,3 0 0 1 -3,-3 v-3 a3,3 0 0 1 3,-3 Z" />
+    <path android:fillColor="#E4D2D6" android:fillAlpha="0.65" android:pathData="M15.5,13 h33 a2.5,2.5 0 0 1 2.5,2.5 a2.5,2.5 0 0 1 -2.5,2.5 h-33 a2.5,2.5 0 0 1 -2.5,-2.5 a2.5,2.5 0 0 1 2.5,-2.5 Z" />
+    <path android:fillColor="#FD6C95" android:pathData="M14,20 h36 c2,0 3,1.5 3,3.5 V50 c0,5 -4,9 -9,9 H20 c-5,0 -9,-4 -9,-9 V23.5 c0,-2 1,-3.5 3,-3.5 Z" />
+    <path android:fillColor="#231115" android:fillAlpha="0.28" android:pathData="M11,30 c6,3 12,-2 21,0 s15,3 21,-1 v-6.5 c0,-2 -1,-3.5 -3,-3.5 H14 c-2,0 -3,1.5 -3,3.5 Z" />
+    <path android:fillColor="#1D070D" android:pathData="M20.8,39 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z M36.8,39 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z" />
+    <path android:fillColor="#FD6C95" android:pathData="M24,38 a1,1 0 1 0 2,0 a1,1 0 1 0 -2,0 Z M40,38 a1,1 0 1 0 2,0 a1,1 0 1 0 -2,0 Z" />
+    <path android:strokeColor="#1D070D" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M26,47 c3.5,3 8.5,3 12,0" />
+    <path android:fillColor="#1D070D" android:fillAlpha="0.25" android:pathData="M15,45 a3,2 0 1 0 6,0 a3,2 0 1 0 -6,0 Z M43,45 a3,2 0 1 0 6,0 a3,2 0 1 0 -6,0 Z" />
+</vector>

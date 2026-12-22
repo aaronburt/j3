@@ -130,13 +130,13 @@ shot sign-in
 fill 0 "$SERVER_URL"
 fill 1 "$TOKEN"
 tap --text "Sign in" --index -1 || fail "no Sign in button"
-wait_for "New chat" 60 || fail "sign-in did not reach the chat list"
+wait_for "Ask Jammy anything" 60 || fail "sign-in did not reach Home"
 sleep 3
 dump && python3 -I "$HERE/ui.py" has "$DUMP" "Connecting" && fail "the live connection did not open"
-shot chats
+shot home
 
 log "tabs"
-for tab in Approvals Jobs Apps More Chats; do
+for tab in Goals Activity Home Chats; do
 	tap --text "$tab" --index -1 || fail "no $tab tab"
 	sleep 2
 	shot "tab-$tab"
@@ -153,8 +153,16 @@ hide_keyboard
 adb shell input keyevent 4 # back to the list
 wait_for "New chat" 30 || fail "Back did not return to the list"
 
+log "settings"
+tap --text "Home" --index -1 || fail "no Home tab"
+sleep 2
+tap --desc "Settings" || fail "no Settings button"
+wait_for "Sign out" 30 || fail "settings did not open"
+shot settings
+tap --desc "Back" || fail "no Back button"
+wait_for "Ask Jammy anything" 30 || fail "Back did not return to Home"
+
 log "a pinned app's page is sandboxed"
-tap --text "Apps" --index -1 || fail "no Apps tab"
 wait_for "Probe" 30 || fail "the pinned app is not listed"
 tap --text "Probe" || fail "could not open the pinned app"
 wait_for "tried to leave" 60 || fail "the page's script did not run"
@@ -179,11 +187,11 @@ shot app-link
 tap --text "Cancel" || fail "no Cancel button"
 wait_for "Save tick" 20 || fail "the page is gone after cancelling"
 tap --desc "Back" || fail "no Back button"
-wait_for "Probe" 20 || fail "Back did not return to the apps"
+wait_for "Probe" 20 || fail "Back did not return Home"
 
 log "still signed in after the process is killed?"
 launch
-wait_for "New chat" 60 || fail "asked to sign in again after a restart"
+wait_for "Ask Jammy anything" 60 || fail "asked to sign in again after a restart"
 shot after-restart
 
 adb logcat -d -t 500 >"$OUT/logcat.txt" 2>&1

@@ -6,8 +6,8 @@ server through its [API](../docs/API.md).
 | In the app | Opens in your browser |
 | --- | --- |
 | Chats with streaming replies, tool output, files and `/goal` | Models and settings |
-| Approvals, in a chat or from the inbox | Memory, soul and skills |
-| Scheduled jobs | Network, secrets, MCP, SSH and the terminal |
+| Home: approvals, goals in progress, pinned apps and a box to ask for something | Memory, soul and skills |
+| Goals, scheduled jobs and the activity feed | Network, secrets, MCP, SSH and the terminal |
 | HTML files and pinned apps, in a sandbox | Pinning, unpinning and refresh schedules for apps |
 
 ## Signing in
