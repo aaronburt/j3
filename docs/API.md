@@ -8,17 +8,51 @@ errors are `{"error": "..."}`.
 
 | Request | Effect |
 | --- | --- |
-| `POST /api/auth/login` `{"token": "<JAMMY_ACCESS_TOKEN>"}` | Sets the `jammy_session` cookie (30 days). |
+| `GET /api/auth/methods` | `{account, passkey}`: whether a username and password exist, and any passkeys. No sign-in needed. |
+| `POST /api/auth/login` `{"username", "password", "code?"}` | Sets the `jammy_session` cookie (30 days). `401` with `code_required: true` means send again with an authenticator or recovery code. |
+| `POST /api/auth/login` `{"token": "<JAMMY_ACCESS_TOKEN>"}` | The same, only while no account exists; `403` afterwards. |
+| `POST /api/auth/passkey/options`, `POST /api/auth/passkey/login` | WebAuthn sign-in: `options` returns `{id, publicKey}`; send `{id, credential}` back. |
 | `POST /api/auth/refresh` | Reissues a valid cookie for another 30 days. Cookie only. |
 | `GET /api/auth/me` | 204 when signed in, 401 otherwise. |
-| `POST /api/auth/logout` | Clears this client's cookie. |
-| `POST /api/auth/logout-all` | Ends every session cookie. |
+| `POST /api/auth/logout` | Ends this session. |
+| `POST /api/auth/logout-all` | Ends every session. API keys keep working. |
 
 Every other request, including `/ws`, needs the cookie or
-`Authorization: Bearer <JAMMY_ACCESS_TOKEN>`. An app should sign in once, keep
-the cookie and refresh it on start, so that it never stores the access token and
-"log out everywhere" can end it. Ten failed attempts from one address within
-five minutes return 429 with `Retry-After`.
+`Authorization: Bearer <API key>`. Until an account exists, the access token is
+the API key. An app should sign in once, keep the cookie and refresh it on
+start, so that it never stores a password and the owner can sign it out. Ten
+failed attempts from one address within five minutes return 429 with
+`Retry-After`. Send a `User-Agent`: it names the device in the owner's list.
+
+## API keys
+
+A key has one of three scopes. A request outside it gets `403`.
+
+| Scope | May |
+| --- | --- |
+| `read` | `GET` anything. No `/ws`. |
+| `chat` | Also create and rename chats, upload files, and use `/ws` to send and stop messages. No approvals, settings or terminal. |
+| `full` | Everything below except `/api/account`. |
+
+## Account
+
+Session cookie only; API keys get `403`. `current` is the current password
+(the access token when creating the account). A wrong one is `403`.
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/account` | `{account, username, totp, recovery_codes_left, passkeys[], keys[], devices[]}`. Times are Unix seconds. |
+| `PUT /api/account` `{username, password, current}` | Creates the account, or changes it and signs out other devices. Password: 12 characters or more. |
+| `POST /api/account/totp` `{current}` | `{secret, uri}` to add to an authenticator. |
+| `PUT /api/account/totp` `{code}` | Turns codes on. Returns `{recovery_codes}`, once. |
+| `DELETE /api/account/totp` `{current}` | Turns codes off. |
+| `POST /api/account/recovery-codes` `{current}` | Replaces the recovery codes. |
+| `POST /api/account/passkeys/options` `{current}`, `POST /api/account/passkeys` `{id, name, credential}` | Adds a passkey. |
+| `DELETE /api/account/passkeys/{id}` `{current}` | Removes one. |
+| `POST /api/account/keys` `{name, scope, expires_days, current}` | New key; `key` is returned once. `expires_days` 0 is never. |
+| `POST /api/account/keys/{id}/rotate` `{current}` | New secret for the key; the old one stops at once. |
+| `DELETE /api/account/keys/{id}` | Revokes it. |
+| `DELETE /api/account/devices/{id}` | Signs that device out. |
 
 ## Chats
 

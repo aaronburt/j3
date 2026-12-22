@@ -44,16 +44,23 @@ expect "core healthy and workspace reachable over IPC" 200 "$status"
 
 echo "== API auth"
 expect "unauthenticated /api/sessions is 401" 401 "$(code "$BASE_URL/api/sessions")"
-expect "wrong token is 401" 401 "$(code -X POST -H 'Content-Type: application/json' -d '{"token":"wrong"}' "$BASE_URL/api/auth/login")"
+expect "account management refuses a bearer key" 403 "$(code -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/account")"
 jar=$(mktemp)
-expect "login with access token is 204" 204 "$(code -c "$jar" -X POST -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}" "$BASE_URL/api/auth/login")"
-cookie=$(grep jammy_session "$jar" || true)
-case "$cookie" in
-	'#HttpOnly_'*) pass "session cookie is HttpOnly" ;;
-	*) fail "session cookie is HttpOnly" "cookie: ${cookie:-missing}" ;;
-esac
-expect "session cookie authorises /api/sessions" 200 "$(code -b "$jar" "$BASE_URL/api/sessions")"
-expect "bearer token authorises /api/sessions" 200 "$(code -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/sessions")"
+# Once the owner has a username and password, the token is an API key only.
+if curl -fsS --max-time 10 "$BASE_URL/api/auth/methods" | grep -q '"account":true'; then
+	expect "access token no longer signs in" 403 "$(code -X POST -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}" "$BASE_URL/api/auth/login")"
+	expect "bearer token authorises /api/sessions" 200 "$(code -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/sessions")"
+else
+	expect "wrong token is 401" 401 "$(code -X POST -H 'Content-Type: application/json' -d '{"token":"wrong"}' "$BASE_URL/api/auth/login")"
+	expect "login with access token is 204" 204 "$(code -c "$jar" -X POST -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}" "$BASE_URL/api/auth/login")"
+	cookie=$(grep jammy_session "$jar" || true)
+	case "$cookie" in
+		'#HttpOnly_'*) pass "session cookie is HttpOnly" ;;
+		*) fail "session cookie is HttpOnly" "cookie: ${cookie:-missing}" ;;
+	esac
+	expect "session cookie authorises /api/sessions" 200 "$(code -b "$jar" "$BASE_URL/api/sessions")"
+	expect "bearer token authorises /api/sessions" 200 "$(code -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/sessions")"
+fi
 rm -f "$jar"
 expect "WebSocket with foreign Origin is refused" 403 "$(code -H "Authorization: Bearer $TOKEN" -H 'Origin: https://evil.example' \
 	-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
