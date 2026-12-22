@@ -78,6 +78,10 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 		}
 	}
 
+	if goal := a.goalContext(ctx, sess.ID); goal != "" {
+		parts = append(parts, goal)
+	}
+
 	if sess.CompactionSummary != "" {
 		parts = append(parts, "## Summary of the earlier conversation\n"+sess.CompactionSummary)
 	}

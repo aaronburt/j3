@@ -26,13 +26,24 @@ type liveRegistry struct {
 	turns map[string]*liveTurn
 }
 
-func (r *liveRegistry) begin(sessionID string, cancel context.CancelFunc) {
+func (r *liveRegistry) begin(sessionID string, cancel context.CancelFunc) *liveTurn {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.turns == nil {
 		r.turns = map[string]*liveTurn{}
 	}
-	r.turns[sessionID] = &liveTurn{cancel: cancel, approvals: map[string]agent.Event{}}
+	t := &liveTurn{cancel: cancel, approvals: map[string]agent.Event{}}
+	r.turns[sessionID] = t
+	return t
+}
+
+// endTurn drops t unless a newer turn has already taken its place.
+func (r *liveRegistry) endTurn(sessionID string, t *liveTurn) {
+	r.mu.Lock()
+	if r.turns[sessionID] == t {
+		delete(r.turns, sessionID)
+	}
+	r.mu.Unlock()
 }
 
 // end drops the session's turn and reports whether it had been detached.

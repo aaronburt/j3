@@ -1,0 +1,71 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/aaronburt/j3/internal/store"
+)
+
+func TestGoalsAPI(t *testing.T) {
+	ts, _, st := newTestServerWithStore(t, nil)
+	client := loginClient(t, ts)
+	do := func(method, path, body string, want int) goalJSON {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, raw)
+		}
+		var g goalJSON
+		json.Unmarshal(raw, &g)
+		return g
+	}
+
+	do("POST", "/api/goals", `{"title":"","objective":"o"}`, http.StatusBadRequest)
+	do("POST", "/api/goals", `{"title":"t","objective":"o","schedule":"nonsense"}`, http.StatusBadRequest)
+	g := do("POST", "/api/goals", `{"title":"Ship","objective":"Ship v2","schedule":"CRON_TZ=Europe/London 0 9 * * *"}`, http.StatusCreated)
+	if g.Status != "active" || g.NextCheckAt == nil || len(g.Plan) != 0 {
+		t.Fatalf("%+v", g)
+	}
+	if sess, err := st.GetSession(t.Context(), g.SessionID); err != nil || sess.Title != "Goal: Ship" {
+		t.Fatalf("%v %+v", err, sess)
+	}
+
+	// Editing the plan leaves the other fields and the pending check-in alone.
+	u := do("PUT", "/api/goals/"+g.ID, `{"plan":[{"text":"write it","done":true}]}`, http.StatusOK)
+	if u.Title != "Ship" || len(u.Plan) != 1 || !u.Plan[0].Done || !u.NextCheckAt.Equal(*g.NextCheckAt) {
+		t.Fatalf("%+v", u)
+	}
+	if p := do("PUT", "/api/goals/"+g.ID, `{"status":"paused"}`, http.StatusOK); p.NextCheckAt != nil {
+		t.Fatalf("%+v", p)
+	}
+	if _, err := st.MutateGoal(t.Context(), g.ID, func(x *store.Goal) (string, error) {
+		x.Question = "which day?"
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClearGoalQuestion(t.Context(), g.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.GetGoal(t.Context(), g.ID); err != nil || got.Question != "" {
+		t.Fatalf("%v %q", err, got.Question)
+	}
+	do("PUT", "/api/goals/"+g.ID, `{"status":"later"}`, http.StatusBadRequest)
+	do("PUT", "/api/goals/none", `{}`, http.StatusNotFound)
+	do("POST", "/api/goals/"+g.ID+"/check", ``, http.StatusServiceUnavailable)
+	do("DELETE", "/api/goals/"+g.ID, ``, http.StatusNoContent)
+	do("DELETE", "/api/goals/"+g.ID, ``, http.StatusNotFound)
+}

@@ -76,6 +76,14 @@ paste the topic address into **Settings > Notifications**. Jammy then tells you
 when a scheduled job needs approval, has a report or fails. Anyone who knows a
 public topic can read it, so the messages name only the job and tool.
 
+### Saved goals
+
+The **Goals** page keeps longer aims: each has a plan, a progress log, its own
+chat and an optional check-in schedule. You can also ask in any chat, for
+example "save this as a goal and check in weekly". A check-in does the next
+piece of work, asks you when it is stuck, and waits for your approval like a
+scheduled job does. Changing a goal's plan or schedule needs your approval.
+
 ### Login security
 
 - After 10 failed login or bearer-token attempts from one address within 5

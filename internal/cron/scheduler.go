@@ -312,10 +312,14 @@ func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 
 // report is the run's final reply, or "" if it failed or had nothing to say.
 func (s *Scheduler) report(ctx context.Context, sessionID, status string) string {
+	return finalReply(ctx, s.st, sessionID, status)
+}
+
+func finalReply(ctx context.Context, st *store.Store, sessionID, status string) string {
 	if sessionID == "" || strings.HasPrefix(status, "error: ") {
 		return ""
 	}
-	msgs, err := s.st.Messages(ctx, sessionID, 0)
+	msgs, err := st.Messages(ctx, sessionID, 0)
 	if err != nil {
 		log.Printf("cron: read report: %v", err)
 		return ""

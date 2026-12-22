@@ -19,12 +19,17 @@ func SPA() http.Handler {
 	return spaHandler(sub)
 }
 
+// spaCSP keeps every frame on this origin, so a sandboxed attachment or app
+// cannot navigate itself to another site and carry data out in the URL.
+const spaCSP = "frame-src 'self'"
+
 func spaHandler(fsys fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Content-Security-Policy", spaCSP)
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if hasHiddenSegment(name) {
 			http.NotFound(w, r)
