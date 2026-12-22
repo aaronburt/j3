@@ -213,7 +213,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	// emit writes a turn event to this connection and mirrors it to the
 	// user's other connected devices so a streaming chat stays in sync.
 	emit := func(e agent.Event) {
-		s.live.observe(e)
+		s.observeChat(e)
 		send(e)
 		if s.Hub != nil {
 			s.Hub.PublishExcept(mine, e)
@@ -221,28 +221,16 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	}
 	pty := newPTYHub(ctx, s.PTY, send)
 	defer pty.closeAll()
+	// Turns outlive the connection: closing it detaches them, it does not
+	// cancel them.
 	defer func() {
 		turnsMu.Lock()
 		closing = true
-		for _, turn := range turns {
-			turn.cancel()
+		for sessionID, turn := range turns {
+			s.detachTurn(sessionID, turn.cancel, turn.done)
 		}
 		turnsMu.Unlock()
 		waiters.Wait()
-		for {
-			turnsMu.Lock()
-			if len(turns) == 0 {
-				turnsMu.Unlock()
-				return
-			}
-			var done chan struct{}
-			for _, turn := range turns {
-				done = turn.done
-				break
-			}
-			turnsMu.Unlock()
-			<-done
-		}
 	}()
 
 	// tryStartTurn begins a turn for m unless one is already running in the
@@ -266,16 +254,16 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			send(agent.Event{Type: "turn_done", SessionID: m.SessionID})
 			return nil
 		}
-		turnCtx, cancel := context.WithCancel(ctx)
+		turnCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		active := &wsTurn{cancel: cancel, done: make(chan struct{})}
 		turns[m.SessionID] = active
-		s.live.begin(m.SessionID, cancel)
+		lt := s.live.begin(m.SessionID, cancel)
 		turnsMu.Unlock()
 		go func() {
 			emit(agent.Event{Type: "turn_started", SessionID: m.SessionID})
 			defer func() {
 				active.cancel()
-				s.live.end(m.SessionID)
+				s.endChat(m.SessionID, lt)
 				turnsMu.Lock()
 				if turns[m.SessionID] == active {
 					delete(turns, m.SessionID)
@@ -295,6 +283,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			case err != nil:
 				emit(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
 				emit(agent.Event{Type: "turn_done", SessionID: m.SessionID})
+			}
+			if turnCtx.Err() == nil {
+				s.notifyDetachedReply(m.SessionID, err)
 			}
 		}()
 		return nil
