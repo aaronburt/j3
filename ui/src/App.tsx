@@ -6,6 +6,7 @@ import {
   listAudit,
   listApprovals,
   listCrons,
+  listGoals,
   listMessages,
   listSessions,
   logout as apiLogout,
@@ -15,6 +16,7 @@ import {
   type AuditEntry,
   type ChatItem,
   type CronJSON,
+  type GoalJSON,
   type Page,
   type Session,
   type SessionJSON,
@@ -23,6 +25,7 @@ import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
+import { Goals } from "./Goals";
 import { Login } from "./Login";
 import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour, type ToolVisibility } from "./Settings";
@@ -34,6 +37,7 @@ import { Socket } from "./ws";
 const titles: Partial<Record<Page, string>> = {
   brain: "Brain",
   network: "Network and security",
+  goals: "Goals",
   crons: "Scheduled jobs",
   settings: "Settings",
   sessions: "Sessions",
@@ -127,6 +131,7 @@ export function App() {
   // A "needs approval" notification links to #approvals.
   const [page, setPage] = useState<Page>(() => (window.location.hash === "#approvals" ? "crons" : "chat"));
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
+  const [goals, setGoals] = useState<GoalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
@@ -147,6 +152,10 @@ export function App() {
 
   const refreshApprovals = useCallback(() => {
     listApprovals().then(setApprovals, () => {});
+  }, []);
+
+  const refreshGoals = useCallback(() => {
+    listGoals().then(setGoals, () => {});
   }, []);
 
   const refreshSessions = useCallback(() => {
@@ -186,6 +195,7 @@ export function App() {
       setAudit([]);
       setCrons([]);
       setApprovals([]);
+      setGoals([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -273,6 +283,9 @@ export function App() {
       } else if (event.type === "cron_completed") {
         refreshCrons();
         refreshSessions();
+      } else if (event.type === "goal_checkin") {
+        refreshGoals();
+        refreshSessions();
       } else if (event.type === "approvals_changed") {
         refreshApprovals();
       } else if (event.type === "egress_blocked") {
@@ -283,7 +296,20 @@ export function App() {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApprovals]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApprovals, refreshGoals]);
+
+  // Check-ins and chats both change goals, so reload on opening the page and
+  // whenever a turn ends or a check-in starts.
+  useEffect(() => {
+    if (!socket) return;
+    return socket.onEvent((event) => {
+      if (event.type === "turn_done" || event.type === "turn_started") refreshGoals();
+    });
+  }, [socket, refreshGoals]);
+
+  useEffect(() => {
+    if (authed && connected) refreshGoals();
+  }, [authed, connected, page, refreshGoals]);
 
   // Also covers requests made while this device was disconnected.
   useEffect(() => {
@@ -470,6 +496,7 @@ export function App() {
           newChat={() => void newChat()}
           blocked={blockedCount(audit)}
           approvals={approvals.length}
+          questions={goals.filter((g) => g.question).length}
           dark={theme.dark}
           toggleDark={theme.toggleDark}
         />
@@ -500,6 +527,7 @@ export function App() {
           )}
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
+          {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} />}
           {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} approvals={approvals} refreshApprovals={refreshApprovals} />}
           {page === "settings" && (
             <Settings

@@ -254,7 +254,7 @@ func (a *Agent) deterministicApproval(sess store.Session, sessionID string, tc l
 			return "deny", "command matches a blocked destructive pattern", true
 		}
 		return "", "", false
-	case "memory_read", "skill_load", "session_search", "web_search":
+	case "memory_read", "skill_load", "session_search", "web_search", "goal_list":
 		return "approve", "read-only tool", true
 	default:
 		return "", "", false

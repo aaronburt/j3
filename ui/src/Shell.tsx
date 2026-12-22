@@ -12,11 +12,12 @@ type DockProps = {
   newChat: () => void;
   blocked: number;
   approvals: number;
+  questions: number;
   dark: boolean;
   toggleDark: () => void;
 };
 
-export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, approvals, dark, toggleDark }: DockProps) {
+export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, approvals, questions, dark, toggleDark }: DockProps) {
   const item = (id: string, icon: IconName, tip: string, target: Page) => (
     <button
       id={id}
@@ -31,6 +32,7 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
       <span className="tip">{tip}</span>
       {target === "network" && blocked > 0 && <span className="dock-badge">{blocked}</span>}
       {target === "crons" && approvals > 0 && <span className="dock-badge">{approvals}</span>}
+      {target === "goals" && questions > 0 && <span className="dock-badge">{questions}</span>}
     </button>
   );
 
@@ -53,6 +55,7 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
       </button>
       {item("memoryTab", "brain", "Brain and memory", "brain")}
       {item("mcpTab", "network", "Network and security", "network")}
+      {item("goalsTab", "target", "Goals", "goals")}
       {item("jobsTab", "clock", "Scheduled jobs", "crons")}
       <div className="spacer" />
       <button
@@ -319,6 +322,16 @@ export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarP
             }}
           >
             Network and security
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("goals");
+            }}
+          >
+            Goals
           </button>
           <button
             className="menu-nav"

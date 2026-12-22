@@ -202,6 +202,10 @@ var DefaultApprovals = map[string]string{
 	"memory_append":   "ask",
 	"memory_replace":  "ask",
 	"skill_save":      "ask",
+	"goal_list":       "auto",
+	"goal_create":     "ask",
+	"goal_update":     "ask",
+	"goal_progress":   "auto",
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {

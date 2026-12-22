@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ type Server struct {
 	live            liveRegistry
 	inbox           approvalInbox
 	Cron            CronControl
+	Goals           GoalControl
 	SyncProviders   func(rc *config.RuntimeConfig) error
 	settingsMu      sync.Mutex
 	introMu         sync.Mutex
@@ -122,6 +124,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/notifications", s.getNotifications)
 	mux.HandleFunc("PUT /api/notifications", s.putNotifications)
 	mux.HandleFunc("POST /api/notifications/test", s.testNotification)
+	mux.HandleFunc("GET /api/goals", s.listGoals)
+	mux.HandleFunc("POST /api/goals", s.createGoal)
+	mux.HandleFunc("PUT /api/goals/{id}", s.updateGoal)
+	mux.HandleFunc("DELETE /api/goals/{id}", s.deleteGoal)
+	mux.HandleFunc("POST /api/goals/{id}/check", s.checkGoal)
 	mux.HandleFunc("POST /api/run", s.runCode)
 	mux.HandleFunc("GET /ws", s.ws)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -305,6 +312,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			msg.Attachments = attachments
+			// Writing in a goal's chat answers what its last check-in asked.
+			if s.Store != nil {
+				if err := s.Store.ClearGoalQuestion(ctx, msg.SessionID); err != nil {
+					log.Printf("clear goal question: %v", err)
+				}
+			}
 			if s.Agent == nil {
 				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: "agent is not available"})
 				send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})
