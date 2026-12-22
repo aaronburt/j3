@@ -279,3 +279,15 @@ func TestActivitySurvivesDeletion(t *testing.T) {
 		t.Errorf("search after delete: %v %v", hits, err)
 	}
 }
+
+func TestToolSummaryBrowserCalls(t *testing.T) {
+	for args, want := range map[string]string{
+		`{"ref":9}`: "element 9",
+		`{"fields":[{"ref":1,"value":"ada@example.com"},{"ref":2,"value":"2"}],"submit":true}`: "ada@example.com; 2",
+		`{"url":"https://example.com/shop"}`:                                                   "https://example.com/shop",
+	} {
+		if got := toolSummary(args); got != want {
+			t.Errorf("toolSummary(%s) = %q, want %q", args, got, want)
+		}
+	}
+}

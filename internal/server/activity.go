@@ -340,6 +340,22 @@ func toolSummary(arguments string) string {
 	if len(args) == 0 {
 		return ""
 	}
+	if ref, ok := args["ref"].(float64); ok && len(args) == 1 {
+		return "element " + strconv.Itoa(int(ref))
+	}
+	if fields, ok := args["fields"].([]any); ok {
+		var typed []string
+		for _, field := range fields {
+			if f, ok := field.(map[string]any); ok {
+				if value, ok := f["value"].(string); ok {
+					typed = append(typed, value)
+				}
+			}
+		}
+		if len(typed) > 0 {
+			return clip(oneLine(strings.Join(typed, "; ")), activitySummaryMax)
+		}
+	}
 	return clip(oneLine(arguments), activitySummaryMax)
 }
 

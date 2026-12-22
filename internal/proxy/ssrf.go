@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -71,4 +72,16 @@ func safeDialContext(ctx context.Context, network, address string, resolver *net
 
 func SafeDialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	return safeDialContext(ctx, network, address, nil)
+}
+
+// BlockedHost reports whether a URL host names this machine or a private,
+// link-local or otherwise non-public address. It only judges the literal name;
+// names that resolve to such addresses are refused at dial time.
+func BlockedHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && blockedAddr(addr)
 }

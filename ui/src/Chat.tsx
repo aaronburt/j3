@@ -62,6 +62,9 @@ function approvalNote(tool: string): string {
   if (tool === "skill_save") return "saves a skill · its index is injected into every prompt";
   if (tool === "web_fetch") return "fetches a URL the search did not return";
   if (tool === "web_screenshot") return "screenshots a URL the search did not return";
+  if (tool === "browser_open") return "opens a URL the search did not return";
+  if (tool === "browser_click") return "presses something on a live web page";
+  if (tool === "browser_fill") return "the site can read what is typed as soon as it is typed";
   return "tool call needs approval";
 }
 
@@ -1157,7 +1160,8 @@ function toolRisk(tool: string, diff: string): { label: string; cls: string } {
     if (/(^|[;&|]\s*)(rm\s+-rf|sudo|mkfs|dd\s+if=|shutdown|reboot)/i.test(diff)) return { label: "High risk", cls: "risk-high" };
     return { label: "Shell", cls: "risk-medium" };
   }
-  if (tool === "web_fetch") return { label: "Network", cls: "risk-check" };
+  if (tool === "web_fetch" || tool === "browser_open") return { label: "Network", cls: "risk-check" };
+  if (tool === "browser_click" || tool === "browser_fill") return { label: "Web action", cls: "risk-medium" };
   if (tool === "file_write" || tool === "file_patch" || tool.startsWith("memory_") || tool === "skill_save") {
     return { label: "Write", cls: "risk-medium" };
   }

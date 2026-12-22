@@ -33,6 +33,12 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -count=1 ./...
+      - name: Browser tests against the shipped Chromium
+        run: |
+          image=$(grep -o 'chromedp/headless-shell:[0-9.]*' docker-compose.yml)
+          docker run -d --name browser --network host --shm-size=256m "$image"
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:9222/json/version >/dev/null && break; sleep 1; done
+          go test -race -count=1 -tags live -run Live ./internal/web
 
   ui:
     name: UI lint, test and build
