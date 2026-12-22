@@ -7,7 +7,8 @@
 #   bash android-signing-key.sh                  create a new key
 #   bash android-signing-key.sh --restore FILE   upload a backed-up key again
 #
-# Runs on a computer or on a phone in Termux. Needs openssl and the GitHub CLI.
+# Runs on Linux, macOS, Windows (in Git Bash) or a phone (in Termux). Needs
+# openssl and the GitHub CLI.
 set -euo pipefail
 
 repo=${JAMMY_REPO:-aaronburt/j3}
@@ -55,10 +56,14 @@ else
   if grep -q '^ANDROID_KEYSTORE_BASE64[[:space:]]' <<<"$secrets"; then
     die "$repo already has a signing key. A new one would force an uninstall; use --restore with your backup instead."
   fi
-  KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+  # Windows builds of openssl end lines with a carriage return.
+  KEYSTORE_PASSWORD=$(openssl rand -hex 16 | tr -d '\r\n')
   export KEYSTORE_PASSWORD
-  openssl req -x509 -newkey rsa:3072 -sha256 -days 10950 -nodes -subj "/CN=Jammy" \
-    -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
+  # Git Bash would rewrite "/CN=Jammy" into a Windows path, so turn that off
+  # here and pass only relative file names.
+  (cd "$work" && MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:3072 -sha256 \
+    -days 10950 -nodes -subj "/CN=Jammy" -keyout key.pem -out cert.pem 2>/dev/null) ||
+    die "openssl could not create the key"
   openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -name jammy \
     -passout env:KEYSTORE_PASSWORD -out "$work/$name"
   # The backup is written first, so the secrets can never hold the only copy.
