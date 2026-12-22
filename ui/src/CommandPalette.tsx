@@ -48,6 +48,7 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
       { key: "cmd-new", section: "Actions", label: "New chat", hint: "Start a fresh chat", icon: "plus", action: onNewChat },
       { key: "cmd-history", section: "Actions", label: "Toggle chat history", hint: "Show or hide the history panel", icon: "history", action: onToggleHistory },
       { key: "cmd-theme", section: "Actions", label: "Toggle theme", hint: "Switch between dark and light", icon: "moon", action: onToggleTheme },
+      { key: "cmd-apps", section: "Pages", label: "Apps", hint: "Pinned trackers, planners and dashboards", icon: "apps", action: () => onNavigate("apps") },
       { key: "cmd-brain", section: "Pages", label: "Brain and memory", hint: "SOUL, memory and skills", icon: "brain", action: () => onNavigate("brain") },
       { key: "cmd-network", section: "Pages", label: "Network and security", hint: "Egress allowlist and audit", icon: "network", action: () => onNavigate("network") },
       { key: "cmd-goals", section: "Pages", label: "Goals", hint: "Saved goals, plans and check-ins", icon: "target", action: () => onNavigate("goals") },

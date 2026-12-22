@@ -57,6 +57,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "mcp_read_resource", fallback: "auto" },
   { name: "ssh_exec", fallback: "smart" },
   { name: "http_request", fallback: "ask" },
+  { name: "app_save", fallback: "auto" },
   { name: "goal_create", fallback: "ask" },
   { name: "goal_update", fallback: "ask" },
   { name: "goal_progress", fallback: "auto" },

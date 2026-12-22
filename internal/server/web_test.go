@@ -58,6 +58,10 @@ func TestSPAHandler(t *testing.T) {
 			if (tc.name == "api path" || strings.Contains(tc.name, "hidden") || strings.Contains(tc.name, "dotfile")) && strings.Contains(rec.Body.String(), "<html>") {
 				t.Fatalf("%s served index: %q", tc.name, rec.Body.String())
 			}
+			// Sandboxed pages must not be able to navigate off this origin.
+			if got := rec.Header().Get("Content-Security-Policy"); tc.method != http.MethodPost && got != spaCSP {
+				t.Fatalf("csp %q", got)
+			}
 			if got := rec.Header().Get("Cache-Control"); got != tc.wantCache {
 				t.Fatalf("cache-control %q want %q", got, tc.wantCache)
 			}

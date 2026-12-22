@@ -33,6 +33,7 @@ type scheduleArgs struct {
 	Schedule string `json:"schedule"`
 	Prompt   string `json:"prompt"`
 	Once     bool   `json:"once"`
+	AppID    string `json:"app_id"`
 }
 
 func init() {
@@ -45,7 +46,8 @@ func init() {
 			schemas.KV("name", str("Short job name")),
 			schemas.KV("schedule", str("Five-field cron expression: minute hour day month weekday")),
 			schemas.KV("prompt", str("What to do on each run")),
-			schemas.KV("once", map[string]any{"type": "boolean", "description": "Run only the next time the schedule matches, for one-off reminders"})),
+			schemas.KV("once", map[string]any{"type": "boolean", "description": "Run only the next time the schedule matches, for one-off reminders"}),
+			schemas.KV("app_id", str("Keep this pinned mini-app updated: prompt then only says what to update and where to get it. Replaces the app's existing refresh schedule; not compatible with once."))),
 		run: scheduleCreate,
 	}
 	toolTable["schedule_delete"] = tool{
@@ -96,6 +98,8 @@ func scheduleCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string
 		return "", fmt.Errorf("name must be 1 to %d characters", maxJobNameRunes)
 	case strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > maxJobPromptBytes:
 		return "", errors.New("prompt is required and must be at most 8 KB")
+	case in.AppID != "" && in.Once:
+		return "", errors.New("once cannot be used with app_id")
 	}
 	if err := a.Scheduler.Validate(in.Schedule); err != nil {
 		return "", fmt.Errorf("invalid schedule: %w", err)
@@ -124,7 +128,15 @@ func scheduleCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string
 		}
 		job.Provider, job.Model = sess.Provider, sess.Model
 	}
-	if err := a.Store.SaveCron(ctx, job); err != nil {
+	if in.AppID != "" {
+		job, err = a.Store.SetAppSchedule(ctx, in.AppID, job, in.Prompt)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", fmt.Errorf("no pinned app with id %q; call app_list", in.AppID)
+		}
+	} else {
+		err = a.Store.SaveCron(ctx, job)
+	}
+	if err != nil {
 		return "", err
 	}
 	if err := a.Scheduler.Reload(ctx); err != nil {
