@@ -45,9 +45,28 @@ approval to "ask" first.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
   an Android 15 emulator and walks through sign-in, the tabs, a new chat and a
   restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
-- Each release attaches both APKs. The release APK is signed when the
-  `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
-  and `ANDROID_KEY_PASSWORD` repository secrets are set.
+- Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
+  installs over the last one. Without that key it attaches `jammy-debug.apk`,
+  which has to be uninstalled before each update.
+
+## Signing key
+
+Create it once, on a computer or on a phone in [Termux](https://termux.dev)
+(`pkg install openssl-tool gh`, then `termux-setup-storage`):
+
+```sh
+bash scripts/android-signing-key.sh
+```
+
+It writes the backup `jammy-signing-key.p12` (to Downloads on a phone, otherwise
+your home directory), prints its password and stores the key in the repository's
+`ANDROID_KEYSTORE_*` and `ANDROID_KEY_*` Actions secrets. Keep the file and the
+password in a password manager. GitHub cannot show them again, and a different
+key means uninstalling the app once more. To put a backed-up key back:
+
+```sh
+bash scripts/android-signing-key.sh --restore jammy-signing-key.p12
+```
 
 ## Moving from the earlier app
 
