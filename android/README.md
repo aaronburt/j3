@@ -8,6 +8,7 @@ server through its [API](../docs/API.md).
 | Chats with streaming replies, tool output, files and `/goal` | Models and settings |
 | Approvals, in a chat or from the inbox | Memory, soul and skills |
 | Scheduled jobs | Network, secrets, MCP, SSH and the terminal |
+| HTML files and pinned apps, in a sandbox | Pinning, unpinning and refresh schedules for apps |
 
 ## Signing in
 
@@ -22,6 +23,15 @@ authorities you installed on the phone are trusted.
 
 Replies keep running when you leave the app. To be told when one finishes or
 needs approval, set an ntfy topic in Settings on the web.
+
+## HTML from the agent
+
+HTML files and pinned apps open inside the app under the same policy the web UI
+applies: scripts run, but the page has no origin, network or storage. The app
+fetches the page itself, so the web view never holds your session. The page
+cannot leave on its own; a tapped link asks before it opens in your browser. A
+pinned app can save one JSON value of up to 64 KB, as on the web. HTML written
+into a reply is shown as text, never rendered.
 
 ## Building
 
@@ -43,8 +53,9 @@ approval to "ask" first.
 
 - `android.yml` tests, lints and builds on any change under `android/`.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
-  an Android 15 emulator and walks through sign-in, the tabs, a new chat and a
-  restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
+  an Android 15 emulator and walks through sign-in, the tabs, a new chat, a
+  pinned page that probes the sandbox, and a restart (`e2e/run.sh`). Screenshots
+  are in the run's `android-e2e` artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.

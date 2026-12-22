@@ -94,6 +94,17 @@ data class JobInput(
     val enabled: Boolean = true,
 )
 
+/** A mini-app pinned from chat. [rev] changes when its page does. */
+@Serializable
+data class PinnedApp(
+    val id: String,
+    val name: String = "",
+    val rev: Int = 0,
+    val schedule: String = "",
+    val paused: Boolean = false,
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
 @Serializable
 data class Provider(val name: String, val configured: Boolean = false, val models: List<String>? = null)
 

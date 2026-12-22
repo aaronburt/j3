@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,11 +47,20 @@ fun App(state: AppState, actions: Actions) {
         when (state.phase) {
             Phase.STARTING -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             Phase.SIGNED_OUT -> SignInScreen(state, actions)
-            Phase.READY -> if (state.chat != null) {
-                BackHandler { actions.closeChat() }
-                ChatScreen(state, state.chat, actions)
-            } else {
-                HomeScreen(state, actions)
+            Phase.READY -> {
+                // Keeps drafts and scroll positions while a page is open on top.
+                val screens = rememberSaveableStateHolder()
+                val page = state.page
+                val chat = state.chat
+                if (page != null) {
+                    BackHandler { actions.closePage() }
+                    PageScreen(state, page, actions)
+                } else if (chat != null) {
+                    BackHandler { actions.closeChat() }
+                    screens.SaveableStateProvider("chat-${chat.id}") { ChatScreen(state, chat, actions) }
+                } else {
+                    screens.SaveableStateProvider("home") { HomeScreen(state, actions) }
+                }
             }
         }
     }

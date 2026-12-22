@@ -44,6 +44,8 @@ private sealed interface Signal {
     data object Closed : Signal
 }
 
+private const val MAX_APP_STATE = 64 * 1024
+
 class AppViewModel @JvmOverloads constructor(
     application: Application,
     private val credentials: Credentials = Credentials(application),
@@ -58,6 +60,9 @@ class AppViewModel @JvmOverloads constructor(
     private var live: Job? = null
     private var searching: Job? = null
     private var visible = false
+    private var pageLoad: kotlinx.coroutines.Job? = null
+    private val unsaved = LinkedHashMap<String, String>()
+    private var saving = false
     private val images = object : LruCache<String, ByteArray>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
     }
@@ -148,6 +153,8 @@ class AppViewModel @JvmOverloads constructor(
     private fun signedOut(reason: String?) {
         live?.cancel()
         client = null
+        pageLoad?.cancel()
+        unsaved.clear()
         credentials.cookie = null
         images.evictAll()
         _state.update {
@@ -265,6 +272,7 @@ class AppViewModel @JvmOverloads constructor(
         when (e.type) {
             "session_updated", "turn_done" -> loadSessions()
             "approvals_changed" -> loadApprovals()
+            "apps_changed" -> loadApps()
             "cron_completed" -> {
                 loadJobs()
                 loadSessions()
@@ -313,6 +321,7 @@ class AppViewModel @JvmOverloads constructor(
         loadSessions()
         loadApprovals()
         loadJobs()
+        loadApps()
         act { current -> current.settings().let { s -> _state.update { it.copy(providers = s.providers.orEmpty()) } } }
     }
 
@@ -326,6 +335,88 @@ class AppViewModel @JvmOverloads constructor(
         _state.update { it.copy(approvals = list) }
     }
 
+    private fun loadApps() = act { current ->
+        val list = current.apps()
+        _state.update { it.copy(apps = list) }
+        // The open app may have been refreshed or unpinned meanwhile.
+        val page = state.value.page ?: return@act
+        val id = page.appId ?: return@act
+        val app = list.firstOrNull { it.id == id }
+        if (app == null) closePage() else if (app.rev != page.rev) openApp(id)
+    }
+
+    override fun openFile(attachment: Attachment) {
+        val name = attachment.uploadName ?: return
+        showPage(PageState(attachment.name)) { it.download(name) }
+    }
+
+    override fun openApp(id: String) {
+        val app = state.value.apps.firstOrNull { it.id == id } ?: return
+        showPage(PageState(app.name, app.id, app.rev)) { it.appPage(app.id) }
+    }
+
+    override fun closePage() {
+        pageLoad?.cancel()
+        _state.update { it.copy(page = null) }
+    }
+
+    private fun showPage(page: PageState, load: suspend (JammyClient) -> ByteArray) {
+        val current = client ?: return
+        pageLoad?.cancel()
+        _state.update { it.copy(page = page) }
+        pageLoad = viewModelScope.launch {
+            try {
+                val html = load(current).decodeToString()
+                _state.update { it.copy(page = page.copy(html = html)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ApiException && e.status == 401) failed(e)
+                else _state.update { it.copy(page = page.copy(error = e.message ?: "Could not open this page.")) }
+            }
+        }
+    }
+
+    /**
+     * One save is sent at a time and only the newest waiting value of each app,
+     * so a chatty page cannot queue requests or have an older value land last.
+     */
+    override fun savePage(appId: String, json: String) {
+        // Called on the web view's own thread; the scope moves it to the main one.
+        viewModelScope.launch {
+            if (json.encodeToByteArray().size > MAX_APP_STATE) return@launch notice("This app has too much data to save (over 64 KB).")
+            unsaved[appId] = json
+            if (saving) return@launch
+            saving = true
+            try {
+                while (unsaved.isNotEmpty()) {
+                    val id = unsaved.keys.first()
+                    save(id, unsaved.remove(id)!!)
+                }
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    private suspend fun save(appId: String, json: String) {
+        val current = client ?: return
+        try {
+            val value = runCatching { ApiJson.parseToJsonElement(json) }.getOrNull()
+                ?: return notice("This app tried to save something that is not JSON.")
+            current.saveAppState(appId, value)
+            // The page carries its data, so fetch it again for when the view is rebuilt.
+            val page = state.value.page
+            if (page?.appId != appId || page.html == null) return
+            val html = current.appPage(appId).decodeToString()
+            _state.update { s -> if (s.page?.appId == appId && s.page.rev == page.rev) s.copy(page = s.page.copy(html = html)) else s }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(e)
+        }
+    }
+
     private fun loadJobs() = act { current ->
         val list = current.jobs()
         _state.update { it.copy(jobs = list) }
@@ -337,6 +428,7 @@ class AppViewModel @JvmOverloads constructor(
             Tab.CHATS -> loadSessions()
             Tab.APPROVALS -> loadApprovals()
             Tab.JOBS -> loadJobs()
+            Tab.APPS -> loadApps()
             Tab.MORE -> {}
         }
     }

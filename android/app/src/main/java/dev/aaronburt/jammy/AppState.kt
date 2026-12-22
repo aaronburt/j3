@@ -6,13 +6,14 @@ import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Attachment
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.JobInput
+import dev.aaronburt.jammy.net.PinnedApp
 import dev.aaronburt.jammy.net.Provider
 import dev.aaronburt.jammy.net.SearchHit
 import dev.aaronburt.jammy.net.Session
 
 enum class Phase { STARTING, SIGNED_OUT, READY }
 
-enum class Tab { CHATS, APPROVALS, JOBS, MORE }
+enum class Tab { CHATS, APPROVALS, JOBS, APPS, MORE }
 
 data class ChatState(
     val id: String,
@@ -23,6 +24,16 @@ data class ChatState(
     val uploading: Int = 0,
     /** Created by this app and still empty, so leaving it deletes it. */
     val fresh: Boolean = false,
+)
+
+/** An HTML file, or a pinned app, open on screen. [html] is null while it loads. */
+data class PageState(
+    val title: String,
+    /** Set for a pinned app, the only kind of page that may save data. */
+    val appId: String? = null,
+    val rev: Int = 0,
+    val html: String? = null,
+    val error: String? = null,
 )
 
 data class AppState(
@@ -41,6 +52,8 @@ data class AppState(
     val chat: ChatState? = null,
     val approvals: List<Approval> = emptyList(),
     val jobs: List<Job> = emptyList(),
+    val apps: List<PinnedApp> = emptyList(),
+    val page: PageState? = null,
     val providers: List<Provider> = emptyList(),
     val notice: String? = null,
 )
@@ -70,6 +83,11 @@ interface Actions {
     fun removeAttachment(attachment: Attachment) {}
     fun saveFile(attachment: Attachment) {}
     suspend fun imageBytes(attachment: Attachment): ByteArray? = null
+    fun openFile(attachment: Attachment) {}
+    fun openApp(id: String) {}
+    fun closePage() {}
+    /** [json] is what the open app's page asked to keep. */
+    fun savePage(appId: String, json: String) {}
     fun refresh() {}
     fun saveJob(id: String?, input: JobInput) {}
     fun runJob(id: String) {}
