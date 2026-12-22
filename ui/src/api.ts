@@ -349,6 +349,7 @@ export type ActivityEntry = {
   session_id?: string;
   session?: string;
   scheduled?: boolean;
+  chat_deleted?: boolean;
   tool?: string;
   summary: string;
   arguments?: string;
