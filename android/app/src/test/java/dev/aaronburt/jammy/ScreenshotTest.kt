@@ -1,12 +1,16 @@
 package dev.aaronburt.jammy
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.Transcript
 import dev.aaronburt.jammy.net.Approval
+import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.net.PinnedApp
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.Session
 import dev.aaronburt.jammy.ui.App
@@ -88,6 +92,42 @@ class ScreenshotTest {
             ),
         ),
     )
+
+    @Test
+    fun apps() = capture(
+        "apps",
+        ready.copy(
+            tab = Tab.APPS,
+            apps = listOf(PinnedApp("a1", "Garden tracker", schedule = "0 7 * * *"), PinnedApp("a2", "Reading list")),
+        ),
+    )
+
+    @Test
+    fun htmlInAReply() {
+        val reply = "## This week\n\nSome <b>bold</b> words.\n\n<div class=\"note\">\nA block of HTML\n</div>\n\nAfter it."
+        capture(
+            "html-in-reply",
+            ready.copy(
+                chat = ChatState(
+                    "1",
+                    Transcript(
+                        listOf(
+                            ChatItem.Reply(reply, saved = true),
+                            ChatItem.Tool("c1", "attach_file", "report.html", "attached", listOf(Attachment("report.html", "/workspace/uploads/a-report.html", "text/html"))),
+                        ),
+                    ),
+                    syncing = false,
+                ),
+            ),
+        )
+        // Shown as written, not dropped and not rendered. Markdown is parsed off the main thread.
+        compose.waitUntil(5000) { compose.onAllNodesWithText("A block of HTML", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Some <b>bold</b> words.").assertExists()
+        compose.onNodeWithText("<div class=\"note\">", substring = true).assertExists()
+        compose.onNodeWithText("After it.").assertExists()
+        compose.onNodeWithText("Open report.html").assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/html-in-reply.png")
+    }
 
     @Test
     fun more() = capture("more", ready.copy(tab = Tab.MORE))

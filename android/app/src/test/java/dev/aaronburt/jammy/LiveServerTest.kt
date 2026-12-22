@@ -10,9 +10,19 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.Decision
+import dev.aaronburt.jammy.net.ApiJson
+import dev.aaronburt.jammy.net.JammyClient
 import dev.aaronburt.jammy.net.JobInput
 import dev.aaronburt.jammy.ui.App
 import dev.aaronburt.jammy.ui.JammyTheme
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.fail
@@ -55,6 +65,17 @@ class LiveServerTest {
             Thread.sleep(100)
         }
         fail("timed out waiting for $what")
+    }
+
+    private fun api(method: String, path: String, json: String?, cookie: String): String {
+        val request = Request.Builder().url(url!!.toHttpUrl().resolve(path)!!)
+            .header("Cookie", "jammy_session=$cookie")
+            .method(method, json?.toRequestBody("application/json".toMediaType()))
+            .build()
+        return OkHttpClient().newCall(request).execute().use {
+            assertEquals("$method $path", true, it.isSuccessful)
+            it.body.string()
+        }
     }
 
     @Test
@@ -111,6 +132,25 @@ class LiveServerTest {
         shots += "live-jobs" to state()
         model.deleteJob(state().jobs.first { it.name == "E2E job" }.id)
         await("the job to go") { state().jobs.none { it.name == "E2E job" } }
+
+        // An HTML file opens from the server, and pins as an app that keeps its data.
+        val page = "<!DOCTYPE html><title>Pin</title><p>e2e page</p>"
+        val client = JammyClient(url.toHttpUrl(), cookie = credentials.cookie)
+        val file = runBlocking { client.upload("pin.html", "text/html", page.encodeToByteArray()) }
+        model.openFile(file)
+        await("the file") { state().page?.html?.contains("e2e page") == true }
+        model.closePage()
+        val pinned = api("POST", "api/apps", """{"name":"E2E app","path":"${file.path}"}""", credentials.cookie!!)
+        val appId = ApiJson.parseToJsonElement(pinned).jsonObject["id"]!!.jsonPrimitive.content
+        model.selectTab(Tab.APPS)
+        await("the pinned app") { state().apps.any { it.id == appId } }
+        shots += "live-apps" to state()
+        model.openApp(appId)
+        await("its page") { state().page?.html?.contains("window.jammy") == true }
+        model.savePage(appId, """{"done":true}""")
+        await("the saved data") { state().page?.html?.contains(""""done":true""") == true }
+        api("DELETE", "api/apps/$appId", null, credentials.cookie!!)
+        await("an unpinned app to close") { state().page == null }
 
         // A second launch needs no token.
         model.setVisible(false)

@@ -70,7 +70,12 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.MarkdownElement
+import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.rememberMarkdownState
 import dev.aaronburt.jammy.Actions
 import dev.aaronburt.jammy.AppState
@@ -80,6 +85,8 @@ import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.net.Attachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.MarkdownTokenTypes
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -212,7 +219,44 @@ private fun UserBubble(item: ChatItem.User, actions: Actions) {
 private fun Reply(text: String) {
     // retainState keeps the old rendering up while new text is parsed.
     val state = rememberMarkdownState(text, retainState = true)
-    SelectionContainer { Markdown(state, modifier = Modifier.fillMaxWidth()) }
+    // HTML in a reply is shown as the text it is, as the web UI does.
+    val annotator = remember {
+        markdownAnnotator { content, child ->
+            (child.type == MarkdownTokenTypes.HTML_TAG).also {
+                if (it) append(content.substring(child.startOffset, child.endOffset))
+            }
+        }
+    }
+    val components = remember {
+        markdownComponents(
+            custom = { type, model ->
+                if (type == MarkdownElementTypes.HTML_BLOCK) {
+                    Text(model.content.substring(model.node.startOffset, model.node.endOffset), style = model.typography.text)
+                } else {
+                    // Anything else the library has no component for: draw its parts.
+                    for (child in model.node.children) MarkdownElement(child, LocalMarkdownComponents.current, model.content)
+                }
+            },
+        )
+    }
+    val type = MaterialTheme.typography
+    SelectionContainer {
+        Markdown(
+            state,
+            modifier = Modifier.fillMaxWidth(),
+            annotator = annotator,
+            components = components,
+            // The library's headings are display sizes, far too big for a chat.
+            typography = markdownTypography(
+                h1 = type.headlineSmall,
+                h2 = type.titleLarge,
+                h3 = type.titleMedium,
+                h4 = type.titleSmall,
+                h5 = type.titleSmall,
+                h6 = type.titleSmall,
+            ),
+        )
+    }
 }
 
 @Composable
@@ -295,10 +339,10 @@ private fun AttachmentView(attachment: Attachment, actions: Actions) {
             return
         }
     }
-    // HTML the agent wrote is only safe inside the web UI's sandbox, so it is
-    // never handed to another app from here.
-    OutlinedButton(onClick = { if (attachment.isHtml) actions.openWeb() else actions.saveFile(attachment) }) {
-        Text(if (attachment.isHtml) "View ${attachment.name} on the web" else "Save ${attachment.name}")
+    // HTML the agent wrote is only safe in a sandbox, so it opens in the app's
+    // own one and is never handed to another app.
+    OutlinedButton(onClick = { if (attachment.isHtml) actions.openFile(attachment) else actions.saveFile(attachment) }) {
+        Text(if (attachment.isHtml) "Open ${attachment.name}" else "Save ${attachment.name}")
     }
 }
 

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -63,6 +64,7 @@ import dev.aaronburt.jammy.Tab
 import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.JobInput
+import dev.aaronburt.jammy.net.PinnedApp
 import dev.aaronburt.jammy.net.Session
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +82,7 @@ fun HomeScreen(state: AppState, actions: Actions) {
                                 Tab.CHATS -> "Jammy"
                                 Tab.APPROVALS -> "Approvals"
                                 Tab.JOBS -> "Scheduled jobs"
+                                Tab.APPS -> "Pinned apps"
                                 Tab.MORE -> "More"
                             },
                         )
@@ -94,6 +97,7 @@ fun HomeScreen(state: AppState, actions: Actions) {
                     Triple(Tab.CHATS, "Chats", Icons.Filled.Email),
                     Triple(Tab.APPROVALS, "Approvals", Icons.Filled.Notifications),
                     Triple(Tab.JOBS, "Jobs", Icons.Filled.DateRange),
+                    Triple(Tab.APPS, "Apps", Icons.Filled.Star),
                     Triple(Tab.MORE, "More", Icons.Filled.Menu),
                 )) {
                     NavigationBarItem(
@@ -131,6 +135,7 @@ fun HomeScreen(state: AppState, actions: Actions) {
             Tab.CHATS -> ChatList(state, actions, inner)
             Tab.APPROVALS -> ApprovalList(state.approvals, actions, inner)
             Tab.JOBS -> JobList(state.jobs, actions, { editing = it }, inner)
+            Tab.APPS -> AppList(state.apps, actions, inner)
             Tab.MORE -> More(state, actions, inner)
         }
     }
@@ -360,6 +365,30 @@ private fun JobDialog(job: Job?, actions: Actions, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun AppList(apps: List<PinnedApp>, actions: Actions, modifier: Modifier) {
+    if (apps.isEmpty()) {
+        Text(
+            "Nothing pinned yet. Ask Jammy to make a tracker or dashboard and pin it.",
+            modifier = modifier.padding(16.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    LazyColumn(modifier) {
+        items(apps, key = { it.id }) { app ->
+            ListItem(
+                headlineContent = { Text(app.name) },
+                supportingContent = if (app.schedule.isEmpty()) null else {
+                    { Text(if (app.paused) "Refresh paused" else "Refreshes on ${scheduleLabel(app.schedule)}") }
+                },
+                colors = transparentItem,
+                modifier = Modifier.clickable { actions.openApp(app.id) },
+            )
+        }
+    }
 }
 
 @Composable

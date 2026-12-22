@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<meta name="viewport" content="width=device-width">
+<title>Probe</title>
+<body style="font: 16px sans-serif">
+<button id="save" style="font-size: 24px; padding: 20px">Save tick</button>
+<a href="https://example.com/tapped" style="display: block; font-size: 24px; padding: 20px">Leave page</a>
+<pre id="out"></pre>
+<script>
+  // Says what the sandbox lets this page do; android/e2e/run.sh reads it.
+  var lines = [];
+  function say(line) { lines.push(line); out.textContent = lines.join("\n"); }
+  say("script ran");
+  say("origin is " + self.origin);
+  try { localStorage.getItem("x"); say("storage open"); } catch (e) { say("storage blocked"); }
+  fetch("http://10.0.2.2:8080/api/health", { mode: "no-cors" }).then(
+    function () { say("fetch open"); }, function () { say("fetch blocked"); });
+  try {
+    var socket = new WebSocket("ws://10.0.2.2:8080/ws");
+    socket.onopen = function () { say("socket open"); };
+    socket.onerror = function () { say("socket blocked"); };
+  } catch (e) { say("socket blocked"); }
+  // Leaving without a tap must do nothing at all.
+  setTimeout(function () { location.href = "https://example.com/untapped"; say("tried to leave"); }, 1000);
+  save.onclick = function () { window.jammy.save({ ticked: true }); say("save asked"); };
+</script>
