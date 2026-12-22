@@ -8,6 +8,7 @@ import {
   listAudit,
   listApprovals,
   listCrons,
+  listGoals,
   listMessages,
   listSessions,
   logout as apiLogout,
@@ -18,6 +19,7 @@ import {
   type AuditEntry,
   type ChatItem,
   type CronJSON,
+  type GoalJSON,
   type Page,
   type Session,
   type SessionJSON,
@@ -27,6 +29,7 @@ import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
+import { Goals } from "./Goals";
 import { Login } from "./Login";
 import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour, type ToolVisibility } from "./Settings";
@@ -39,6 +42,7 @@ const titles: Partial<Record<Page, string>> = {
   apps: "Apps",
   brain: "Brain",
   network: "Network and security",
+  goals: "Goals",
   crons: "Scheduled jobs",
   activity: "Activity",
   settings: "Settings",
@@ -135,6 +139,7 @@ export function App() {
   // A "needs approval" notification links to #approvals.
   const [page, setPage] = useState<Page>(() => (window.location.hash === "#approvals" ? "crons" : "chat"));
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
+  const [goals, setGoals] = useState<GoalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
@@ -159,6 +164,10 @@ export function App() {
 
   const refreshApprovals = useCallback(() => {
     listApprovals().then(setApprovals, () => {});
+  }, []);
+
+  const refreshGoals = useCallback(() => {
+    listGoals().then(setGoals, () => {});
   }, []);
 
   const refreshSessions = useCallback(() => {
@@ -200,6 +209,7 @@ export function App() {
       setApps([]);
       setAppId("");
       setApprovals([]);
+      setGoals([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -288,6 +298,9 @@ export function App() {
         refreshCrons();
         refreshSessions();
         refreshApps();
+      } else if (event.type === "goal_checkin") {
+        refreshGoals();
+        refreshSessions();
       } else if (event.type === "approvals_changed") {
         refreshApprovals();
       } else if (event.type === "egress_blocked") {
@@ -302,7 +315,20 @@ export function App() {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals, refreshGoals]);
+
+  // Check-ins and chats both change goals, so reload on opening the page and
+  // whenever a turn ends or a check-in starts.
+  useEffect(() => {
+    if (!socket) return;
+    return socket.onEvent((event) => {
+      if (event.type === "turn_done" || event.type === "turn_started") refreshGoals();
+    });
+  }, [socket, refreshGoals]);
+
+  useEffect(() => {
+    if (authed && connected) refreshGoals();
+  }, [authed, connected, page, refreshGoals]);
 
   // Also covers requests made while this device was disconnected.
   useEffect(() => {
@@ -499,6 +525,7 @@ export function App() {
           newChat={() => void newChat()}
           blocked={blockedCount(audit)}
           approvals={approvals.length}
+          questions={goals.filter((g) => g.question).length}
           dark={theme.dark}
           toggleDark={theme.toggleDark}
         />
@@ -538,6 +565,7 @@ export function App() {
           {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
+          {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} />}
           {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} approvals={approvals} refreshApprovals={refreshApprovals} />}
           {page === "activity" && <Activity socket={socket} sessions={state.sessions} onOpen={pickSession} />}
           {page === "settings" && (

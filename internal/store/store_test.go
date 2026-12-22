@@ -182,7 +182,7 @@ PRAGMA user_version = 1;`); err != nil {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
+	if version != 6 {
 		t.Fatalf("user_version %d", version)
 	}
 	if err := s.LogEgress(ctx, "browser", "new.test", "GET", false); err != nil {

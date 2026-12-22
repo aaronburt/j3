@@ -1,0 +1,271 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/maximhq/bifrost/core/schemas"
+
+	"github.com/aaronburt/j3/internal/store"
+)
+
+func init() {
+	stringList := func(desc string) map[string]any {
+		return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
+	}
+	scheduleDesc := "5-field cron expression for check-ins, in UTC unless prefixed with CRON_TZ=<IANA zone>, e.g. \"CRON_TZ=Europe/London 0 9 * * 1\". Empty for manual check-ins only."
+	toolTable["goal_list"] = tool{
+		def: def("goal_list", "List the user's saved goals with their plans and latest progress.", nil),
+		run: goalList,
+	}
+	toolTable["goal_create"] = tool{
+		def: def("goal_create", "Save a long-term goal the user wants tracked over time, with a plan and scheduled check-ins that run in the goal's own chat. Use only when the user asks to save or track a goal, not for a task you can finish now.", []string{"title", "objective"},
+			schemas.KV("title", str("Short name, up to 80 characters")),
+			schemas.KV("objective", str("What the user wants to achieve, including constraints and how to tell it is done. Check-ins see this, so make it self-contained.")),
+			schemas.KV("plan", stringList("Ordered plan steps")),
+			schemas.KV("schedule", str(scheduleDesc))),
+		run: goalCreate,
+	}
+	toolTable["goal_update"] = tool{
+		def: def("goal_update", "Change a saved goal's title, objective, plan, schedule or status. Only the fields given are changed.", []string{"goal_id"},
+			schemas.KV("goal_id", str("Goal id from goal_list")),
+			schemas.KV("title", str("New title")),
+			schemas.KV("objective", str("New objective")),
+			schemas.KV("plan", stringList("Replacement plan; steps with unchanged text stay done")),
+			schemas.KV("schedule", str(scheduleDesc)),
+			schemas.KV("status", str("active, paused or done"))),
+		run: goalUpdate,
+	}
+	toolTable["goal_progress"] = tool{
+		def: def("goal_progress", "Record progress on the saved goal that this chat tracks.", []string{"note"},
+			schemas.KV("note", str("What was done or learned since the last entry, in one to three sentences; put long material in the chat or a workspace file")),
+			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished", "items": map[string]any{"type": "integer"}}),
+			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
+			schemas.KV("question", str("Something you need the user to answer or do before you can go on; omit otherwise")),
+			schemas.KV("complete", map[string]any{"type": "boolean", "description": "True when the whole goal is achieved; stops check-ins"})),
+		run: goalProgress,
+	}
+	toolOrder = append(toolOrder, "goal_list", "goal_create", "goal_update", "goal_progress")
+}
+
+func planSteps(texts []string) []store.GoalStep {
+	out := make([]store.GoalStep, len(texts))
+	for i, t := range texts {
+		out[i] = store.GoalStep{Text: t}
+	}
+	return out
+}
+
+// ReplacePlan returns the new plan, keeping the done mark of any step whose
+// text is unchanged.
+func ReplacePlan(old []store.GoalStep, texts []string) []store.GoalStep {
+	done := map[string]bool{}
+	for _, st := range old {
+		if st.Done {
+			done[st.Text] = true
+		}
+	}
+	out := planSteps(texts)
+	for i := range out {
+		out[i].Done = done[strings.Join(strings.Fields(out[i].Text), " ")]
+	}
+	return out
+}
+
+func describeNext(g store.Goal) string {
+	if g.NextCheckAt == nil {
+		return "no scheduled check-ins"
+	}
+	return "next check-in " + g.NextCheckAt.UTC().Format("Mon 2006-01-02 15:04 UTC")
+}
+
+func goalList(ctx context.Context, a *Agent, _ json.RawMessage, _ string) (string, error) {
+	goals, err := a.Store.ListGoals(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(goals) == 0 {
+		return "no saved goals", nil
+	}
+	var b strings.Builder
+	for _, g := range goals {
+		notes, err := a.Store.GoalNotes(ctx, g.ID, 3)
+		if err != nil {
+			return "", err
+		}
+		record := goalRecordClose.ReplaceAllString(goalRecord(g, notes), `<\/goal_record>`)
+		fmt.Fprintf(&b, "<goal_record id=%q>\n%s\n</goal_record>\n", g.ID, record)
+	}
+	return Truncate(b.String()), nil
+}
+
+func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
+	var in struct {
+		Title     string   `json:"title"`
+		Objective string   `json:"objective"`
+		Plan      []string `json:"plan"`
+		Schedule  string   `json:"schedule"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return "", err
+	}
+	parent, err := a.Store.GetSession(ctx, sessionIDFromContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: in.Schedule, Status: store.GoalActive}
+	if err := NormalizeGoal(&g, time.Now()); err != nil {
+		return "", err
+	}
+	if g.SessionID, err = NewGoalSession(ctx, a.Store, g.Title, parent.Provider, parent.Model); err != nil {
+		return "", err
+	}
+	if err := a.Store.CreateGoal(ctx, g); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, describeNext(g), goalSessionPrefix+g.Title), nil
+}
+
+func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
+	var in struct {
+		GoalID    string    `json:"goal_id"`
+		Title     *string   `json:"title"`
+		Objective *string   `json:"objective"`
+		Plan      *[]string `json:"plan"`
+		Schedule  *string   `json:"schedule"`
+		Status    *string   `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return "", err
+	}
+	g, err := a.Store.MutateGoal(ctx, in.GoalID, func(g *store.Goal) (string, error) {
+		if in.Title != nil {
+			g.Title = *in.Title
+		}
+		if in.Objective != nil {
+			g.Objective = *in.Objective
+		}
+		if in.Plan != nil {
+			g.Plan = ReplacePlan(g.Plan, *in.Plan)
+		}
+		if in.Schedule != nil {
+			g.Schedule = *in.Schedule
+		}
+		if in.Status != nil {
+			g.Status = *in.Status
+		}
+		return "", NormalizeGoal(g, time.Now())
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return "", errors.New("no goal with that id")
+	}
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("updated goal %s: %s, %s", g.ID, g.Status, describeNext(g)), nil
+}
+
+func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
+	var in struct {
+		Note           string   `json:"note"`
+		CompletedSteps []int    `json:"completed_steps"`
+		Plan           []string `json:"plan"`
+		Question       string   `json:"question"`
+		Complete       bool     `json:"complete"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return "", err
+	}
+	note := strings.TrimSpace(in.Note)
+	if note == "" || utf8.RuneCountInString(note) > maxGoalNoteRunes {
+		return "", fmt.Errorf("note must be between 1 and %d characters", maxGoalNoteRunes)
+	}
+	// Only the goal tracked by this chat can be written without approval.
+	bound, err := a.Store.GoalBySession(ctx, sessionIDFromContext(ctx))
+	if errors.Is(err, store.ErrNotFound) {
+		return "", errors.New("this chat does not track a saved goal; use goal_update to change one")
+	}
+	if err != nil {
+		return "", err
+	}
+	g, err := a.Store.MutateGoal(ctx, bound.ID, func(g *store.Goal) (string, error) {
+		if len(in.Plan) > 0 {
+			if len(g.Plan) > 0 {
+				return "", errors.New("the goal already has a plan; changing it needs goal_update, which the user approves")
+			}
+			g.Plan = planSteps(in.Plan)
+		}
+		next := g.NextCheckAt
+		if in.Complete {
+			g.Status = store.GoalDone
+		}
+		g.Question = clipText(strings.TrimSpace(in.Question), maxGoalQuestion)
+		if err := NormalizeGoal(g, time.Now()); err != nil {
+			return "", err
+		}
+		// Recording progress must not push back a check-in that is already due.
+		if g.Status == store.GoalActive {
+			g.NextCheckAt = next
+		}
+		// Numbers refer to the plan after blank steps are dropped.
+		for _, n := range in.CompletedSteps {
+			if n < 1 || n > len(g.Plan) {
+				return "", fmt.Errorf("there is no plan step %d", n)
+			}
+			g.Plan[n-1].Done = true
+		}
+		return note, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	done := 0
+	for _, st := range g.Plan {
+		if st.Done {
+			done++
+		}
+	}
+	return fmt.Sprintf("recorded; %d of %d steps done, goal %s", done, len(g.Plan), g.Status), nil
+}
+
+// goalPreview is what the approval card shows for a goal write.
+func goalPreview(arguments string) (string, bool) {
+	var in struct {
+		Title     *string   `json:"title"`
+		Objective *string   `json:"objective"`
+		Plan      *[]string `json:"plan"`
+		Schedule  *string   `json:"schedule"`
+		Status    *string   `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(arguments), &in); err != nil {
+		return "", false
+	}
+	var b strings.Builder
+	line := func(label string, v *string) {
+		if v != nil {
+			fmt.Fprintf(&b, "%s: %s\n", label, *v)
+		}
+	}
+	line("Title", in.Title)
+	line("Objective", in.Objective)
+	if in.Plan != nil {
+		b.WriteString("Plan:\n")
+		for i, st := range *in.Plan {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, st)
+		}
+	}
+	if in.Schedule != nil {
+		if next, err := NextGoalCheck(strings.TrimSpace(*in.Schedule), time.Now()); err == nil && next != nil {
+			fmt.Fprintf(&b, "Check-ins: %s (next %s)\n", *in.Schedule, next.Format("Mon 2006-01-02 15:04 UTC"))
+		} else {
+			line("Check-ins", in.Schedule)
+		}
+	}
+	line("Status", in.Status)
+	return strings.TrimRight(b.String(), "\n"), true
+}

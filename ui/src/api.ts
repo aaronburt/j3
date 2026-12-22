@@ -1,4 +1,4 @@
-export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "crons" | "activity" | "settings";
+export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "goals" | "crons" | "activity" | "settings";
 
 export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
 
@@ -676,4 +676,46 @@ export async function putNotifications(body: { url: string; token?: string; publ
 
 export async function testNotification(): Promise<void> {
   await request<void>("POST", "/api/notifications/test");
+}
+
+export type GoalStep = { text: string; done: boolean };
+
+export type GoalStatus = "active" | "paused" | "done";
+
+export type GoalJSON = {
+  id: string;
+  title: string;
+  objective: string;
+  plan: GoalStep[];
+  schedule: string;
+  status: GoalStatus;
+  /** What the last check-in needs from the user. */
+  question: string;
+  session_id: string;
+  next_check_at: string | null;
+  last_check_at: string | null;
+  last_check_status: string;
+  notes: { id: number; note: string; created_at: string }[];
+};
+
+export type GoalInput = { title?: string; objective?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus };
+
+export async function listGoals(): Promise<GoalJSON[]> {
+  return request<GoalJSON[]>("GET", "/api/goals");
+}
+
+export async function createGoal(input: GoalInput): Promise<GoalJSON> {
+  return request<GoalJSON>("POST", "/api/goals", input);
+}
+
+export async function updateGoal(id: string, input: GoalInput): Promise<GoalJSON> {
+  return request<GoalJSON>("PUT", `/api/goals/${encodeURIComponent(id)}`, input);
+}
+
+export async function deleteGoal(id: string): Promise<void> {
+  await request<void>("DELETE", `/api/goals/${encodeURIComponent(id)}`);
+}
+
+export async function checkGoal(id: string): Promise<void> {
+  await request<{ status: string }>("POST", `/api/goals/${encodeURIComponent(id)}/check`);
 }
