@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -225,6 +226,24 @@ func cloneMCPServers(servers []config.MCPServer) []config.MCPServer {
 	return out
 }
 
+// keepMCPHeaders restores headers that an update left out. Headers are never
+// sent to a client, so a client changing the list cannot send them back. They
+// stay only while the URL does, so a token never follows it to another host.
+// An empty object clears them.
+func keepMCPHeaders(next, old []config.MCPServer) {
+	for i := range next {
+		if next[i].Headers != nil {
+			continue
+		}
+		for _, prev := range old {
+			if prev.Name == next[i].Name && prev.URL == next[i].URL {
+				next[i].Headers = maps.Clone(prev.Headers)
+				break
+			}
+		}
+	}
+}
+
 func (s *Server) putMCP(w http.ResponseWriter, r *http.Request) {
 	var req mcpUpdate
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
@@ -253,6 +272,7 @@ func (s *Server) putMCP(w http.ResponseWriter, r *http.Request) {
 	old := s.Config.Load()
 	next := cloneRuntime(old)
 	next.MCPServers = cloneMCPServers(servers)
+	keepMCPHeaders(next.MCPServers, old.MCPServers)
 	if s.Cipher != nil && s.Store != nil {
 		if err := config.Save(r.Context(), s.Store, s.Cipher, next); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

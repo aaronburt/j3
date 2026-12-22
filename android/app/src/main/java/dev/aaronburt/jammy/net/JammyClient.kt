@@ -3,6 +3,7 @@ package dev.aaronburt.jammy.net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -77,6 +78,25 @@ class JammyClient(
             }
             read(response)
         }
+    }
+
+    /**
+     * One request by path segments, for the screens outside the chat. Segments
+     * are encoded, so a name with a slash in it cannot change the path.
+     */
+    internal suspend fun call(
+        method: String,
+        path: List<String>,
+        json: JsonElement? = null,
+        query: Map<String, String> = emptyMap(),
+    ): String {
+        require(path.all { it.isNotEmpty() && it != "." && it != ".." }) { "invalid name" }
+        val url = origin.newBuilder()
+        path.forEach { url.addPathSegment(it) }
+        query.forEach { (k, v) -> url.addQueryParameter(k, v) }
+        val body = json?.toString()?.toRequestBody("application/json".toMediaType())
+            ?: if (method == "POST" || method == "PUT") empty else null
+        return execute(request(path.first()).url(url.build()).method(method, body).build()) { it.body.string() }
     }
 
     private fun body(json: JsonObject): RequestBody = json.toString().toRequestBody("application/json".toMediaType())

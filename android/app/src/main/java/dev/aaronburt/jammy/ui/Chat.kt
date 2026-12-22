@@ -78,6 +78,8 @@ import dev.aaronburt.jammy.ChatState
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.settings.LocalToolCalls
+import dev.aaronburt.jammy.settings.ToolCalls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -233,7 +235,15 @@ fun CodeBlock(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ToolCard(item: ChatItem.Tool, actions: Actions) {
-    var open by rememberSaveable(item.callId) { mutableStateOf(false) }
+    val show = LocalToolCalls.current
+    if (show == ToolCalls.HIDDEN) {
+        // Files a tool made still belong in the chat.
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (attachment in item.attachments) AttachmentView(attachment, actions)
+        }
+        return
+    }
+    var open by rememberSaveable(item.callId, show) { mutableStateOf(show == ToolCalls.EXPANDED) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Card(
             onClick = { open = !open },

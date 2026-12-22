@@ -9,6 +9,7 @@ import dev.aaronburt.jammy.net.JobInput
 import dev.aaronburt.jammy.net.Provider
 import dev.aaronburt.jammy.net.SearchHit
 import dev.aaronburt.jammy.net.Session
+import dev.aaronburt.jammy.settings.SettingsModel
 
 enum class Phase { STARTING, SIGNED_OUT, READY }
 
@@ -47,6 +48,8 @@ data class AppState(
 
 /** Everything the screens can ask for. */
 interface Actions {
+    /** The settings screens' own model. */
+    val settings: SettingsModel? get() = null
     fun signIn(address: String, token: String, headers: String) {}
     fun pickCertificate() {}
     fun clearCertificate() {}

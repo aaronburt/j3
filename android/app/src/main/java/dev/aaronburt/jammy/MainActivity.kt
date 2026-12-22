@@ -9,10 +9,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.settings.LocalToolCalls
+import dev.aaronburt.jammy.settings.ThemeChoice
 import dev.aaronburt.jammy.ui.App
 import dev.aaronburt.jammy.ui.JammyTheme
 
@@ -58,7 +64,23 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
-            JammyTheme { App(state, actions) }
+            val settings by model.settings.state.collectAsStateWithLifecycle()
+            val display = settings.display
+            val dark = when (display.theme) {
+                ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+                ThemeChoice.LIGHT -> false
+                ThemeChoice.DARK -> true
+            }
+            // The bar icons must contrast with the app's theme, not the phone's.
+            LaunchedEffect(dark) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            JammyTheme(dark, display.flavour) {
+                CompositionLocalProvider(LocalToolCalls provides display.tools) { App(state, actions) }
+            }
         }
     }
 

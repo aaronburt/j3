@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
@@ -64,10 +66,22 @@ import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.JobInput
 import dev.aaronburt.jammy.net.Session
+import dev.aaronburt.jammy.settings.SectionTitle
+import dev.aaronburt.jammy.settings.SettingsList
+import dev.aaronburt.jammy.settings.SettingsScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(state: AppState, actions: Actions) {
+    val settings = actions.settings
+    if (settings != null) {
+        val page by settings.state.collectAsStateWithLifecycle()
+        if (state.tab == Tab.MORE && page.page != null) {
+            SettingsScreen(page, settings)
+            return
+        }
+    }
     var editing by remember { mutableStateOf<Job?>(null) }
     var creating by remember { mutableStateOf(false) }
     Scaffold(
@@ -80,7 +94,7 @@ fun HomeScreen(state: AppState, actions: Actions) {
                                 Tab.CHATS -> "Jammy"
                                 Tab.APPROVALS -> "Approvals"
                                 Tab.JOBS -> "Scheduled jobs"
-                                Tab.MORE -> "More"
+                                Tab.MORE -> "Settings"
                             },
                         )
                     },
@@ -365,10 +379,12 @@ private fun JobDialog(job: Job?, actions: Actions, onDismiss: () -> Unit) {
 @Composable
 private fun More(state: AppState, actions: Actions, modifier: Modifier) {
     var leaving by remember { mutableStateOf(false) }
-    Column(modifier) {
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        actions.settings?.let { SettingsList(it) }
+        SectionTitle("More")
         ListItem(
-            headlineContent = { Text("Settings and everything else") },
-            supportingContent = { Text("Models, memory, network, secrets and the terminal open in your browser.") },
+            headlineContent = { Text("Open the web app") },
+            supportingContent = { Text("The terminal, goals and activity open in your browser.") },
             colors = transparentItem,
             modifier = Modifier.clickable(onClick = actions::openWeb),
         )

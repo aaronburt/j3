@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drives the Jammy Android app on a running emulator against a Jammy stack on
 # the host (reached at 10.0.2.2) and takes screenshots. It needs no model key:
-# it covers sign-in, the tabs, opening a chat and staying signed in after the
+# it covers sign-in, the tabs, a settings page, opening a chat and staying signed in after the
 # app is killed. Run by .github/workflows/android-e2e.yml.
 #
 #   APK=app-release.apk JAMMY_ACCESS_TOKEN=... android/e2e/run.sh
@@ -125,6 +125,22 @@ for tab in Approvals Jobs More Chats; do
 	sleep 2
 	shot "tab-$tab"
 done
+
+log "settings"
+tap --text "More" --index -1 || fail "no More tab"
+sleep 2
+tap --text "Models and providers" || fail "no settings list"
+wait_for "Default model" 30 || fail "the models page did not load"
+shot settings-models
+tap --text "Add provider" || fail "no Add provider button"
+wait_for "API key" 30 || fail "the provider form did not open"
+shot settings-provider-form
+tap --text "Cancel" || fail "no Cancel button"
+wait_for "Default model" 30 || fail "the provider form did not close"
+adb shell input keyevent 4 # back to the list
+wait_for "Models and providers" 30 || fail "Back did not return to the settings list"
+tap --text "Chats" --index -1 || fail "no Chats tab"
+sleep 2
 
 log "new chat"
 tap --desc "New chat" || fail "no New chat button"

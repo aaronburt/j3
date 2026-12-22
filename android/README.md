@@ -6,8 +6,11 @@ server through its [API](../docs/API.md).
 | In the app | Opens in your browser |
 | --- | --- |
 | Chats with streaming replies, tool output, files and `/goal` | Models and settings |
-| Approvals, in a chat or from the inbox | Memory, soul and skills |
-| Scheduled jobs | Network, secrets, MCP, SSH and the terminal |
+| Approvals, in a chat or from the inbox | The terminal |
+| Scheduled jobs | Goals, activity and pinned apps |
+| Settings: models, media, approvals, `/goal` limits | |
+| Memory, soul and skills | |
+| Network, MCP, SSH, secrets, notifications and time zone | |
 
 ## Signing in
 
@@ -21,7 +24,9 @@ headers for an access proxy, or pick a client certificate (mTLS). Certificate
 authorities you installed on the phone are trusted.
 
 Replies keep running when you leave the app. To be told when one finishes or
-needs approval, set an ntfy topic in Settings on the web.
+needs approval, set an ntfy topic under Settings, Notifications.
+
+Flavour, dark mode and how tool calls show are kept on the phone.
 
 ## Building
 
@@ -43,7 +48,7 @@ approval to "ask" first.
 
 - `android.yml` tests, lints and builds on any change under `android/`.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
-  an Android 15 emulator and walks through sign-in, the tabs, a new chat and a
+  an Android 15 emulator and walks through sign-in, the tabs, a settings page, a new chat and a
   restart (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
 - Each release attaches both APKs. The release APK is signed when the
   `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
