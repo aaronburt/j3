@@ -96,6 +96,9 @@ func approvalPreview(tc llm.ToolCall) string {
 			if args.Once {
 				when += " (once)"
 			}
+			if args.AppID != "" {
+				when += "\nkeeps pinned app " + args.AppID + " updated"
+			}
 			return args.Name + "\n" + when + "\n\n" + args.Prompt
 		}
 	case "memory_append":

@@ -12,6 +12,7 @@ import {
   deleteMessage,
   listMessages,
   listProviderModels,
+  pinApp,
   synthesizeSpeechResponse,
   updateSession,
   uploadFile,
@@ -1285,6 +1286,7 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
                 <a href={url} target="_blank" rel="noreferrer">
                   Open in a new tab
                 </a>
+                <PinButton att={att} />
               </div>
             </div>
           );
@@ -1293,6 +1295,34 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
       })}
       {expanded && <AttachmentLightbox att={expanded} onClose={() => setExpanded(null)} />}
     </div>
+  );
+}
+
+// PinButton keeps an HTML attachment as an app; the server announces the new
+// app to every connected screen.
+function PinButton({ att }: { att: AttachmentJSON }) {
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [error, setError] = useState("");
+  const pin = () => {
+    setState("busy");
+    setError("");
+    // Stored names carry a random prefix and an extension; neither belongs in the app's name.
+    const name = att.name.replace(/^[0-9a-f]{8}-/, "").replace(/\.html?$/i, "").replace(/[-_]+/g, " ").trim() || "App";
+    pinApp(name, att.path).then(
+      () => setState("done"),
+      (err: unknown) => {
+        setState("idle");
+        setError(err instanceof ApiError ? err.message : "Could not pin.");
+      },
+    );
+  };
+  return (
+    <>
+      <button type="button" onClick={pin} disabled={state !== "idle"}>
+        {state === "done" ? "Pinned to Apps" : "Pin as app"}
+      </button>
+      {error && <span className="text-err">{error}</span>}
+    </>
   );
 }
 
