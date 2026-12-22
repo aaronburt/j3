@@ -21,6 +21,7 @@ import { MCPCard } from "./MCPCard";
 import { NotificationsCard } from "./NotificationsCard";
 import { SecretsCard } from "./SecretsCard";
 import { TimeZoneCard } from "./TimeZoneCard";
+import { Security } from "./Security";
 import { SSHCard } from "./SSHCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
@@ -1008,13 +1009,10 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
 
       <TimeZoneCard />
 
+      <Security logoutEverywhere={logoutEverywhere} />
+
       <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
-        <div className="font-bold">Access</div>
-        <div className="text-[13px] text-muted">One user, one token. Session cookie is HttpOnly and SameSite=Strict.</div>
-        <label htmlFor="tok" className="text-[11px] font-bold uppercase tracking-wider text-muted">
-          Access token
-        </label>
-        <input id="tok" type="password" readOnly value="••••••••••••••••" className={cx(inputClass, "font-mono")} />
+        <div className="font-bold">Appearance</div>
         <div className="text-[11px] font-bold uppercase tracking-wider text-muted">Flavour</div>
         <div role="group" aria-label="Flavour" className="inline-flex self-start overflow-hidden rounded-[10px] border border-line">
           {flavours.map((f) => (
@@ -1050,22 +1048,6 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         </Row>
         <Row>
           <IconButton icon="logout" label="Log out" tone="danger" size={44} wide className="w-full" onClick={logout} />
-        </Row>
-        <Row>
-          <div className="flex w-full flex-col gap-2">
-            <IconButton
-              icon="logout"
-              label="Log out everywhere"
-              tone="danger"
-              size={44}
-              wide
-              className="w-full"
-              onClick={() => {
-                if (window.confirm("Sign out every browser and device, including this one?")) logoutEverywhere();
-              }}
-            />
-            <span className="text-xs text-muted">Signs out every browser and device. The access token keeps working; change JAMMY_ACCESS_TOKEN to revoke it.</span>
-          </div>
         </Row>
       </Card>
     </div>
