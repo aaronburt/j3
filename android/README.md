@@ -79,8 +79,10 @@ approval to "ask" first.
 
 ## Signing key
 
-Create it once, on a computer or on a phone in [Termux](https://termux.dev)
-(`pkg install openssl-tool gh`, then `termux-setup-storage`):
+Create it once. On Windows, install [Git](https://git-scm.com/download/win) and
+the [GitHub CLI](https://cli.github.com), sign in with `gh auth login`, and run
+the script in Git Bash. On a phone, use [Termux](https://termux.dev)
+(`pkg install openssl-tool gh`, then `termux-setup-storage`).
 
 ```sh
 bash scripts/android-signing-key.sh
