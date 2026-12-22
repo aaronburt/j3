@@ -113,6 +113,9 @@ services:
     command:
       - --no-sandbox
       - --proxy-server=http://172.31.0.2:3129
+      # Chromium otherwise connects to loopback and link-local addresses itself,
+      # skipping the proxy that refuses them.
+      - "--proxy-bypass-list=<-loopback>"
       - --disable-gpu
       - --disable-dev-shm-usage
 

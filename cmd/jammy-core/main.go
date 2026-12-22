@@ -258,6 +258,9 @@ func main() {
 	}
 	if cfgEnv.BrowserCDP != "" {
 		ag.Fetch = &web.Fetcher{CDPURL: cfgEnv.BrowserCDP}
+		pages := &web.Browser{CDPURL: cfgEnv.BrowserCDP}
+		defer pages.Shutdown()
+		ag.Browser = pages
 	}
 	if cfgEnv.SSHURL != "" {
 		ag.SSH = sshgw.New(cfgEnv.SSHURL, cfgEnv.SSHSecret)
