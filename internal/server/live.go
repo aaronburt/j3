@@ -15,6 +15,8 @@ type liveTurn struct {
 	cancel    context.CancelFunc
 	partial   []byte
 	approvals map[string]agent.Event
+	// detached is set once the connection that started the turn has closed.
+	detached bool
 }
 
 // liveRegistry tracks the turns that are running right now, across every
@@ -24,19 +26,52 @@ type liveRegistry struct {
 	turns map[string]*liveTurn
 }
 
-func (r *liveRegistry) begin(sessionID string, cancel context.CancelFunc) {
+func (r *liveRegistry) begin(sessionID string, cancel context.CancelFunc) *liveTurn {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.turns == nil {
 		r.turns = map[string]*liveTurn{}
 	}
-	r.turns[sessionID] = &liveTurn{cancel: cancel, approvals: map[string]agent.Event{}}
+	t := &liveTurn{cancel: cancel, approvals: map[string]agent.Event{}}
+	r.turns[sessionID] = t
+	return t
 }
 
-func (r *liveRegistry) end(sessionID string) {
+// endTurn drops t unless a newer turn has already taken its place, and reports
+// whether t had been detached.
+func (r *liveRegistry) endTurn(sessionID string, t *liveTurn) bool {
 	r.mu.Lock()
-	delete(r.turns, sessionID)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if r.turns[sessionID] == t {
+		delete(r.turns, sessionID)
+	}
+	return t.detached
+}
+
+// detach marks the session's turn as having no owning connection and passes
+// its pending approvals to queue. queue runs under the registry lock, so an
+// approval cannot be resolved between being read and being queued.
+func (r *liveRegistry) detach(sessionID string, queue func(agent.Event)) []agent.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.turns[sessionID]
+	if t == nil {
+		return nil
+	}
+	t.detached = true
+	var queued []agent.Event
+	for _, e := range t.approvals {
+		queue(e)
+		queued = append(queued, e)
+	}
+	return queued
+}
+
+func (r *liveRegistry) detached(sessionID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.turns[sessionID]
+	return t != nil && t.detached
 }
 
 func (r *liveRegistry) running(sessionID string) bool {
@@ -56,12 +91,13 @@ func (r *liveRegistry) cancel(sessionID string) {
 
 // observe folds a turn event into the session's replayable state: the text of
 // the assistant message still streaming and any approvals awaiting an answer.
-func (r *liveRegistry) observe(e agent.Event) {
+// It reports whether the turn is detached.
+func (r *liveRegistry) observe(e agent.Event) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	t := r.turns[e.SessionID]
 	if t == nil {
-		return
+		return false
 	}
 	switch e.Type {
 	case "token_delta":
@@ -76,6 +112,7 @@ func (r *liveRegistry) observe(e agent.Event) {
 	case "approval_resolved", "tool_output", "tool_end":
 		delete(t.approvals, e.ToolCallID)
 	}
+	return t.detached
 }
 
 // snapshot returns the events that bring a newly attached device up to date

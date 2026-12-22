@@ -1,29 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity } from "./Activity";
 import {
   ApiError,
   createSession,
   deleteSession,
+  listApps,
   listAudit,
   listApprovals,
   listCrons,
+  listGoals,
   listMessages,
   listSessions,
   logout as apiLogout,
   logoutAll as apiLogoutAll,
   me,
+  type AppJSON,
   type ApprovalJSON,
   type AuditEntry,
   type ChatItem,
   type CronJSON,
+  type GoalJSON,
   type Page,
   type Session,
   type SessionJSON,
 } from "./api";
+import { Apps } from "./Apps";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
+import { reportTimeZone } from "./timeZone";
+import { Goals } from "./Goals";
 import { Login } from "./Login";
+import { dropPendingApprovals } from "./messages";
 import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour, type ToolVisibility } from "./Settings";
 import { Dock, HistoryPanel, Topbar } from "./Shell";
@@ -32,9 +41,12 @@ import { cx } from "./ui";
 import { Socket } from "./ws";
 
 const titles: Partial<Record<Page, string>> = {
+  apps: "Apps",
   brain: "Brain",
   network: "Network and security",
+  goals: "Goals",
   crons: "Scheduled jobs",
+  activity: "Activity",
   settings: "Settings",
   sessions: "Sessions",
 };
@@ -45,23 +57,11 @@ export type AppState = { sessions: SessionRow[] };
 
 const noItems: ChatItem[] = [];
 
-function cancelPending(items: ChatItem[]): ChatItem[] {
-  let changed = false;
-  const next = items.map((item) => {
-    if (item.type === "approval" && item.state === "pending") {
-      changed = true;
-      return { ...item, state: "cancelled" as const };
-    }
-    return item;
-  });
-  return changed ? next : items;
-}
-
-function cancelPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatItem[]> {
+function dropPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatItem[]> {
   let changed = false;
   const next: Record<string, ChatItem[]> = {};
   for (const [id, items] of Object.entries(all)) {
-    const updated = cancelPending(items);
+    const updated = dropPendingApprovals(items);
     if (updated !== items) changed = true;
     next[id] = updated;
   }
@@ -124,9 +124,12 @@ export function App() {
   const [state, setState] = useState<AppState>({ sessions: [] });
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [crons, setCrons] = useState<CronJSON[]>([]);
+  const [apps, setApps] = useState<AppJSON[]>([]);
+  const [appId, setAppId] = useState("");
   // A "needs approval" notification links to #approvals.
   const [page, setPage] = useState<Page>(() => (window.location.hash === "#approvals" ? "crons" : "chat"));
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
+  const [goals, setGoals] = useState<GoalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
@@ -145,8 +148,16 @@ export function App() {
     listCrons().then(setCrons, () => {});
   }, []);
 
+  const refreshApps = useCallback(() => {
+    listApps().then(setApps, () => {});
+  }, []);
+
   const refreshApprovals = useCallback(() => {
     listApprovals().then(setApprovals, () => {});
+  }, []);
+
+  const refreshGoals = useCallback(() => {
+    listGoals().then(setGoals, () => {});
   }, []);
 
   const refreshSessions = useCallback(() => {
@@ -185,7 +196,10 @@ export function App() {
       setState({ sessions: [] });
       setAudit([]);
       setCrons([]);
+      setApps([]);
+      setAppId("");
       setApprovals([]);
+      setGoals([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -249,7 +263,9 @@ export function App() {
     }
     const apply = (open: boolean) => {
       setConnected(open);
-      setChats((all) => cancelPendingChats(all));
+      // Turns outlive the connection, so their approvals stay on screen while
+      // offline and are replayed once the chat is watched again.
+      if (open) setChats((all) => dropPendingChats(all));
     };
     apply(socket.status === "open");
     return socket.onStatus((status) => apply(status === "open"));
@@ -273,17 +289,38 @@ export function App() {
       } else if (event.type === "cron_completed") {
         refreshCrons();
         refreshSessions();
+        refreshApps();
+      } else if (event.type === "goal_checkin") {
+        refreshGoals();
+        refreshSessions();
       } else if (event.type === "approvals_changed") {
         refreshApprovals();
       } else if (event.type === "egress_blocked") {
         refreshAudit();
+      }
+      // Tools change apps and their refresh jobs; the server announces the rest.
+      if (event.type === "apps_changed" || event.type === "turn_done" || (event.type === "tool_end" && /^(app|schedule)_/.test(event.name ?? ""))) {
+        refreshApps();
       }
     });
     return () => {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApprovals]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals, refreshGoals]);
+
+  // Check-ins and chats both change goals, so reload on opening the page and
+  // whenever a turn ends or a check-in starts.
+  useEffect(() => {
+    if (!socket) return;
+    return socket.onEvent((event) => {
+      if (event.type === "turn_done" || event.type === "turn_started") refreshGoals();
+    });
+  }, [socket, refreshGoals]);
+
+  useEffect(() => {
+    if (authed && connected) refreshGoals();
+  }, [authed, connected, page, refreshGoals]);
 
   // Also covers requests made while this device was disconnected.
   useEffect(() => {
@@ -327,8 +364,20 @@ export function App() {
 
   useEffect(() => {
     if (!authed) return;
+    reportTimeZone();
+    // A phone can change zone while the app stays open in the background.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reportTimeZone();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
     refreshCrons();
-  }, [authed, refreshCrons]);
+    refreshApps();
+  }, [authed, refreshCrons, refreshApps]);
   if (authed === null) return <div className="p-6 text-muted">Loading…</div>;
 
   if (!authed) {
@@ -343,6 +392,7 @@ export function App() {
   }
 
   const navigate = (next: Page) => {
+    if (next === "apps") setAppId("");
     setPage(next);
     if (window.innerWidth <= 760) setHistoryOpen(false);
   };
@@ -366,6 +416,12 @@ export function App() {
     } catch {
       // Best effort: a leftover blank session is harmless and gets reused by New chat.
     }
+  };
+
+  const openApp = (id: string) => {
+    setAppId(id);
+    setPage("apps");
+    if (window.innerWidth <= 760) setHistoryOpen(false);
   };
 
   const pickSession = (id: string) => {
@@ -441,6 +497,8 @@ export function App() {
     setState({ sessions: [] });
     setAudit([]);
     setCrons([]);
+    setApps([]);
+    setAppId("");
     setSessionId("");
     setPage("chat");
     setChats({});
@@ -470,10 +528,19 @@ export function App() {
           newChat={() => void newChat()}
           blocked={blockedCount(audit)}
           approvals={approvals.length}
+          questions={goals.filter((g) => g.question).length}
           dark={theme.dark}
           toggleDark={theme.toggleDark}
         />
-        <HistoryPanel sessions={state.sessions} sessionId={sessionId} pickSession={pickSession} deleteSession={(id) => void removeSession(id)} />
+        <HistoryPanel
+          sessions={state.sessions}
+          sessionId={sessionId}
+          pickSession={pickSession}
+          deleteSession={(id) => void removeSession(id)}
+          apps={apps}
+          appId={page === "apps" ? appId : ""}
+          openApp={openApp}
+        />
         <div className="stage">
           <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
           {actionError && (
@@ -498,9 +565,12 @@ export function App() {
               toolVisibility={toolPrefs.toolVisibility}
             />
           )}
+          {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
+          {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} />}
           {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} approvals={approvals} refreshApprovals={refreshApprovals} />}
+          {page === "activity" && <Activity socket={socket} sessions={state.sessions} onOpen={pickSession} />}
           {page === "settings" && (
             <Settings
               flavour={theme.flavour}

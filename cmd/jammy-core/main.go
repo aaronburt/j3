@@ -297,6 +297,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer scheduler.Stop()
+	goals := cron.NewGoals(db, srv, runtimeCfg, srv.Hub.Publish)
+	goals.Deliver = srv.DeliverCheckin
+	srv.Goals = goals
+	goals.Start(ctx)
+	defer goals.Stop()
 	proxyAddr, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128")
 	if err != nil {
 		log.Fatal(err)

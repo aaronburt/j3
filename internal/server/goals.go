@@ -1,0 +1,236 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/aaronburt/j3/internal/agent"
+	"github.com/aaronburt/j3/internal/cron"
+	"github.com/aaronburt/j3/internal/store"
+)
+
+// goalNotesShown is how much of each goal's progress log the API returns.
+const goalNotesShown = 20
+
+// GoalControl starts a goal check-in on demand.
+type GoalControl interface {
+	CheckNow(id string) error
+}
+
+type goalNoteJSON struct {
+	ID        int64     `json:"id"`
+	Note      string    `json:"note"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type goalJSON struct {
+	ID              string           `json:"id"`
+	Title           string           `json:"title"`
+	Objective       string           `json:"objective"`
+	Plan            []store.GoalStep `json:"plan"`
+	Schedule        string           `json:"schedule"`
+	Status          string           `json:"status"`
+	Question        string           `json:"question"`
+	SessionID       string           `json:"session_id"`
+	NextCheckAt     *time.Time       `json:"next_check_at"`
+	LastCheckAt     *time.Time       `json:"last_check_at"`
+	LastCheckStatus string           `json:"last_check_status"`
+	Notes           []goalNoteJSON   `json:"notes"`
+}
+
+// goalRequest changes only the fields that are present.
+type goalRequest struct {
+	Title     *string           `json:"title"`
+	Objective *string           `json:"objective"`
+	Plan      *[]store.GoalStep `json:"plan"`
+	Schedule  *string           `json:"schedule"`
+	Status    *string           `json:"status"`
+}
+
+func (req goalRequest) apply(g *store.Goal) {
+	if req.Title != nil {
+		g.Title = *req.Title
+	}
+	if req.Objective != nil {
+		g.Objective = *req.Objective
+	}
+	if req.Plan != nil {
+		g.Plan = *req.Plan
+	}
+	if req.Schedule != nil {
+		g.Schedule = *req.Schedule
+	}
+	if req.Status != nil {
+		g.Status = *req.Status
+	}
+}
+
+func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error) {
+	notes, err := s.Store.GoalNotes(ctx, g.ID, goalNotesShown)
+	if err != nil {
+		return goalJSON{}, err
+	}
+	out := goalJSON{
+		ID: g.ID, Title: g.Title, Objective: g.Objective, Plan: g.Plan, Schedule: g.Schedule,
+		Status: g.Status, Question: g.Question, SessionID: g.SessionID,
+		NextCheckAt: g.NextCheckAt, LastCheckAt: g.LastCheckAt, LastCheckStatus: g.LastCheckStatus,
+		Notes: make([]goalNoteJSON, len(notes)),
+	}
+	if out.Plan == nil {
+		out.Plan = []store.GoalStep{}
+	}
+	for i, n := range notes {
+		out.Notes[i] = goalNoteJSON{n.ID, n.Note, n.CreatedAt}
+	}
+	return out, nil
+}
+
+func (s *Server) writeGoal(w http.ResponseWriter, r *http.Request, status int, g store.Goal) {
+	out, err := s.toGoalJSON(r.Context(), g)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, status, out)
+}
+
+func decodeGoal(w http.ResponseWriter, r *http.Request) (goalRequest, bool) {
+	var req goalRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return req, false
+	}
+	return req, true
+}
+
+func (s *Server) listGoals(w http.ResponseWriter, r *http.Request) {
+	goals, err := s.Store.ListGoals(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	out := make([]goalJSON, len(goals))
+	for i, g := range goals {
+		if out[i], err = s.toGoalJSON(r.Context(), g); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createGoal(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeGoal(w, r)
+	if !ok {
+		return
+	}
+	g := store.Goal{ID: newID(), Status: store.GoalActive}
+	req.apply(&g)
+	g.Schedule = agent.ZonedSchedule(g.Schedule, s.userZone(r))
+	if err := agent.NormalizeGoal(&g, time.Now()); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	rc := s.Config.Load()
+	if rc.DefaultProvider == "" || rc.DefaultModel == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no default provider or model configured"})
+		return
+	}
+	var err error
+	if g.SessionID, err = agent.NewGoalSession(r.Context(), s.Store, g.Title, rc.DefaultProvider, rc.DefaultModel); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.Store.CreateGoal(r.Context(), g); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.publishSessionsChanged(g.SessionID)
+	s.writeGoal(w, r, http.StatusCreated, g)
+}
+
+func (s *Server) updateGoal(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeGoal(w, r)
+	if !ok {
+		return
+	}
+	var invalid error
+	zone := s.userZone(r)
+	g, err := s.Store.MutateGoal(r.Context(), r.PathValue("id"), func(g *store.Goal) (string, error) {
+		next, schedule, status := g.NextCheckAt, g.Schedule, g.Status
+		req.apply(g)
+		if strings.TrimSpace(g.Schedule) != schedule {
+			g.Schedule = agent.ZonedSchedule(g.Schedule, zone)
+		}
+		if invalid = agent.NormalizeGoal(g, time.Now()); invalid != nil {
+			return "", invalid
+		}
+		// Only a new schedule or status moves a pending check-in.
+		if g.Schedule == strings.TrimSpace(schedule) && g.Status == status {
+			g.NextCheckAt = next
+		}
+		return "", nil
+	})
+	switch {
+	case invalid != nil:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalid.Error()})
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "goal not found"})
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	default:
+		s.writeGoal(w, r, http.StatusOK, g)
+	}
+}
+
+func (s *Server) deleteGoal(w http.ResponseWriter, r *http.Request) {
+	err := s.Store.DeleteGoal(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "goal not found"})
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (s *Server) checkGoal(w http.ResponseWriter, r *http.Request) {
+	if s.Goals == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "goal check-ins unavailable"})
+		return
+	}
+	err := s.Goals.CheckNow(r.PathValue("id"))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "goal not found"})
+	case errors.Is(err, agent.ErrTurnAlreadyRunning):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a turn is already running in this goal's chat"})
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
+	}
+}
+
+// DeliverCheckin tells the user about a finished check-in. The report is
+// already in the goal's chat; a run with nothing new stays quiet.
+func (s *Server) DeliverCheckin(res cron.Checkin) {
+	title := ""
+	switch {
+	case strings.HasPrefix(res.Status, "error: "):
+		title = "Jammy check-in failed"
+	case res.Goal.Question != "":
+		title = "Jammy needs your answer"
+	case res.Report != "":
+		title = "Jammy checked in on a goal"
+	default:
+		return
+	}
+	// Only the goal's name: a notification may pass through a public server.
+	s.notify(title, res.Goal.Title, "id="+res.Goal.SessionID)
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageJSON } from "./api";
-import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseHosts, secretPlaceholder, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind } from "./messages";
+import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseHosts, secretPlaceholder, outputOk, parseGoalCommand, splitUserMessage, toChatItems, toolArg, toolItem, toolKind, upsertApproval, dropPendingApprovals, type ApprovalItem } from "./messages";
 
 function row(partial: Partial<MessageJSON>): MessageJSON {
   return { id: 0, role: "user", text: "", payload: null, tokens_in: 0, tokens_out: 0, cost_usd: 0, created_at: "", ...partial };
@@ -135,5 +135,21 @@ describe("@secret command", () => {
   it("parses hosts and builds placeholders", () => {
     expect(parseHosts("API.example.com, *.x.io  api.example.com")).toEqual(["api.example.com", "*.x.io"]);
     expect(secretPlaceholder("KEY")).toBe("{{secret:KEY}}");
+  });
+});
+
+describe("approvals across a reconnect", () => {
+  const card: ApprovalItem = { type: "approval", tool: "memory_append", note: "", diff: "x", state: "pending", toolCallId: "a1" };
+
+  it("shows a replayed request once", () => {
+    const items = upsertApproval(upsertApproval([], card), { ...card, diff: "y" });
+    expect(items).toEqual([{ ...card, diff: "y" }]);
+  });
+
+  it("drops only the requests still pending", () => {
+    const answered: ApprovalItem = { ...card, toolCallId: "a0", state: "approved" };
+    expect(dropPendingApprovals([answered, card])).toEqual([answered]);
+    const unchanged = [answered];
+    expect(dropPendingApprovals(unchanged)).toBe(unchanged);
   });
 });

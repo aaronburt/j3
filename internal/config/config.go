@@ -203,9 +203,16 @@ var DefaultApprovals = map[string]string{
 	"schedule_create": "ask",
 	"schedule_delete": "ask",
 	"previous_report": "auto",
+	"app_list":        "auto",
+	"app_read":        "auto",
+	"app_save":        "auto",
 	"memory_append":   "ask",
 	"memory_replace":  "ask",
 	"skill_save":      "ask",
+	"goal_list":       "auto",
+	"goal_create":     "ask",
+	"goal_update":     "ask",
+	"goal_progress":   "auto",
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {

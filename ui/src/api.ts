@@ -1,4 +1,4 @@
-export type Page = "chat" | "sessions" | "brain" | "network" | "crons" | "settings";
+export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "goals" | "crons" | "activity" | "settings";
 
 export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
 
@@ -279,6 +279,17 @@ export async function search(q: string): Promise<SearchHitJSON[]> {
   return request<SearchHitJSON[]>("GET", `/api/search?q=${encodeURIComponent(q)}`);
 }
 
+/** zone is the one in use: the user's choice, else the one the browser reported. */
+export type TimeZoneJSON = { zone: string; choice: string; detected: string };
+
+export async function getTimeZone(): Promise<TimeZoneJSON> {
+  return request<TimeZoneJSON>("GET", "/api/timezone");
+}
+
+export async function putTimeZone(body: { choice?: string; detected?: string }): Promise<TimeZoneJSON> {
+  return request<TimeZoneJSON>("PUT", "/api/timezone", body);
+}
+
 export async function getSettings(): Promise<SettingsJSON> {
   return request<SettingsJSON>("GET", "/api/settings");
 }
@@ -325,6 +336,42 @@ export async function removeAllow(domain: string): Promise<void> {
 
 export async function listAudit(limit = 100): Promise<AuditEntry[]> {
   return request<AuditEntry[]>("GET", `/api/egress/audit?limit=${limit}`);
+}
+
+export type ActivityKind = "all" | "actions" | "scheduled" | "problems" | "network";
+
+export type ActivityStatus = "ok" | "failed" | "denied" | "cancelled" | "pending" | "started" | "allowed" | "blocked";
+
+export type ActivityEntry = {
+  id: string;
+  type: "tool" | "run" | "network";
+  created_at: string;
+  session_id?: string;
+  session?: string;
+  scheduled?: boolean;
+  chat_deleted?: boolean;
+  tool?: string;
+  summary: string;
+  arguments?: string;
+  result?: string;
+  status: ActivityStatus;
+  source?: string;
+};
+
+export type ActivityStats = {
+  actions: number;
+  problems: number;
+  scheduled_runs: number;
+  blocked: number;
+  cost_usd: number;
+};
+
+export type ActivityPage = { entries: ActivityEntry[]; next?: string; last_24h?: ActivityStats };
+
+export async function listActivity(kind: ActivityKind, before = ""): Promise<ActivityPage> {
+  const query = new URLSearchParams({ kind });
+  if (before) query.set("before", before);
+  return request<ActivityPage>("GET", `/api/activity?${query}`);
 }
 
 export type UploadJSON = {
@@ -401,6 +448,43 @@ export async function deleteCron(id: string): Promise<void> {
 
 export async function runCron(id: string): Promise<void> {
   await request<{ status: string }>("POST", `/api/crons/${encodeURIComponent(id)}/run`);
+}
+
+export type AppJSON = {
+  id: string;
+  name: string;
+  rev: number;
+  updated_at: string;
+  schedule: string;
+  instructions: string;
+  cron_id: string;
+  paused: boolean;
+  last_run_at: string | null;
+  last_status: string;
+};
+
+export async function listApps(): Promise<AppJSON[]> {
+  return request<AppJSON[]>("GET", "/api/apps");
+}
+
+export async function pinApp(name: string, path: string): Promise<AppJSON> {
+  return request<AppJSON>("POST", "/api/apps", { name, path });
+}
+
+export async function deleteApp(id: string): Promise<void> {
+  await request<void>("DELETE", `/api/apps/${encodeURIComponent(id)}`);
+}
+
+export async function saveAppState(id: string, state: unknown): Promise<void> {
+  await request<void>("PUT", `/api/apps/${encodeURIComponent(id)}/state`, { state });
+}
+
+export async function setAppSchedule(id: string, schedule: string, instructions: string): Promise<AppJSON> {
+  return request<AppJSON>("PUT", `/api/apps/${encodeURIComponent(id)}/schedule`, { schedule, instructions });
+}
+
+export function appPageURL(id: string, rev: number): string {
+  return `/api/apps/${encodeURIComponent(id)}/page?rev=${rev}`;
 }
 
 export function uploadPreviewURL(filePath: string): string | null {
@@ -604,4 +688,46 @@ export async function putNotifications(body: { url: string; token?: string; publ
 
 export async function testNotification(): Promise<void> {
   await request<void>("POST", "/api/notifications/test");
+}
+
+export type GoalStep = { text: string; done: boolean };
+
+export type GoalStatus = "active" | "paused" | "done";
+
+export type GoalJSON = {
+  id: string;
+  title: string;
+  objective: string;
+  plan: GoalStep[];
+  schedule: string;
+  status: GoalStatus;
+  /** What the last check-in needs from the user. */
+  question: string;
+  session_id: string;
+  next_check_at: string | null;
+  last_check_at: string | null;
+  last_check_status: string;
+  notes: { id: number; note: string; created_at: string }[];
+};
+
+export type GoalInput = { title?: string; objective?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus };
+
+export async function listGoals(): Promise<GoalJSON[]> {
+  return request<GoalJSON[]>("GET", "/api/goals");
+}
+
+export async function createGoal(input: GoalInput): Promise<GoalJSON> {
+  return request<GoalJSON>("POST", "/api/goals", input);
+}
+
+export async function updateGoal(id: string, input: GoalInput): Promise<GoalJSON> {
+  return request<GoalJSON>("PUT", `/api/goals/${encodeURIComponent(id)}`, input);
+}
+
+export async function deleteGoal(id: string): Promise<void> {
+  await request<void>("DELETE", `/api/goals/${encodeURIComponent(id)}`);
+}
+
+export async function checkGoal(id: string): Promise<void> {
+  await request<{ status: string }>("POST", `/api/goals/${encodeURIComponent(id)}/check`);
 }

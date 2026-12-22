@@ -468,8 +468,20 @@ func previousReportFrom(ctx context.Context) string {
 // RunUnattended runs a scheduled job. Unlike RunHeadless, a call that needs
 // approval pauses the run until the user answers it from the inbox.
 func (a *Agent) RunUnattended(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
+	handle, err := a.BeginTurn(sessionID)
+	if err != nil {
+		return err
+	}
+	return a.RunUnattendedTurn(ctx, handle, prompt, maxSteps, emit)
+}
+
+// RunUnattendedTurn is RunUnattended for a turn the caller has already begun.
+func (a *Agent) RunUnattendedTurn(ctx context.Context, handle *TurnHandle, prompt string, maxSteps int, emit func(Event)) error {
+	if handle == nil || handle.owner != a || handle.run == nil {
+		return errors.New("invalid turn handle")
+	}
 	ctx = context.WithValue(ctx, unattendedKey{}, true)
-	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt + scheduledNote, maxSteps: maxSteps}, emit)
+	return a.execute(ctx, runOptions{sessionID: handle.sessionID, prompt: prompt + scheduledNote, maxSteps: maxSteps}, handle.run, emit)
 }
 
 // PostReport adds a scheduled job's report to the chat it was scheduled from.
@@ -510,7 +522,7 @@ func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 }
 
 func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCall, reason, suggestion string, emit func(Event)) (string, bool, error) {
-	return a.askApprovalPreview(ctx, sessionID, tc, approvalPreview(tc), reason, suggestion, emit)
+	return a.askApprovalPreview(ctx, sessionID, tc, a.preview(ctx, tc), reason, suggestion, emit)
 }
 
 // askApprovalPreview asks the user, showing preview as what the call will do.
@@ -648,6 +660,11 @@ func (a *Agent) BeginTurn(sessionID string) (*TurnHandle, error) {
 		return nil, err
 	}
 	return &TurnHandle{owner: a, run: run, sessionID: sessionID}, nil
+}
+
+// Release frees a turn that was begun but will not run.
+func (h *TurnHandle) Release() {
+	h.owner.detachRun(h.sessionID, h.run)
 }
 
 func (a *Agent) RunTurn(ctx context.Context, handle *TurnHandle, prompt string, attachments []Attachment, emit func(Event)) error {

@@ -12,6 +12,7 @@ import {
   deleteMessage,
   listMessages,
   listProviderModels,
+  pinApp,
   synthesizeSpeechResponse,
   updateSession,
   uploadFile,
@@ -26,7 +27,7 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, type ToolItem } from "./messages";
+import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, upsertApproval, type ToolItem } from "./messages";
 import { SecretForm } from "./SecretForm";
 import { protectTokens, snapCaret, splitTokens } from "./secretTokens";
 import type { ToolVisibility } from "./Settings";
@@ -156,6 +157,10 @@ export function Chat({
   const toolItems = useRef(new Map<string, ToolItem>());
   const wasConnected = useRef(connected);
   const liveEventEpoch = useRef(0);
+  // The session whose history is loaded on this connection. A turn is replayed
+  // only on top of it, so one reconnect asks for one replay.
+  const historyOf = useRef("");
+  const reconnected = useRef(false);
   const contextProvider = session?.provider ?? "";
   const contextModel = (pickerOpen && pickModel.trim()) || session?.model || "";
   const contextKey = contextProvider && contextModel ? `${contextProvider}\x00${contextModel}` : "";
@@ -257,7 +262,10 @@ export function Chat({
     wasConnected.current = connected;
     if (previous === connected) return;
     setRunning(false);
-    if (connected) setReloadKey((k) => k + 1);
+    if (!connected) return;
+    historyOf.current = "";
+    reconnected.current = true;
+    setReloadKey((k) => k + 1);
   }, [connected]);
 
   useEffect(() => {
@@ -268,17 +276,23 @@ export function Chat({
     setLiveTotals(noTotals);
     setLastTokensIn(0);
     setLoadedSession("");
+    historyOf.current = "";
     if (!sessionId) return;
     let cancel = false;
     const epochAtStart = liveEventEpoch.current;
+    // After a reconnect what is on screen has a gap, so history wins over any
+    // events that arrive while it loads; the replay brings those back.
+    const replace = reconnected.current;
+    reconnected.current = false;
     listMessages(sessionId).then(
       (rows) => {
         if (cancel) return;
         setHistoryTotals(sumTotals(rows));
         setLastTokensIn(lastAssistantTokensIn(rows));
-        if (liveEventEpoch.current === epochAtStart) {
+        if (replace || liveEventEpoch.current === epochAtStart) {
           setItems(sessionId, () => toChatItems(rows));
         }
+        historyOf.current = sessionId;
         setLoadedSession(sessionId);
       },
       (err: unknown) => {
@@ -313,7 +327,7 @@ export function Chat({
   // Ask the server to replay a turn that is already streaming, e.g. one
   // started from another device, whenever this session or the link changes.
   useEffect(() => {
-    if (!socket || !connected || !sessionId || loadedSession !== sessionId) return;
+    if (!socket || !connected || !sessionId || loadedSession !== sessionId || historyOf.current !== sessionId) return;
     socket.send({ type: "session_watch", session_id: sessionId });
   }, [socket, connected, sessionId, loadedSession]);
 
@@ -381,16 +395,16 @@ export function Chat({
         }
         case "approval_required": {
           const tool = event.name ?? "";
-          const approval: ChatItem = {
-            type: "approval",
+          const approval = {
+            type: "approval" as const,
             tool,
             note: approvalNote(tool),
             diff: event.text ?? "",
             reason: event.reason,
-            state: "pending",
+            state: "pending" as const,
             toolCallId: event.tool_call_id ?? "",
           };
-          setItems(sessionId, (xs) => [...xs, approval]);
+          setItems(sessionId, (xs) => upsertApproval(xs, approval));
           break;
         }
         case "approval_resolved": {
@@ -1295,6 +1309,7 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
                 <a href={url} target="_blank" rel="noreferrer">
                   Open in a new tab
                 </a>
+                <PinButton att={att} />
               </div>
             </div>
           );
@@ -1303,6 +1318,34 @@ function AttachedMedia({ attachments }: { attachments: AttachmentJSON[] }) {
       })}
       {expanded && <AttachmentLightbox att={expanded} onClose={() => setExpanded(null)} />}
     </div>
+  );
+}
+
+// PinButton keeps an HTML attachment as an app; the server announces the new
+// app to every connected screen.
+function PinButton({ att }: { att: AttachmentJSON }) {
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [error, setError] = useState("");
+  const pin = () => {
+    setState("busy");
+    setError("");
+    // Stored names carry a random prefix and an extension; neither belongs in the app's name.
+    const name = att.name.replace(/^[0-9a-f]{8}-/, "").replace(/\.html?$/i, "").replace(/[-_]+/g, " ").trim() || "App";
+    pinApp(name, att.path).then(
+      () => setState("done"),
+      (err: unknown) => {
+        setState("idle");
+        setError(err instanceof ApiError ? err.message : "Could not pin.");
+      },
+    );
+  };
+  return (
+    <>
+      <button type="button" onClick={pin} disabled={state !== "idle"}>
+        {state === "done" ? "Pinned to Apps" : "Pin as app"}
+      </button>
+      {error && <span className="text-err">{error}</span>}
+    </>
   );
 }
 

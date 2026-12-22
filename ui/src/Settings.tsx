@@ -20,6 +20,7 @@ import {
 import { MCPCard } from "./MCPCard";
 import { NotificationsCard } from "./NotificationsCard";
 import { SecretsCard } from "./SecretsCard";
+import { TimeZoneCard } from "./TimeZoneCard";
 import { SSHCard } from "./SSHCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
@@ -60,6 +61,10 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "mcp_read_resource", fallback: "auto" },
   { name: "ssh_exec", fallback: "smart" },
   { name: "http_request", fallback: "ask" },
+  { name: "app_save", fallback: "auto" },
+  { name: "goal_create", fallback: "ask" },
+  { name: "goal_update", fallback: "ask" },
+  { name: "goal_progress", fallback: "auto" },
   { name: "schedule_create", fallback: "ask" },
   { name: "schedule_delete", fallback: "ask" },
 ];
@@ -1000,6 +1005,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
       <SecretsCard />
 
       <NotificationsCard />
+
+      <TimeZoneCard />
 
       <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
         <div className="font-bold">Access</div>

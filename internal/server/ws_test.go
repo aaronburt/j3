@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -161,7 +162,7 @@ func (f *approvalLLM) callCount() int {
 	return f.calls
 }
 
-func approvalServer(t *testing.T, l agent.LLM) (*httptest.Server, *agent.Agent) {
+func approvalServer(t *testing.T, l agent.LLM, configure ...func(*Server)) (*httptest.Server, *agent.Agent) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "j.db"))
 	if err != nil {
@@ -180,6 +181,9 @@ func approvalServer(t *testing.T, l agent.LLM) (*httptest.Server, *agent.Agent) 
 		Hub:         NewHub(),
 		AccessToken: testAccessToken,
 		SessionKey:  testSessionKey,
+	}
+	for _, c := range configure {
+		c(srv)
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -294,17 +298,17 @@ func TestWSRejectsMalformedJSON(t *testing.T) {
 	}
 }
 
-func TestWSDisconnectCancelsApproval(t *testing.T) {
+func TestWSDisconnectMovesApprovalToInbox(t *testing.T) {
 	l := &approvalLLM{turns: []llm.Turn{
-		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "memory_append", Arguments: `{"text":"never"}`}}},
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "memory_append", Arguments: `{"text":"remember the dog"}`}}},
 		{Text: "done"},
 	}}
 	ts, ag := approvalServer(t, l)
 	client := loginClient(t, ts)
 	id := createSession(t, client, ts)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: authHeader()})
+	conn, _, err := websocket.Dial(ctx, wsEndpoint(ts), &websocket.DialOptions{HTTPHeader: authHeader()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,23 +316,66 @@ func TestWSDisconnectCancelsApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := readUntil(t, ctx, conn, "approval_required")
-	if req.ToolCallID == "" || req.ToolCallID == "c1" {
-		t.Fatalf("approval event: %+v", req)
-	}
 	conn.CloseNow()
-	time.Sleep(500 * time.Millisecond)
-	if ag.Approvals.Reply(req.ToolCallID, true) {
-		t.Fatal("approval still pending after disconnect")
+
+	var items []inboxItem
+	waitFor(t, func() bool {
+		items = nil
+		getJSON(t, client, ts.URL+"/api/approvals", &items)
+		return len(items) == 1
+	})
+	if items[0].ID != req.ToolCallID || items[0].SessionID != id || items[0].Tool != "memory_append" {
+		t.Fatalf("inbox: %+v", items)
 	}
-	if ag.Approvals.Reply("c1", true) {
-		t.Fatal("raw call id accepted after disconnect")
+	// Nothing runs until the user answers.
+	if mem, err := ag.Brain.Memory(); err != nil || mem != "" {
+		t.Fatalf("memory changed before approval: %q %v", mem, err)
 	}
 	if l.callCount() != 1 {
 		t.Fatalf("llm called %d times, want 1", l.callCount())
 	}
-	mem, err := ag.Brain.Memory()
-	if err != nil || mem != "" {
-		t.Fatalf("memory changed after disconnect: %q %v", mem, err)
+	if ag.Approvals.Reply("c1", true) {
+		t.Fatal("raw call id accepted")
+	}
+
+	resp, err := client.Post(ts.URL+"/api/approvals/"+req.ToolCallID, "application/json", strings.NewReader(`{"approve":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("reply: %d", resp.StatusCode)
+	}
+	waitFor(t, func() bool { return l.callCount() == 2 })
+	waitFor(t, func() bool {
+		mem, err := ag.Brain.Memory()
+		return err == nil && strings.Contains(mem, "remember the dog")
+	})
+	waitFor(t, func() bool {
+		items = nil
+		getJSON(t, client, ts.URL+"/api/approvals", &items)
+		return len(items) == 0
+	})
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met in time")
+		}
+	}
+}
+
+func getJSON(t *testing.T, client *http.Client, url string, out any) {
+	t.Helper()
+	resp, err := client.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		t.Fatal(err)
 	}
 }
 

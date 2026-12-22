@@ -19,10 +19,8 @@ import (
 	"github.com/aaronburt/j3/internal/store"
 )
 
-var scheduleParser = robfig.NewParser(robfig.Minute | robfig.Hour | robfig.Dom | robfig.Month | robfig.Dow)
-
 func ValidSchedule(schedule string) error {
-	_, err := scheduleParser.Parse(schedule)
+	_, err := agent.ParseSchedule(schedule)
 	return err
 }
 
@@ -113,18 +111,20 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := robfig.New(robfig.WithParser(scheduleParser))
+	c := robfig.New()
 	for _, job := range jobs {
 		if !job.Enabled {
 			continue
 		}
 		j := job
-		if _, err := c.AddFunc(j.Schedule, func() { s.tick(j) }); err != nil {
+		parsed, err := agent.ParseSchedule(j.Schedule)
+		if err != nil {
 			if rerr := s.st.RecordCronRun(context.WithoutCancel(ctx), j.ID, "invalid schedule", ""); rerr != nil {
 				log.Printf("cron %s: record invalid schedule: %v", j.ID, rerr)
 			}
 			continue
 		}
+		c.Schedule(parsed, robfig.FuncJob(func() { s.tick(j) }))
 	}
 	s.mu.Lock()
 	if s.stopped {
@@ -312,10 +312,14 @@ func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 
 // report is the run's final reply, or "" if it failed or had nothing to say.
 func (s *Scheduler) report(ctx context.Context, sessionID, status string) string {
+	return finalReply(ctx, s.st, sessionID, status)
+}
+
+func finalReply(ctx context.Context, st *store.Store, sessionID, status string) string {
 	if sessionID == "" || strings.HasPrefix(status, "error: ") {
 		return ""
 	}
-	msgs, err := s.st.Messages(ctx, sessionID, 0)
+	msgs, err := st.Messages(ctx, sessionID, 0)
 	if err != nil {
 		log.Printf("cron: read report: %v", err)
 		return ""
