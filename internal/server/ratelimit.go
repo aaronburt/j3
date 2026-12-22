@@ -13,12 +13,12 @@ const (
 	loginMaxClients  = 4096
 )
 
-// loginLimiter counts failed authentication attempts per client address in a
-// fixed window. Once a client reaches loginMaxFailures it is refused until
-// its window ends. It caps the speed of guessing the access token; with a
-// strong random token, guessing is infeasible anyway.
+// loginLimiter counts failed authentication attempts per key (a client
+// address) in a fixed window. Once a key reaches max it is refused until its
+// window ends. It caps the speed of guessing passwords, codes and API keys.
 type loginLimiter struct {
 	mu      sync.Mutex
+	max     int
 	now     func() time.Time
 	clients map[string]*loginFailures
 }
@@ -29,7 +29,7 @@ type loginFailures struct {
 }
 
 func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{now: time.Now, clients: map[string]*loginFailures{}}
+	return &loginLimiter{max: loginMaxFailures, now: time.Now, clients: map[string]*loginFailures{}}
 }
 
 func clientKey(r *http.Request) string {
@@ -53,7 +53,7 @@ func (l *loginLimiter) blocked(key string) (bool, time.Duration) {
 		delete(l.clients, key)
 		return false, 0
 	}
-	if f.count >= loginMaxFailures {
+	if f.count >= l.max {
 		return true, f.reset.Sub(now)
 	}
 	return false, 0

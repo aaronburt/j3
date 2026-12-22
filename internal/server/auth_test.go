@@ -176,7 +176,7 @@ func TestAuthLoginSetsCookie(t *testing.T) {
 		t.Fatalf("max-age %d", c.MaxAge)
 	}
 	parts := strings.Split(c.Value, ".")
-	if len(parts) != 3 || parts[1] != "0" || len(parts[2]) != 64 {
+	if len(parts) != 4 || parts[1] != "0" || len(parts[2]) != 16 || len(parts[3]) != 64 {
 		t.Fatalf("value %q", c.Value)
 	}
 	expStr := parts[0]
@@ -284,7 +284,7 @@ func TestAuthTamperedCookie(t *testing.T) {
 func TestAuthExpiredCookie(t *testing.T) {
 	ts := newServer(t, &fakeLLM{})
 	signer := &Server{SessionKey: testSessionKey}
-	expired := signer.signSession(time.Now().Add(-time.Hour).Unix())
+	expired := signer.signSession(time.Now().Add(-time.Hour).Unix(), "")
 	resp := requestWithCookie(t, ts, http.MethodGet, "/api/sessions", &http.Cookie{Name: sessionCookieName, Value: expired})
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {

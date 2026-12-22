@@ -52,6 +52,11 @@ type Server struct {
 	logins       *loginLimiter
 	epochMu      sync.Mutex
 	sessionEpoch atomic.Int64
+	// accountMu serialises everything that reads or writes the account.
+	accountMu        sync.Mutex
+	passwordFailures *loginLimiter
+	ceremonyMu       sync.Mutex
+	ceremonies       map[string]ceremony
 }
 
 type clientMessage struct {
@@ -75,6 +80,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/auth/logout-all", s.authLogoutAll)
 	mux.HandleFunc("GET /api/auth/me", s.authMe)
+	mux.HandleFunc("GET /api/auth/methods", s.authMethods)
+	mux.HandleFunc("POST /api/auth/passkey/options", s.passkeyLoginOptions)
+	mux.HandleFunc("POST /api/auth/passkey/login", s.passkeyLogin)
+	mux.HandleFunc("GET /api/account", s.getAccount)
+	mux.HandleFunc("PUT /api/account", s.putAccount)
+	mux.HandleFunc("POST /api/account/totp", s.startTOTP)
+	mux.HandleFunc("PUT /api/account/totp", s.confirmTOTP)
+	mux.HandleFunc("DELETE /api/account/totp", s.deleteTOTP)
+	mux.HandleFunc("POST /api/account/recovery-codes", s.newRecovery)
+	mux.HandleFunc("POST /api/account/passkeys/options", s.passkeyRegisterOptions)
+	mux.HandleFunc("POST /api/account/passkeys", s.passkeyRegister)
+	mux.HandleFunc("DELETE /api/account/passkeys/{id}", s.deletePasskey)
+	mux.HandleFunc("POST /api/account/keys", s.createKey)
+	mux.HandleFunc("POST /api/account/keys/{id}/rotate", s.rotateKey)
+	mux.HandleFunc("DELETE /api/account/keys/{id}", s.deleteKey)
+	mux.HandleFunc("DELETE /api/account/devices/{id}", s.deleteDevice)
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
@@ -161,12 +182,22 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// scopeAllowsMessage limits a chat key to talking: it cannot approve a tool
+// call or open the terminal.
+func scopeAllowsMessage(scope, kind string) bool {
+	switch kind {
+	case "prompt_send", "turn_cancel", "session_watch":
+		return true
+	}
+	return scope == scopeFull
+}
+
 // wsPingInterval is how often an open socket is checked, and how long it has to
 // answer. A phone that drops off the network never closes its socket, and its
 // turns detach (and their approvals reach the inbox) only once it is closed.
 const wsPingInterval = 30 * time.Second
 
-func (s *Server) keepAlive(ctx context.Context, conn *websocket.Conn) {
+func (s *Server) keepAlive(ctx context.Context, conn *websocket.Conn, authorized func() bool) {
 	every := s.PingInterval
 	if every <= 0 {
 		every = wsPingInterval
@@ -178,6 +209,10 @@ func (s *Server) keepAlive(ctx context.Context, conn *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+		if !authorized() {
+			conn.Close(websocket.StatusPolicyViolation, "signed out")
+			return
 		}
 		pctx, cancel := context.WithTimeout(ctx, every)
 		err := conn.Ping(pctx)
@@ -203,7 +238,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 	ctx, cancelWS := context.WithCancel(r.Context())
 	defer cancelWS()
-	go s.keepAlive(ctx, conn)
+	go s.keepAlive(ctx, conn, func() bool { return s.stillAuthorized(r) })
+	scope := principalFrom(r.Context()).scope
 
 	var (
 		turnsMu sync.Mutex
@@ -329,6 +365,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		var msg clientMessage
 		if err := wsjson.Read(ctx, conn, &msg); err != nil {
 			return
+		}
+		if !s.stillAuthorized(r) {
+			conn.Close(websocket.StatusPolicyViolation, "signed out")
+			return
+		}
+		if !scopeAllowsMessage(scope, msg.Type) {
+			send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: "this API key is not allowed to do that"})
+			continue
 		}
 		switch msg.Type {
 		case "prompt_send":
