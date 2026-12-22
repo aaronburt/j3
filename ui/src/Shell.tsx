@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
-import { ApiError, search, type Page, type SearchHitJSON, type Session } from "./api";
+import { ApiError, search, type AppJSON, type Page, type SearchHitJSON, type Session } from "./api";
 import { Icon, Jar, type IconName } from "./icons";
 import { displayTitle, groupSessions } from "./history";
 import { cx } from "./ui";
@@ -51,6 +51,7 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
         <Icon name="history" size={20} />
         <span className="tip">History</span>
       </button>
+      {item("appsTab", "apps", "Apps", "apps")}
       {item("memoryTab", "brain", "Brain and memory", "brain")}
       {item("mcpTab", "network", "Network and security", "network")}
       {item("jobsTab", "clock", "Scheduled jobs", "crons")}
@@ -76,9 +77,12 @@ type HistoryPanelProps = {
   sessionId: string;
   pickSession: (id: string) => void;
   deleteSession: (id: string) => void;
+  apps: AppJSON[];
+  appId: string;
+  openApp: (id: string) => void;
 };
 
-export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession }: HistoryPanelProps) {
+export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, apps, appId, openApp }: HistoryPanelProps) {
   const [confirming, setConfirming] = useState("");
   const [filter, setFilter] = useState<"chats" | "cron">("chats");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -163,6 +167,26 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession }
           </div>
         )}
         <div className="convs">
+          {apps.length > 0 && (
+            <div className="pinned-apps">
+              <div className="eyebrow">Pinned apps</div>
+              {apps.map((a) => (
+                <div key={a.id} className="history-entry">
+                  <button
+                    type="button"
+                    onClick={() => openApp(a.id)}
+                    aria-current={a.id === appId ? "true" : undefined}
+                    className={cx("conv", a.id === appId && "active")}
+                  >
+                    <Icon name="apps" size={14} />
+                    <span className="conv-label">
+                      <span className="t">{a.name}</span>
+                    </span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           {view === "chats" && chats.length === 0 && <div className="px-2 py-3 text-[13px] text-muted">No chats yet.</div>}
           {view === "chats" && chats.length > 0 && <div className="eyebrow">Recent</div>}
           {view === "chats" &&
@@ -300,6 +324,16 @@ export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarP
             Command palette <span className="topbar-kbd">Ctrl/⌘ K</span>
           </button>
           <hr className="menu-nav" />
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("apps");
+            }}
+          >
+            Apps
+          </button>
           <button
             className="menu-nav"
             type="button"

@@ -853,7 +853,7 @@ button { cursor: pointer; }
   #histBtn { order: -1; margin-right: 2px; }
   
   .topbar #chatTitle { visibility: hidden; }
-  .dock .spacer, #themeBtn, #memoryTab, #pagesTab, #jobsTab, #mcpTab, #filesTab, #openSettings, .topbar .handoff-button { display: none; }
+  .dock .spacer, #themeBtn, #appsTab, #memoryTab, #pagesTab, #jobsTab, #mcpTab, #filesTab, #openSettings, .topbar .handoff-button { display: none; }
   .dock .home { width: 40px; height: 40px; margin: 0 auto 0 0; border-radius: 13px; flex: none; }
   .dock .home .jam { width: 30px; height: 30px; }
   .dock-btn { width: 40px; height: 40px; }
@@ -967,5 +967,6 @@ mark.shielded.as-placeholder { font-family: var(--f-mono); font-size: .9em; text
 .history .chip .count, .conv-expand .count { font-weight: 500; opacity: .75; margin-inline-start: 2px; }
 .history-entry .conv-expand { flex: none; display: inline-flex; align-items: center; gap: 1px; min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 11px; border-radius: 8px; }
 .history-entry .conv-expand:hover { color: var(--accent); }
+.pinned-apps { display: flex; flex-direction: column; margin-bottom: 10px; }
 .history-children { margin-inline-start: 18px; padding-inline-start: 6px; border-inline-start: 2px solid var(--line); }
 .history-children .conv .t { font-size: 13px; color: var(--muted); }
