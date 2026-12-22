@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/aaronburt/j3/internal/agent"
@@ -15,32 +16,35 @@ const (
 	reportTries = 24
 )
 
-// DeliverScheduled posts a run's report to the chat that scheduled it. A run
-// with nothing new stays quiet.
+// DeliverScheduled posts a run's report to the chat that scheduled it and
+// notifies the user. A run with nothing new stays quiet.
 func (s *Server) DeliverScheduled(ctx context.Context, res cron.Result) {
-	if res.Report == "" || res.Job.SessionID == "" || s.Agent == nil {
+	if strings.HasPrefix(res.Status, "error: ") {
+		s.notify("Jammy job failed", res.Job.Name, "id="+res.SessionID)
 		return
 	}
-	for try := 0; ; try++ {
-		err := s.Agent.PostReport(ctx, res.Job.SessionID, res.Job.Name, res.Report, s.publish)
-		if err == nil {
-			return
-		}
-		if !errors.Is(err, agent.ErrTurnAlreadyRunning) || try >= reportTries {
-			// The report is still in the job's own session.
-			log.Printf("cron %s: post report: %v", res.Job.ID, err)
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(reportRetry):
+	if res.Report == "" || s.Agent == nil {
+		return
+	}
+	target := res.SessionID
+	if res.Job.SessionID != "" {
+		for try := 0; ; try++ {
+			err := s.Agent.PostReport(ctx, res.Job.SessionID, res.Job.Name, res.Report, s.publish)
+			if err == nil {
+				target = res.Job.SessionID
+				break
+			}
+			if !errors.Is(err, agent.ErrTurnAlreadyRunning) || try >= reportTries {
+				// The report is still in the job's own session.
+				log.Printf("cron %s: post report: %v", res.Job.ID, err)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(reportRetry):
+			}
 		}
 	}
-}
-
-func (s *Server) publish(e agent.Event) {
-	if s.Hub != nil {
-		s.Hub.Publish(e)
-	}
+	s.notify("Jammy has a report", res.Job.Name, "id="+target)
 }

@@ -445,6 +445,11 @@ const NothingToReport = "NOTHING_TO_REPORT"
 
 const scheduledNote = "\n\n(This is a scheduled run. Your final reply is sent to the user as a report. If there is nothing new or worth telling them, reply with exactly " + NothingToReport + ".)"
 
+// approvalTTL bounds how long an unattended run waits in the approval inbox.
+const approvalTTL = 24 * time.Hour
+
+type unattendedKey struct{}
+
 type previousReportKey struct{}
 
 // WithPreviousReport makes a scheduled run's last report available through the
@@ -459,10 +464,11 @@ func previousReportFrom(ctx context.Context) string {
 	return report
 }
 
-// RunScheduled runs a scheduled job. Like RunHeadless it cannot ask for
-// approval, so calls that need it are denied.
-func (a *Agent) RunScheduled(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
-	return a.RunHeadless(ctx, sessionID, prompt+scheduledNote, maxSteps, emit)
+// RunUnattended runs a scheduled job. Unlike RunHeadless, a call that needs
+// approval pauses the run until the user answers it from the inbox.
+func (a *Agent) RunUnattended(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(Event)) error {
+	ctx = context.WithValue(ctx, unattendedKey{}, true)
+	return a.run(ctx, runOptions{sessionID: sessionID, prompt: prompt + scheduledNote, maxSteps: maxSteps}, emit)
 }
 
 // PostReport adds a scheduled job's report to the chat it was scheduled from.
@@ -508,14 +514,32 @@ func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCa
 	}
 	approvalID := a.Approvals.Register(tc.ID)
 	emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: approvalPreview(tc), Reason: reason})
-	approved, err := a.Approvals.Wait(ctx, approvalID)
+	waitCtx := ctx
+	unattended, _ := ctx.Value(unattendedKey{}).(bool)
+	if unattended {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, approvalTTL)
+		defer cancel()
+	}
+	approved, err := a.Approvals.Wait(waitCtx, approvalID)
+	emit(Event{Type: "approval_resolved", SessionID: sessionID, ToolCallID: approvalID, Text: resolution(approved, err)})
 	if err != nil {
+		if unattended && ctx.Err() == nil {
+			return "Denied: the approval request expired", false, nil
+		}
 		return "", false, err
 	}
 	if !approved {
 		return withSuggestion("Denied by user", suggestion), false, nil
 	}
 	return "", true, nil
+}
+
+func resolution(approved bool, err error) string {
+	if err == nil && approved {
+		return "approved"
+	}
+	return "denied"
 }
 
 func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Session, history []schemas.ChatMessage, tc llm.ToolCall, emit func(Event)) (string, bool, error) {

@@ -11,11 +11,12 @@ type DockProps = {
   toggleHistory: () => void;
   newChat: () => void;
   blocked: number;
+  approvals: number;
   dark: boolean;
   toggleDark: () => void;
 };
 
-export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, dark, toggleDark }: DockProps) {
+export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, approvals, dark, toggleDark }: DockProps) {
   const item = (id: string, icon: IconName, tip: string, target: Page) => (
     <button
       id={id}
@@ -29,6 +30,7 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
       <Icon name={icon} size={20} />
       <span className="tip">{tip}</span>
       {target === "network" && blocked > 0 && <span className="dock-badge">{blocked}</span>}
+      {target === "crons" && approvals > 0 && <span className="dock-badge">{approvals}</span>}
     </button>
   );
 

@@ -5,6 +5,7 @@ import {
   deleteSession,
   listApps,
   listAudit,
+  listApprovals,
   listCrons,
   listMessages,
   listSessions,
@@ -12,6 +13,7 @@ import {
   logoutAll as apiLogoutAll,
   me,
   type AppJSON,
+  type ApprovalJSON,
   type AuditEntry,
   type ChatItem,
   type CronJSON,
@@ -128,7 +130,9 @@ export function App() {
   const [crons, setCrons] = useState<CronJSON[]>([]);
   const [apps, setApps] = useState<AppJSON[]>([]);
   const [appId, setAppId] = useState("");
-  const [page, setPage] = useState<Page>("chat");
+  // A "needs approval" notification links to #approvals.
+  const [page, setPage] = useState<Page>(() => (window.location.hash === "#approvals" ? "crons" : "chat"));
+  const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
@@ -149,6 +153,10 @@ export function App() {
 
   const refreshApps = useCallback(() => {
     listApps().then(setApps, () => {});
+  }, []);
+
+  const refreshApprovals = useCallback(() => {
+    listApprovals().then(setApprovals, () => {});
   }, []);
 
   const refreshSessions = useCallback(() => {
@@ -189,6 +197,7 @@ export function App() {
       setCrons([]);
       setApps([]);
       setAppId("");
+      setApprovals([]);
       setSessionId("");
       setPage("chat");
       setChats({});
@@ -277,6 +286,8 @@ export function App() {
         refreshCrons();
         refreshSessions();
         refreshApps();
+      } else if (event.type === "approvals_changed") {
+        refreshApprovals();
       } else if (event.type === "egress_blocked") {
         refreshAudit();
       }
@@ -289,7 +300,12 @@ export function App() {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals]);
+
+  // Also covers requests made while this device was disconnected.
+  useEffect(() => {
+    if (authed && connected) refreshApprovals();
+  }, [authed, connected, refreshApprovals]);
 
   useEffect(() => {
     if (!sessionId || sessionIdFromHash() === sessionId) return;
@@ -298,6 +314,10 @@ export function App() {
 
   useEffect(() => {
     const onHashChange = () => {
+      if (window.location.hash === "#approvals") {
+        setPage("crons");
+        return;
+      }
       const id = sessionIdFromHash();
       if (!id || !state.sessions.some((s) => s.id === id)) return;
       setActionError("");
@@ -476,6 +496,7 @@ export function App() {
           toggleHistory={() => setHistoryOpen((v) => !v)}
           newChat={() => void newChat()}
           blocked={blockedCount(audit)}
+          approvals={approvals.length}
           dark={theme.dark}
           toggleDark={theme.toggleDark}
         />
@@ -515,7 +536,7 @@ export function App() {
           {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
-          {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} />}
+          {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} approvals={approvals} refreshApprovals={refreshApprovals} />}
           {page === "settings" && (
             <Settings
               flavour={theme.flavour}

@@ -60,7 +60,8 @@ func TestAppTools(t *testing.T) {
 	}
 }
 
-// A refresh run is headless: it must be able to publish, but not to schedule.
+// A refresh run is unattended: it must publish without waiting for approval,
+// while scheduling still asks.
 func TestAppToolPolicies(t *testing.T) {
 	rc := &config.RuntimeConfig{}
 	for name, want := range map[string]string{"app_list": "auto", "app_read": "auto", "app_save": "auto", "schedule_create": "ask"} {

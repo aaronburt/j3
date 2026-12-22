@@ -209,6 +209,7 @@ CREATE TABLE settings (
 **Approval gate** (`auto` | `ask` | `deny`, per tool, stored in settings):
 - `auto`: workspace tools, `memory_read`, `skill_load`, `session_search`, `web_search`, `web_fetch` of a URL returned by `web_search` in the same session.
 - `ask`: `web_fetch` of any other URL (the card shows the full URL).
+- Scheduled runs pause on `ask` and wait in the approval inbox (below); chat approvals stay in the chat.
 - **`ask`: `memory_append`, `memory_replace`, `skill_save`, write-capable MCP tools.** Memory/skill text is injected into every future prompt, so a prompt-injected write must not persist silently. The approval card shows the exact text to be written.
 - `smart`: deterministic safety rules first, then an LLM classifier judges whether the call matches the user request (unsure → `ask`). The classifier uses the optional `classifier_model` setting (`provider/model`, set in Settings → Tool approvals); when empty it falls back to the session's chat model. A separate small model from another provider avoids sharing the chat model's blind spots and saves cost. The optional `classifier_reasoning` setting (`auto`, `off`, `low`, `medium`, `high`) sets the classifier's reasoning level for approval checks and `/goal` extensions; bifrost maps it per provider (`off` sends effort `none`), and it is ignored for models whose metadata does not report reasoning support.
 - Blocked loop waits on a per-call channel (with `ctx.Done()`), emits `approval_required`, and resumes or injects "Denied by user".
@@ -225,7 +226,9 @@ CREATE TABLE settings (
 
 `/api/apps/{id}/page` is served with the same sandbox CSP as HTML uploads. The one thing a page can do beyond rendering is keep its own data: core puts `window.jammy = {state, save(value)}` ahead of the page's scripts, `save` posts a message to the parent, and the UI accepts it only from that app's frame and stores it (JSON, ≤64 KB) with `PUT /api/apps/{id}/state`. State is kept apart from the page, so a refresh does not erase it. The SPA sends `frame-src 'self'`, so a sandboxed page or attachment cannot navigate itself to another site with data in the URL.
 
-**Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunHeadless` with the job's `max_steps`; `ask`-gated tools are auto-denied (never hang); record status; broadcast `cron_completed`.
+**Approval inbox and notifications:** scheduled runs are live turns, so open chats stream them and Stop cancels them. Their pending approvals are listed by `GET /api/approvals` and answered by `POST /api/approvals/{id}`; they are held in memory, so a restart cancels the run. Subagents stay headless and are denied. The optional notification target is an ntfy topic (URL and write-only token, in the encrypted runtime config). Core posts to it on approval requests, reports and failures, naming only the job and tool, never arguments or report text. The URL is user-set, so private addresses are allowed; redirects are not followed.
+
+**Cron:** load enabled jobs into `robfig/cron/v3`; on tick create a `[cron] <name>` session and `RunUnattended` with the job's `max_steps`; an `ask`-gated call waits in the approval inbox for up to 24 h (waiting does not count against the run's time limit), then is denied; record status; broadcast `cron_completed`.
 
 ### 7. Server & UI (`internal/server/`, `ui/`)
 - **Network guard:** reject requests to `:8080` whose `RemoteAddr` is in `JAMMY_INTERNAL_CIDR` (`172.30.0.0/24`) with 403, so the workspace can't reach the UI/API.
@@ -364,7 +367,7 @@ go test -race -v ./internal/agent/... ./internal/cron/...
 # 2. Skills: with 2 skills in /data/skills/, the prompt holds only index lines until skill_load runs.
 # 3. FTS5: session_search from Session B finds a distinctive phrase from Session A.
 # 4. PTY: `export JAMMY_TEST=42` then `echo $JAMMY_TEST` on /pty/test returns 42.
-# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool is denied, not hung.
+# 5. Cron: a 1-minute job completes within max_steps with last_status='ok'; an ask-gated tool waits in the inbox and runs only after Approve.
 ```
 
 **Phase 3B**
@@ -376,7 +379,7 @@ docker compose up -d --build
 # 3. Browser isolation: docker exec jammy-browser cannot reach 172.30.0.2 or jammy-core:8080; a page that fetches http://169.254.169.254/ or http://127.0.0.1/ gets a proxy 403; egress_audit shows the browser-tagged requests.
 # 4. Injection: a page containing "ignore previous instructions" does not change agent behaviour.
 # 4b. A page serving a Cloudflare-style challenge returns the "blocked by bot protection" result, not challenge text.
-# 5. Cron: web_fetch of a non-search URL is denied, not hung.
+# 5. Cron: web_fetch of a non-search URL waits in the inbox; Deny is honoured.
 docker inspect jammy-browser --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'   # only jammy_browser
 ```
 

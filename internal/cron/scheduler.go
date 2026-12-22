@@ -28,6 +28,8 @@ func ValidSchedule(schedule string) error {
 
 var errSchedulerNotRunning = errors.New("cron scheduler is not running")
 
+// Runner runs one job. A call that needs approval blocks until the user
+// answers, emitting approval_required and then approval_resolved.
 type Runner interface {
 	RunScheduled(ctx context.Context, sessionID, prompt string, maxSteps int, emit func(agent.Event)) error
 }
@@ -350,14 +352,23 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
-	runCtx, cancel := context.WithTimeout(agent.WithPreviousReport(ctx, job.LastReport), timeout)
-	defer cancel()
+	runCtx, cancel := context.WithCancelCause(agent.WithPreviousReport(ctx, job.LastReport))
+	defer cancel(nil)
+	clock := newRunClock(timeout, func() { cancel(context.DeadlineExceeded) })
+	defer clock.stop()
 	var (
 		denied   atomic.Int64
 		errMu    sync.Mutex
 		runError string
 	)
 	err := s.runner.RunScheduled(runCtx, sessionID, job.Prompt, job.MaxSteps, func(e agent.Event) {
+		switch e.Type {
+		case "approval_required":
+			// Time spent waiting for the user does not count.
+			clock.pause()
+		case "approval_resolved":
+			clock.resume()
+		}
 		if isDenied(e) {
 			denied.Add(1)
 		}
@@ -369,6 +380,9 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 			errMu.Unlock()
 		}
 	})
+	if err != nil && errors.Is(context.Cause(runCtx), context.DeadlineExceeded) {
+		err = context.DeadlineExceeded
+	}
 	if err != nil {
 		return errorStatus(err), sessionID
 	}
@@ -384,6 +398,40 @@ func (s *Scheduler) execute(ctx context.Context, job store.CronJob) (string, str
 	return "ok", sessionID
 }
 
+// runClock limits how long a run may spend working.
+type runClock struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	left    time.Duration
+	started time.Time
+	paused  bool
+}
+
+func newRunClock(limit time.Duration, expire func()) *runClock {
+	return &runClock{timer: time.AfterFunc(limit, expire), left: limit, started: time.Now()}
+}
+
+func (c *runClock) pause() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.paused && c.timer.Stop() {
+		c.paused = true
+		c.left -= time.Since(c.started)
+	}
+}
+
+func (c *runClock) resume() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.paused {
+		c.paused = false
+		c.started = time.Now()
+		c.timer.Reset(c.left)
+	}
+}
+
+func (c *runClock) stop() { c.timer.Stop() }
+
 func isDenied(e agent.Event) bool {
 	if e.Type != "tool_output" {
 		return false
@@ -392,7 +440,7 @@ func isDenied(e agent.Event) bool {
 		return true
 	}
 	switch e.Text {
-	case "Denied by policy", "Denied by user", "Denied: approval is not available in headless runs", "Denied: approval is not available":
+	case "Denied by policy", "Denied by user", "Denied: approval is not available in headless runs", "Denied: approval is not available", "Denied: the approval request expired":
 		return true
 	}
 	return false

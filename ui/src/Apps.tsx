@@ -215,7 +215,7 @@ function ScheduleForm({ app, onDone }: { app: AppJSON; onDone: () => void }) {
             <IconButton type="submit" icon="save" label="Save schedule" tone="primary" disabled={saving} />
           </div>
         </div>
-        <div className="text-xs text-muted">Refreshes run unattended on the server's clock. Tools set to ask are denied.</div>
+        <div className="text-xs text-muted">Refreshes run unattended on the server's clock. Tools set to ask wait for your approval.</div>
         {error && <div className="text-sm font-semibold text-err">{error}</div>}
       </form>
     </Card>
