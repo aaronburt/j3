@@ -18,6 +18,8 @@ OUT=${OUT:-android-e2e-out}
 HERE=$(cd "$(dirname "$0")" && pwd)
 DUMP="$OUT/ui.xml"
 mkdir -p "$OUT/dumps"
+# Outside OUT, which is uploaded: it holds a session.
+COOKIES=$(mktemp)
 step=0
 
 log() { printf '== %s\n' "$*"; }
@@ -103,11 +105,11 @@ launch() {
 
 # api METHOD PATH [curl args...]: a signed-in request from this machine.
 api() {
-	curl -fsS -b "$OUT/cookies" -X "$1" "$HOST_URL/$2" "${@:3}"
+	curl -fsS -b "$COOKIES" -X "$1" "$HOST_URL/$2" "${@:3}"
 }
 
 log "pin a probe page on the server"
-curl -fsS -c "$OUT/cookies" -o /dev/null "$HOST_URL/api/auth/login" --data "{\"token\":\"$TOKEN\"}" || fail "could not sign in to the server"
+curl -fsS -c "$COOKIES" -o /dev/null "$HOST_URL/api/auth/login" --data "{\"token\":\"$TOKEN\"}" || fail "could not sign in to the server"
 upload=$(api POST api/uploads -F "file=@$HERE/probe.html;type=text/html" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
 app_id=$(api POST api/apps --data "{\"name\":\"Probe\",\"path\":\"$upload\"}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 [ -n "$app_id" ] || fail "could not pin the probe page"
