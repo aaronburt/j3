@@ -744,6 +744,22 @@ func TestConcurrentReloadAndStopNoLeak(t *testing.T) {
 	}
 }
 
+func TestRunClockPauses(t *testing.T) {
+	var expired atomic.Bool
+	c := newRunClock(80*time.Millisecond, func() { expired.Store(true) })
+	defer c.stop()
+	c.pause()
+	time.Sleep(160 * time.Millisecond)
+	if expired.Load() {
+		t.Fatal("expired while waiting for the user")
+	}
+	c.resume()
+	time.Sleep(200 * time.Millisecond)
+	if !expired.Load() {
+		t.Fatal("did not expire after resuming")
+	}
+}
+
 func TestRunJobDeliversReport(t *testing.T) {
 	ctx := context.Background()
 	for reply, want := range map[string]string{"fare dropped": "fare dropped", "NOTHING_TO_REPORT.": ""} {

@@ -30,6 +30,8 @@ export type ServerEvent =
   | (EventFields & { type: "messages_deleted" })
   | (EventFields & { type: "egress_blocked" })
   | (EventFields & { type: "approval_required" })
+  | (EventFields & { type: "approval_resolved" })
+  | (EventFields & { type: "approvals_changed" })
   | (EventFields & { type: "cron_completed" })
   | (EventFields & { type: "pty_output" })
   | (EventFields & { type: "pty_exit" });
@@ -61,6 +63,8 @@ const eventTypes = new Set<string>([
   "session_updated",
   "egress_blocked",
   "approval_required",
+  "approval_resolved",
+  "approvals_changed",
   "cron_completed",
   "pty_output",
   "pty_exit",

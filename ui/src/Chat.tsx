@@ -390,6 +390,12 @@ export function Chat({
           setItems(sessionId, (xs) => [...xs, approval]);
           break;
         }
+        case "approval_resolved": {
+          const state = event.text === "approved" ? "approved" : "denied";
+          const id = event.tool_call_id ?? "";
+          setItems(sessionId, (xs) => xs.map((x) => (x.type === "approval" && x.toolCallId === id && x.state === "pending" ? { ...x, state } : x)));
+          break;
+        }
         case "cost_update": {
           setLiveTotals((t) => ({
             tokensIn: t.tokensIn + (event.tokens_in ?? 0),

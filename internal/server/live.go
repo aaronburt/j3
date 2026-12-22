@@ -73,7 +73,7 @@ func (r *liveRegistry) observe(e agent.Event) {
 		t.partial = t.partial[:0]
 	case "approval_required":
 		t.approvals[e.ToolCallID] = e
-	case "tool_output", "tool_end":
+	case "approval_resolved", "tool_output", "tool_end":
 		delete(t.approvals, e.ToolCallID)
 	}
 }

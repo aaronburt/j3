@@ -286,7 +286,7 @@ func main() {
 			srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
 		}
 	}
-	scheduler := cron.New(db, srv.Agent, runtimeCfg, srv.Hub.Publish)
+	scheduler := cron.New(db, srv, runtimeCfg, srv.Hub.Publish)
 	scheduler.Deliver = srv.DeliverScheduled
 	srv.Cron = scheduler
 	ag.Scheduler = scheduler
