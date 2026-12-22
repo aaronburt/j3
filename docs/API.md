@@ -1,0 +1,103 @@
+# Jammy API
+
+The web UI and the Android app are both clients of this API. It is served by
+`jammy-core` on the same address as the UI. Bodies are JSON unless noted, and
+errors are `{"error": "..."}`.
+
+## Signing in
+
+| Request | Effect |
+| --- | --- |
+| `POST /api/auth/login` `{"token": "<JAMMY_ACCESS_TOKEN>"}` | Sets the `jammy_session` cookie (30 days). |
+| `POST /api/auth/refresh` | Reissues a valid cookie for another 30 days. Cookie only. |
+| `GET /api/auth/me` | 204 when signed in, 401 otherwise. |
+| `POST /api/auth/logout` | Clears this client's cookie. |
+| `POST /api/auth/logout-all` | Ends every session cookie. |
+
+Every other request, including `/ws`, needs the cookie or
+`Authorization: Bearer <JAMMY_ACCESS_TOKEN>`. An app should sign in once, keep
+the cookie and refresh it on start, so that it never stores the access token and
+"log out everywhere" can end it. Ten failed attempts from one address within
+five minutes return 429 with `Retry-After`.
+
+## Chats
+
+| Request | Returns |
+| --- | --- |
+| `GET /api/sessions` | `[{id, title, provider, model, parent_id?, tokens_in, tokens_out, cost_usd, updated_at}]` |
+| `POST /api/sessions` | A new chat. Optional `{title, provider, model}`. |
+| `PATCH /api/sessions/{id}` | Change `title`, `provider` or `model`. |
+| `DELETE /api/sessions/{id}` | Deletes the chat and stops its turn. |
+| `GET /api/sessions/{id}/messages` | `[{id, role, text, payload, tool_call_id?, tokens_in, tokens_out, cost_usd, created_at}]` |
+| `DELETE /api/sessions/{id}/messages/{mid}` | Deletes a message. |
+| `GET /api/search?q=` | `[{message_id, session_id, snippet}]` |
+
+`role` is `user`, `assistant` or `tool`. An assistant message's
+`payload.tool_calls[]` holds `{id, function: {name, arguments}}`; the matching
+`tool` message has that id in `tool_call_id`. A user message may carry
+`payload.attachments[]` of `{name, path, content_type}`.
+
+## Files
+
+`POST /api/uploads` takes `multipart/form-data` with a `file` field (10 MB at
+most) and returns `{name, path, size, content_type}`. Send that object in
+`prompt_send`'s `attachments`. `GET /api/uploads/{name}` reads one back, where
+`name` is the last part of `path`.
+
+## Live turns: `GET /ws`
+
+A WebSocket carrying JSON text messages. A browser's `Origin` must match the
+server; a native client sends none. A turn belongs to the server, not the
+socket: closing the socket leaves it running, for up to 24 hours. After
+(re)connecting, load a chat's messages and then send `session_watch` to rejoin
+whatever is still running there.
+
+Client to server:
+
+| `type` | Fields |
+| --- | --- |
+| `prompt_send` | `session_id`, `prompt`, `goal?`, `attachments?`. Sent while a turn runs, it steers that turn. |
+| `turn_cancel` | `session_id` |
+| `session_watch` | `session_id`. Replays the running turn's partial text and pending approvals; sends nothing when idle. |
+| `approval_reply` | `tool_call_id`, `approve` |
+| `pty_attach`, `pty_input`, `pty_resize`, `pty_detach` | `id`, plus `data` or `cols` and `rows` |
+
+Server to client. Events for all chats arrive on every socket, so filter by
+`session_id`. Ignore types you do not know.
+
+| `type` | Meaning and fields |
+| --- | --- |
+| `turn_started`, `turn_done` | `turn_done` has `text: "cancelled"` after a stop. |
+| `user_message` | A prompt was accepted (`text`). |
+| `token_delta` | The next piece of the reply (`text`). |
+| `tool_start`, `tool_output`, `tool_end` | `tool_call_id`, `name`, `arguments`, `text`. |
+| `approval_required` | `tool_call_id`, `name`, `text` (preview), `reason?`. |
+| `approval_resolved` | `tool_call_id`, `text` is `approved` or `denied`. |
+| `approvals_changed` | Reload `GET /api/approvals`. |
+| `cost_update` | `tokens_in`, `tokens_out`, `cost_usd`. |
+| `steer_applied`, `goal_extended` | The turn took a new message, or got more steps. |
+| `session_updated` | Reload the chat list. |
+| `cron_completed`, `egress_blocked` | A job finished; a request was blocked. |
+| `error` | `text`. |
+
+## Approvals inbox
+
+Approvals that no open connection owns: scheduled runs, and chats whose socket
+has closed. `GET /api/approvals` returns
+`[{id, session_id, title, tool, preview, reason?, created_at}]`;
+`POST /api/approvals/{id}` takes `{"approve": true|false}`.
+
+## Scheduled jobs
+
+`GET /api/crons` returns
+`[{id, name, schedule, prompt, provider, model, max_steps, enabled, last_run_at, last_status, last_session_id, once}]`.
+`POST /api/crons`, `PUT /api/crons/{id}` (the whole job), `DELETE /api/crons/{id}`
+and `POST /api/crons/{id}/run` manage them.
+
+## Settings and administration
+
+`/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/memory`,
+`/api/skills`, `/api/egress/*`, `/api/mcp*`, `/api/ssh/*`, `/api/secrets`,
+`/api/notifications`, `/api/status`, `/api/run` and `/api/speech` back the web
+UI's other screens. Their shapes are typed in [`ui/src/api.ts`](../ui/src/api.ts)
+and they are registered in `internal/server/server.go`.

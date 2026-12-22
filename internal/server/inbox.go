@@ -13,8 +13,8 @@ import (
 	"github.com/aaronburt/j3/internal/agent"
 )
 
-// approvalInbox holds the calls scheduled runs are waiting on the user for.
-// Approvals made in a chat stay in the chat: they end with its connection.
+// approvalInbox holds the calls waiting on the user that no open connection
+// owns: those of scheduled runs, and of chat turns whose connection closed.
 type approvalInbox struct {
 	mu    sync.Mutex
 	items []inboxItem
@@ -98,7 +98,7 @@ func (s *Server) RunScheduled(ctx context.Context, sessionID, prompt string, max
 		s.live.observe(e)
 		switch e.Type {
 		case "approval_required":
-			s.inbox.add(inboxItem{ID: e.ToolCallID, SessionID: sessionID, Title: title, Tool: e.Name, Preview: e.Text, Reason: e.Reason, CreatedAt: time.Now().UTC()})
+			s.inbox.add(inboxApproval(sessionID, title, e))
 			s.publish(agent.Event{Type: "approvals_changed"})
 			// No arguments: a notification may pass through a public server.
 			s.notify("Jammy needs approval", title+" wants to use "+e.Name, "approvals")

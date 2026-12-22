@@ -228,8 +228,9 @@ CREATE TABLE settings (
 
 ### 7. Server & UI (`internal/server/`, `ui/`)
 - **Network guard:** reject requests to `:8080` whose `RemoteAddr` is in `JAMMY_INTERNAL_CIDR` (`172.30.0.0/24`) with 403, so the workspace can't reach the UI/API.
-- **Auth:** `POST /api/auth/login` (constant-time compare of `JAMMY_ACCESS_TOKEN`) sets a signed `HttpOnly; SameSite=Strict; Path=/` cookie. All other `/api/*` and `/ws` need the cookie or `Authorization: Bearer`.
+- **Auth:** `POST /api/auth/login` (constant-time compare of `JAMMY_ACCESS_TOKEN`) sets a signed `HttpOnly; SameSite=Strict; Path=/` cookie. All other `/api/*` and `/ws` need the cookie or `Authorization: Bearer`. `POST /api/auth/refresh` reissues a valid cookie (cookie only, never bearer) so the Android app stays signed in without storing the access token; "log out everywhere" still ends it. The client API is documented in `docs/API.md`.
 - **WebSocket (`/ws`, `coder/websocket`):** enforce `Origin` matching the request host (never `InsecureSkipVerify`; allow extra origins only via an explicit env list). Mismatch → 403, covered by a test.
+  - A chat turn belongs to the server, not the socket: closing the socket detaches it (up to 24 h) and `session_watch` rejoins it. A detached turn's approvals go to the approval inbox and notify, and a reply that finishes with no client connected notifies too. Deleting the chat cancels it. PTYs stay tied to the socket.
   - Client→server: `prompt_send`, `turn_cancel`, `approval_reply`, `pty_attach`, `pty_input`, `pty_resize`.
   - Server→client: `token_delta`, `tool_start`, `tool_output`, `tool_end`, `approval_required`, `cost_update`, `turn_done`, `egress_blocked`, `cron_completed`, `pty_output`, `error`.
 - **REST:** CRUD for sessions, `SOUL.md`/`MEMORY.md`/skills, egress allowlist + audit, provider keys/routing, crons.
