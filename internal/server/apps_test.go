@@ -79,6 +79,15 @@ func TestAppEndpoints(t *testing.T) {
 	}
 }
 
+func TestAppBridgeThemesThePage(t *testing.T) {
+	got := withAppBridge("<!doctype html><style>html{background:red}</style>", "{}")
+	// The page's own style comes after Jammy's defaults, so it wins.
+	base, own := strings.Index(got, appBaseStyle), strings.Index(got, "background:red")
+	if !strings.Contains(got, appThemeScript+"</script>") || base < 0 || own < base {
+		t.Fatal(got)
+	}
+}
+
 func TestAppBridgeWithoutDoctypeOrState(t *testing.T) {
 	got := withAppBridge("<p>x</p>", "")
 	if !strings.HasPrefix(got, "<!DOCTYPE html><script>window.jammy=Object.freeze({state:null,") || !strings.HasSuffix(got, "<p>x</p>") {

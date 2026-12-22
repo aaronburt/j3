@@ -165,7 +165,7 @@ func (s *Store) SetAppState(ctx context.Context, id, state string) error {
 func refreshPrompt(a App, instructions string) string {
 	return fmt.Sprintf("Refresh the pinned mini-app %q (id %s). Call app_read with that id to get its current page and saved data, "+
 		"gather up-to-date information, then publish the new page with app_save using the same id. "+
-		"Keep the layout and anything the user saved. If nothing needs to change, do not save. "+
+		"Keep the layout and anything the user saved, and update any last-updated time on the page. If nothing needs to change, do not save. "+
 		"The user sees the new page under Apps, so only report changes they should be told about.\n\nWhat to keep updated:\n%s",
 		a.Name, a.ID, instructions)
 }

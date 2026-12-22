@@ -27,7 +27,8 @@ import {
 } from "./api";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
-import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, upsertApproval, type ToolItem } from "./messages";
+import { approvalSummary } from "./approvalSummary";
+import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseArguments, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, upsertApproval, type ToolItem } from "./messages";
 import { SecretForm } from "./SecretForm";
 import { protectTokens, snapCaret, splitTokens } from "./secretTokens";
 import type { ToolVisibility } from "./Settings";
@@ -1185,37 +1186,52 @@ function toolRisk(tool: string, diff: string): { label: string; cls: string } {
 }
 
 function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { type: "approval" }>; onDecide: (s: "approved" | "denied") => void }) {
-  const label =
-    item.state === "approved" ? "Approved" : item.state === "denied" ? "Denied" : item.state === "cancelled" ? "Approval cancelled" : "Approval needed";
   const risk = toolRisk(item.tool, item.diff);
+  const summary = approvalSummary(item.tool, item.diff);
+  const high = risk.cls === "risk-high";
+  const [open, setOpen] = useState(summary.open || high || !!item.reason);
+  const pending = item.state === "pending";
   return (
-    <div className="approval-card">
-      <div className="row">
-        <span className="eyebrow">{label}</span>
-        <span className={cx("risk", risk.cls)}>{risk.label}</span>
+    <div className="approval-card compact">
+      <div className="approval-line">
+        <button type="button" className="approval-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <Icon name="chevronRight" size={12} className="chev" />
+          <span>
+            <b>{pending ? `${summary.title}?` : summary.title}</b> <span className="detail">{summary.detail}</span>
+          </span>
+        </button>
+        {high && <span className={cx("risk", risk.cls)}>{risk.label}</span>}
+        {pending && (
+          <div className="approval-actions">
+            <button type="button" className="btn danger" onClick={() => onDecide("denied")}>
+              Deny
+            </button>
+            <button type="button" className="btn primary" title="Approve (Ctrl/⌘+Enter)" onClick={() => onDecide("approved")}>
+              Approve
+            </button>
+          </div>
+        )}
+        {item.state === "approved" && <span className="approval-outcome text-ok">Approved</span>}
+        {item.state === "denied" && <span className="approval-outcome text-err">Denied</span>}
+        {item.state === "cancelled" && <span className="approval-outcome text-muted">Cancelled</span>}
       </div>
-      <h3>{item.tool}</h3>
-      <p>{item.note}</p>
-      {item.reason && (
-        <p className="approval-reason">
-          <b>Classifier:</b> {item.reason}
-        </p>
-      )}
-      <pre>{item.diff}</pre>
-      {item.state === "pending" && (
-        <div className="row">
-          <button type="button" className="btn primary" title="Approve (Ctrl/⌘+Enter)" onClick={() => onDecide("approved")}>
-            Approve
-          </button>
-          <button type="button" className="btn danger" onClick={() => onDecide("denied")}>
-            Deny
-          </button>
-          <span className="eyebrow ml-auto">Ctrl/⌘+Enter to approve</span>
+      {open && (
+        <div className="approval-body">
+          <div className="row">
+            <code>{item.tool}</code>
+            {!high && <span className={cx("risk", risk.cls)}>{risk.label}</span>}
+          </div>
+          <p>{item.note}</p>
+          {item.reason && (
+            <p className="approval-reason">
+              <b>Classifier:</b> {item.reason}
+            </p>
+          )}
+          <pre>{item.diff}</pre>
+          {item.state === "denied" && <p>The agent was told "Denied by user".</p>}
+          {item.state === "cancelled" && <p>This approval is no longer active.</p>}
         </div>
       )}
-      {item.state === "approved" && <div className="font-semibold text-ok">Approved</div>}
-      {item.state === "denied" && <div className="font-semibold text-err">Denied · the agent was told "Denied by user"</div>}
-      {item.state === "cancelled" && <div className="font-semibold text-muted">Cancelled · this approval is no longer active</div>}
     </div>
   );
 }
@@ -1843,7 +1859,19 @@ function terminalOutput(item: ToolItem): string {
   return stripExitMarker(item.body).join("\n");
 }
 
+// The one line shown for a closed call.
+function toolBrief(item: ToolItem): string {
+  let text = item.arg;
+  if (text.startsWith("{")) {
+    const args = parseArguments(text);
+    const named = args && [args.name, args.title, args.path, args.url, args.query].find((v) => typeof v === "string" && v !== "");
+    if (typeof named === "string") text = named;
+  }
+  return text.split("\n")[0];
+}
+
 function ToolCard({ item, running }: { item: ToolItem; running?: boolean }) {
+  const [open, setOpen] = useState(false);
   const { label, copy } = useCopyFeedback();
   const command = toolCommand(item);
   const status = toolStatus(item);
@@ -1853,53 +1881,58 @@ function ToolCard({ item, running }: { item: ToolItem; running?: boolean }) {
   const fetched = item.body[0] ?? "";
   const source = item.body[1] ?? "";
   return (
-    <div className={cx("codeblock tool-term", item.ok === false && "failed")}>
-      <div className="bar">
-        <i />
-        <i />
-        <span className="file">{item.name}</span>
-        {status && <span className={cx("term-status", item.ok === true && "ok", item.ok === false && "failed")}>{status}</span>}
-        <button type="button" title="Copy command and output" aria-label="Copy command and output" onClick={() => void copy(transcript)}>
-          {label}
-        </button>
-      </div>
-      <pre><code>
-        <span className="term-cmd"><span className="term-prompt">$</span> {command}</span>
-        {item.kind === "search" ? (
-          results.length > 0 ? (
-            <>
-              {results.map((result, i) => (
-                <span className="term-result" key={i}>
-                  <span className="term-result-head">
-                    <span className="term-index">{i + 1}.</span> {result.title}
-                  </span>
-                  <span className="term-result-url">{result.url}</span>
-                  <span className="term-result-snippet">{result.snippet}</span>
-                </span>
-              ))}
-              {running && <span className="term-cursor" aria-hidden="true" />}
-            </>
-          ) : running ? (
-            <span className="term-cursor" aria-hidden="true" />
-          ) : (
-            <span className="term-muted">{item.summary || "no results"}</span>
-          )
-        ) : item.kind === "fetch" ? (
-          <>
-            {fetched && <span className="term-note"># extracted text · untrusted content</span>}
-            {fetched && <span className="term-output">{fetched}</span>}
-            {source && <span className="term-source">source: {source}</span>}
-            {running && <span className="term-cursor" aria-hidden="true" />}
-            {!fetched && !running && <span className="term-muted">{item.summary || "(no text)"}</span>}
-          </>
-        ) : (
-          <>
-            {output && <span className="term-output">{output}</span>}
-            {running && <span className="term-cursor" aria-hidden="true" />}
-            {!output && !running && <span className="term-muted">(no output)</span>}
-          </>
-        )}
-      </code></pre>
+    <div>
+      <button type="button" className="tool-row" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon name="chevronRight" size={12} className="chev" />
+        <b>{item.name}</b>
+        <span className="brief">{toolBrief(item)}</span>
+        {running && <span className="ring" aria-hidden="true" />}
+        {item.ok === false && <span className="failed">{status || "failed"}</span>}
+      </button>
+      {open && (
+        <div className="codeblock tool-term">
+          <button type="button" className="term-copy" title="Copy command and output" aria-label="Copy command and output" onClick={() => void copy(transcript)}>
+            {label}
+          </button>
+          <pre><code>
+            <span className="term-cmd"><span className="term-prompt">$</span> {command}</span>
+            {item.kind === "search" ? (
+              results.length > 0 ? (
+                <>
+                  {results.map((result, i) => (
+                    <span className="term-result" key={i}>
+                      <span className="term-result-head">
+                        <span className="term-index">{i + 1}.</span> {result.title}
+                      </span>
+                      <span className="term-result-url">{result.url}</span>
+                      <span className="term-result-snippet">{result.snippet}</span>
+                    </span>
+                  ))}
+                  {running && <span className="term-cursor" aria-hidden="true" />}
+                </>
+              ) : running ? (
+                <span className="term-cursor" aria-hidden="true" />
+              ) : (
+                <span className="term-muted">{item.summary || "no results"}</span>
+              )
+            ) : item.kind === "fetch" ? (
+              <>
+                {fetched && <span className="term-note"># extracted text · untrusted content</span>}
+                {fetched && <span className="term-output">{fetched}</span>}
+                {source && <span className="term-source">source: {source}</span>}
+                {running && <span className="term-cursor" aria-hidden="true" />}
+                {!fetched && !running && <span className="term-muted">{item.summary || "(no text)"}</span>}
+              </>
+            ) : (
+              <>
+                {output && <span className="term-output">{output}</span>}
+                {running && <span className="term-cursor" aria-hidden="true" />}
+                {!output && !running && <span className="term-muted">(no output)</span>}
+              </>
+            )}
+          </code></pre>
+        </div>
+      )}
     </div>
   );
 }

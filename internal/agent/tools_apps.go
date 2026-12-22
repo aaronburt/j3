@@ -35,7 +35,10 @@ func init() {
 		def: def("app_save", "Pin a mini-app (a tracker, planner, dashboard or similar) to the user's sidebar from one self-contained .html workspace file, or replace the page of an existing one. "+
 			"The page runs sandboxed: inline CSS and JS only, data: images, no network, no localStorage and no form submission (use buttons with click handlers). "+
 			"To keep what the user enters, read window.jammy.state (null at first) on load and call window.jammy.save(value) with a JSON value of at most 64 KB; saved data survives page updates, so tolerate older shapes. "+
-			"Make it fit a phone screen and support prefers-color-scheme. To keep it updated unattended, call schedule_create with its app_id.", []string{"name", "path"},
+			"Make it fit a phone screen. Jammy paints the background and default text colour, so set no background on html or body and do not rely on prefers-color-scheme; "+
+			"for other colours use var(--jammy-surface), var(--jammy-fg), var(--jammy-muted), var(--jammy-line), var(--jammy-accent) and var(--jammy-accent-2). "+
+			"The page is a snapshot and cannot fetch anything. If what it shows goes out of date (weather, prices, scores), also call schedule_create with its app_id: "+
+			"that job reads the page, edits it and saves it under the same id. Show on such a page when it was last updated.", []string{"name", "path"},
 			schemas.KV("name", str("Short app name shown in the sidebar, up to 60 characters")),
 			schemas.KV("path", str("Workspace path of the .html file")),
 			schemas.KV("id", str("Id of the app to update; omit for a new app (an app with the same name is updated)"))),
