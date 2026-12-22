@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ApiError,
   getContextInfo,
@@ -56,6 +56,15 @@ type Totals = { tokensIn: number; tokensOut: number; cost: number };
 type IntroCopy = { title: string; highlight?: string };
 
 const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
+const noModels: ProviderModelJSON[] = [];
+
+// The greeting follows the time of day, so a chat left open has to notice the hour change.
+function subscribeClock(onTick: () => void): () => void {
+  const timer = window.setInterval(onTick, 60_000);
+  return () => window.clearInterval(timer);
+}
+
+const currentHour = () => new Date().getHours();
 
 function approvalNote(tool: string): string {
   if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
@@ -140,7 +149,7 @@ export function Chat({
   const [pickModel, setPickModel] = useState("");
   const [pickError, setPickError] = useState("");
   const [picking, setPicking] = useState(false);
-  const [liveModels, setLiveModels] = useState<ProviderModelJSON[]>([]);
+  const [fetchedModels, setFetchedModels] = useState<{ provider: string; models: ProviderModelJSON[] } | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
   const [attachments, setAttachments] = useState<UploadJSON[]>([]);
@@ -167,11 +176,37 @@ export function Chat({
   const activeContext = contextInfo && contextInfo.key === contextKey ? contextInfo : null;
   const context = activeContext && activeContext.limit > 0 ? Math.min(100, Math.round((lastTokensIn / activeContext.limit) * 100)) : 0;
 
+  // State that belongs to one chat, one connection or one load of the history is
+  // reset while rendering, so the old values are never painted against the new.
+  const [seenSession, setSeenSession] = useState(sessionId);
+  if (seenSession !== sessionId) {
+    setSeenSession(sessionId);
+    setPickerOpen(false);
+    setPickError("");
+    setAttachments([]);
+    setUploadError("");
+    setUploading(0);
+  }
+  const [seenConnected, setSeenConnected] = useState(connected);
+  if (seenConnected !== connected) {
+    setSeenConnected(connected);
+    setRunning(false);
+    if (connected) setReloadKey((k) => k + 1);
+  }
+  const historyKey = `${sessionId}\x00${reloadKey}`;
+  const [seenHistory, setSeenHistory] = useState(historyKey);
+  if (seenHistory !== historyKey) {
+    setSeenHistory(historyKey);
+    setRunning(false);
+    setError("");
+    setHistoryTotals(noTotals);
+    setLiveTotals(noTotals);
+    setLastTokensIn(0);
+    setLoadedSession("");
+  }
+
   useEffect(() => {
-    if (!contextProvider || !contextModel) {
-      setContextInfo(null);
-      return;
-    }
+    if (!contextProvider || !contextModel) return;
     let cancel = false;
     const key = `${contextProvider}\x00${contextModel}`;
     getContextInfo(contextProvider, contextModel).then(
@@ -200,16 +235,7 @@ export function Chat({
   }, [sessionId]);
 
   useEffect(() => {
-    setLiveModels([]);
-  }, [session?.provider]);
-
-  useEffect(() => {
     sessionRef.current = sessionId;
-    setPickerOpen(false);
-    setPickError("");
-    setAttachments([]);
-    setUploadError("");
-    setUploading(0);
   }, [sessionId]);
 
   useEffect(() => {
@@ -260,22 +286,13 @@ export function Chat({
   useEffect(() => {
     const previous = wasConnected.current;
     wasConnected.current = connected;
-    if (previous === connected) return;
-    setRunning(false);
-    if (!connected) return;
+    if (previous === connected || !connected) return;
     historyOf.current = "";
     reconnected.current = true;
-    setReloadKey((k) => k + 1);
   }, [connected]);
 
   useEffect(() => {
     toolItems.current.clear();
-    setRunning(false);
-    setError("");
-    setHistoryTotals(noTotals);
-    setLiveTotals(noTotals);
-    setLastTokensIn(0);
-    setLoadedSession("");
     historyOf.current = "";
     if (!sessionId) return;
     let cancel = false;
@@ -566,20 +583,18 @@ export function Chat({
   };
 
   const pendingApproval = items.find((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
-  const decideRef = useRef(decide);
-  decideRef.current = decide;
-  const pendingApprovalRef = useRef(pendingApproval);
-  pendingApprovalRef.current = pendingApproval;
   const hasPendingApproval = Boolean(pendingApproval);
+  const approveOnShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (!pendingApproval) return;
+    e.preventDefault();
+    decide(pendingApproval, "approved");
+  });
 
   useEffect(() => {
     if (!hasPendingApproval) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key !== "Enter" || e.isComposing) return;
-      const pending = pendingApprovalRef.current;
-      if (!pending) return;
-      e.preventDefault();
-      decideRef.current(pending, "approved");
+      approveOnShortcut(e);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
@@ -591,7 +606,7 @@ export function Chat({
     listProviderModels(provider, refresh).then(
       (list) => {
         if (sessionRef.current !== sessionId) return;
-        setLiveModels(list);
+        setFetchedModels({ provider, models: list });
       },
       () => {},
     ).finally(() => setModelsLoading(false));
@@ -631,6 +646,7 @@ export function Chat({
   };
 
   const selectedProvider = settings?.providers.find((p) => p.name === session?.provider);
+  const liveModels = fetchedModels && fetchedModels.provider === session?.provider ? fetchedModels.models : noModels;
   const modelMeta = new Map(liveModels.map((m) => [m.id, m]));
   const modelOptions = Array.from(
     new Set([...(selectedProvider?.models ?? []), ...liveModels.map((m) => m.id), ...(session?.model ? [session.model] : [])]),
@@ -642,7 +658,7 @@ export function Chat({
         return id.toLowerCase().includes(q) || name.includes(q);
       })
     : modelOptions;
-  const hour = new Date().getHours();
+  const hour = useSyncExternalStore(subscribeClock, currentHour);
   const greeting =
     hour >= 23 || hour < 5
       ? { head: "Night shift, ", accent: "Jammy", tail: " reporting." }
@@ -1218,29 +1234,23 @@ function ToolGroup({
   const pending = items.some((x) => x.type === "approval" && x.state === "pending");
   const [open, setOpen] = useState(visibility === "always" || active || pending);
   const [elapsed, setElapsed] = useState<number | null>(null);
-  const started = useRef(active ? performance.now() : 0);
-  const toggled = useRef(false);
+  const [toggled, setToggled] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  // Times each run of the group; the duration is recorded when it ends.
   useEffect(() => {
-    if (active) {
-      started.current = performance.now();
-      setElapsed(null);
-      setOpen(true);
-      return;
-    }
-    if (started.current > 0) {
-      const ms = performance.now() - started.current;
-      started.current = 0;
-      setElapsed(ms);
-      if (visibility === "auto" && !toggled.current) setOpen(false);
-    }
-  }, [active, visibility]);
-  useEffect(() => {
-    if (pending) setOpen(true);
-  }, [pending]);
-  useEffect(() => {
-    if (visibility === "always") setOpen(true);
-  }, [visibility]);
+    if (!active) return;
+    const started = performance.now();
+    return () => setElapsed(performance.now() - started);
+  }, [active]);
+  const [seen, setSeen] = useState({ active, pending, visibility });
+  if (seen.active !== active || seen.pending !== pending || seen.visibility !== visibility) {
+    setSeen({ active, pending, visibility });
+    const started = active && (!seen.active || seen.visibility !== visibility);
+    const asked = pending && !seen.pending;
+    const pinned = visibility === "always" && seen.visibility !== "always";
+    if (started || asked || pinned) setOpen(true);
+    else if (seen.active && !active && visibility === "auto" && !toggled) setOpen(false);
+  }
   const toolItems = items.filter((x): x is Extract<ChatItem, { type: "tool" }> => x.type === "tool");
   const names = Array.from(new Set(toolItems.map((x) => x.name)));
   const what = names.length === 0 ? "" : names.length <= 2 ? names.join(", ") : `${toolItems.length} ${toolItems.length === 1 ? "tool" : "tools"}`;
@@ -1256,7 +1266,7 @@ function ToolGroup({
         title={names.length > 2 ? names.join(", ") : undefined}
         onClick={() => {
           const next = !open;
-          toggled.current = true;
+          setToggled(true);
           setOpen(next);
           if (next) window.requestAnimationFrame(() => buttonRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
         }}
@@ -1264,7 +1274,7 @@ function ToolGroup({
         <Icon name="chevronRight" size={14} className="chev" />
         {active && !pending && <span className="ring" aria-hidden="true" />}
         <span className="sum">{label}</span>
-        {elapsed !== null && <span className="dur">{elapsed < 100 ? "<0.1s" : `${(elapsed / 1000).toFixed(1)}s`}</span>}
+        {!active && elapsed !== null && <span className="dur">{elapsed < 100 ? "<0.1s" : `${(elapsed / 1000).toFixed(1)}s`}</span>}
       </button>
       <div className="calls">
         {items.map((item, idx) => {
@@ -1525,6 +1535,13 @@ function DeleteButton({ onConfirm }: { onConfirm: () => void }) {
   );
 }
 
+function preparePlayer(current: HTMLAudioElement | null, onEnded: () => void, onError: () => void): HTMLAudioElement {
+  const audio = current ?? new Audio();
+  audio.onended = onEnded;
+  audio.onerror = onError;
+  return audio;
+}
+
 function SpeakButton({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
   const [error, setError] = useState("");
@@ -1562,13 +1579,16 @@ function SpeakButton({ text }: { text: string }) {
     setError("");
     try {
       let url = cachedTextRef.current === text ? urlRef.current : null;
-      const audio = audioRef.current ?? new Audio();
+      // Reset on every play: a streamed reply swaps in its own onended below.
+      const audio = preparePlayer(
+        audioRef.current,
+        () => setState("idle"),
+        () => {
+          setState("idle");
+          setError("Playback failed");
+        },
+      );
       audioRef.current = audio;
-      audio.onended = () => setState("idle");
-      audio.onerror = () => {
-        setState("idle");
-        setError("Playback failed");
-      };
       if (url) {
         audio.src = url;
         await audio.play();

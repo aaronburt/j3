@@ -105,10 +105,15 @@ export class Socket {
   private statusHandlers = new Set<(status: SocketStatus) => void>();
   private retry: number | undefined;
   private attempts = 0;
-  private closed = false;
+  private closed = true;
   private current: SocketStatus = "closed";
 
-  constructor() {
+  // Connects. May be called again after close().
+  open(): void {
+    if (!this.closed) return;
+    this.closed = false;
+    this.attempts = 0;
+    this.current = "closed";
     this.connect();
   }
 

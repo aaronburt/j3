@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity } from "./Activity";
 import {
   ApiError,
@@ -136,9 +136,11 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
   const [terminal, setTerminal] = useState(false);
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
-  const [socket, setSocket] = useState<Socket | null>(null);
+  // Built while rendering, connected by the effect below.
+  const socket = useMemo(() => (authed ? new Socket() : null), [authed]);
+  const [openSocket, setOpenSocket] = useState<Socket | null>(null);
+  const connected = socket !== null && openSocket === socket;
   const [actionError, setActionError] = useState("");
-  const [connected, setConnected] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const freshChatBusy = useRef(false);
 
@@ -249,28 +251,19 @@ export function App() {
   }, [authed]);
 
   useEffect(() => {
-    if (!authed) return;
-    const sock = new Socket();
-    setSocket(sock);
-    return () => {
-      sock.close();
-      setSocket(null);
-    };
-  }, [authed]);
+    if (!socket) return;
+    socket.open();
+    return () => socket.close();
+  }, [socket]);
 
   useEffect(() => {
-    if (!socket) {
-      setConnected(false);
-      return;
-    }
-    const apply = (open: boolean) => {
-      setConnected(open);
+    if (!socket) return;
+    return socket.onStatus((status) => {
+      setOpenSocket(status === "open" ? socket : null);
       // Turns outlive the connection, so their approvals stay on screen while
       // offline and are replayed once the chat is watched again.
-      if (open) setChats((all) => dropPendingChats(all));
-    };
-    apply(socket.status === "open");
-    return socket.onStatus((status) => apply(status === "open"));
+      if (status === "open") setChats((all) => dropPendingChats(all));
+    });
   }, [socket]);
 
   useEffect(() => {
