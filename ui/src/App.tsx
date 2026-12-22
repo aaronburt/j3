@@ -29,8 +29,10 @@ import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { Crons } from "./Crons";
+import { reportTimeZone } from "./timeZone";
 import { Goals } from "./Goals";
 import { Login } from "./Login";
+import { dropPendingApprovals } from "./messages";
 import { Network, blockedCount } from "./Network";
 import { Settings, type Flavour, type ToolVisibility } from "./Settings";
 import { Dock, HistoryPanel, Topbar } from "./Shell";
@@ -55,23 +57,11 @@ export type AppState = { sessions: SessionRow[] };
 
 const noItems: ChatItem[] = [];
 
-function cancelPending(items: ChatItem[]): ChatItem[] {
-  let changed = false;
-  const next = items.map((item) => {
-    if (item.type === "approval" && item.state === "pending") {
-      changed = true;
-      return { ...item, state: "cancelled" as const };
-    }
-    return item;
-  });
-  return changed ? next : items;
-}
-
-function cancelPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatItem[]> {
+function dropPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatItem[]> {
   let changed = false;
   const next: Record<string, ChatItem[]> = {};
   for (const [id, items] of Object.entries(all)) {
-    const updated = cancelPending(items);
+    const updated = dropPendingApprovals(items);
     if (updated !== items) changed = true;
     next[id] = updated;
   }
@@ -273,7 +263,9 @@ export function App() {
     }
     const apply = (open: boolean) => {
       setConnected(open);
-      setChats((all) => cancelPendingChats(all));
+      // Turns outlive the connection, so their approvals stay on screen while
+      // offline and are replayed once the chat is watched again.
+      if (open) setChats((all) => dropPendingChats(all));
     };
     apply(socket.status === "open");
     return socket.onStatus((status) => apply(status === "open"));
@@ -368,6 +360,17 @@ export function App() {
     return () => {
       cancel = true;
     };
+  }, [authed]);
+
+  useEffect(() => {
+    if (!authed) return;
+    reportTimeZone();
+    // A phone can change zone while the app stays open in the background.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reportTimeZone();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [authed]);
 
   useEffect(() => {

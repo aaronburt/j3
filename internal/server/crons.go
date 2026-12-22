@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/cron"
 	"github.com/aaronburt/j3/internal/store"
 )
@@ -96,6 +97,7 @@ func (s *Server) createCron(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
+	job.Schedule = agent.ZonedSchedule(job.Schedule, s.userZone(r))
 	job.ID = newID()
 	job.Enabled = true
 	if req.Enabled != nil {
@@ -133,7 +135,10 @@ func (s *Server) updateCron(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	existing.Name = job.Name
-	existing.Schedule = job.Schedule
+	// An unchanged schedule keeps the zone it was saved in.
+	if job.Schedule != existing.Schedule {
+		existing.Schedule = agent.ZonedSchedule(job.Schedule, s.userZone(r))
+	}
 	existing.Prompt = job.Prompt
 	existing.Provider = job.Provider
 	existing.Model = job.Model

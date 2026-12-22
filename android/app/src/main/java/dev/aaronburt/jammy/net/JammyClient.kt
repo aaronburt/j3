@@ -110,6 +110,10 @@ class JammyClient(
 
     suspend fun logout() = execute(request("api/auth/logout").post(empty).build()) {}
 
+    /** Tells the server this phone's time zone, which it reads schedules in. */
+    suspend fun reportTimeZone(zone: String) =
+        execute(request("api/timezone").put(body(buildJsonObject { put("detected", zone) })).build()) {}
+
     suspend fun sessions(): List<Session> = get("api/sessions", ListSerializer(Session.serializer()))
 
     suspend fun createSession(): Session =

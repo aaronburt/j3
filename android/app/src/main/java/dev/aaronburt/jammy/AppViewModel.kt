@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.time.ZoneId
 
 private const val MAX_UPLOAD = 10 * 1024 * 1024
 private const val MAX_ATTACHMENTS = 10
@@ -223,6 +224,7 @@ class AppViewModel @JvmOverloads constructor(
                                 attempt = 0
                                 socket = ws
                                 _state.update { it.copy(connected = true) }
+                                reportTimeZone()
                                 refresh()
                                 syncChat()
                             }
@@ -242,6 +244,19 @@ class AppViewModel @JvmOverloads constructor(
                 } catch (_: java.io.IOException) {
                 }
                 delay(minOf(1000L shl minOf(attempt++, 5), 30_000L))
+            }
+        }
+    }
+
+    /** Best effort: an older server has no such endpoint, and nothing depends on the answer. */
+    private fun reportTimeZone() {
+        val current = client ?: return
+        viewModelScope.launch {
+            try {
+                current.reportTimeZone(ZoneId.systemDefault().id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }

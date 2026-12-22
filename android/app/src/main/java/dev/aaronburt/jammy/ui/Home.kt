@@ -281,7 +281,7 @@ private fun JobList(jobs: List<Job>, actions: Actions, onEdit: (Job) -> Unit, mo
                 headlineContent = { Text(job.name) },
                 supportingContent = {
                     Column {
-                        Text(job.schedule + if (job.once) " (once)" else "", fontFamily = FontFamily.Monospace)
+                        Text(scheduleLabel(job.schedule) + if (job.once) " (once)" else "", fontFamily = FontFamily.Monospace)
                         val last = localTime(job.lastRunAt)
                         if (last.isNotEmpty()) Text("Last run $last · ${job.lastStatus}", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -323,6 +323,12 @@ private fun JobList(jobs: List<Job>, actions: Actions, onEdit: (Job) -> Unit, mo
         ConfirmDialog("Delete job?", "\"${job.name}\" will not run again.", "Delete", { actions.deleteJob(job.id) }) { deleting = null }
     }
 }
+
+private val zonedSchedule = Regex("^(?:CRON_)?TZ=(\\S+)\\s+(.*)$")
+
+/** "CRON_TZ=Europe/London 0 9 * * *" reads better as "0 9 * * * (Europe/London)". */
+fun scheduleLabel(schedule: String): String =
+    zonedSchedule.find(schedule)?.let { "${it.groupValues[2]} (${it.groupValues[1]})" } ?: schedule
 
 private fun Job.input() = JobInput(name, schedule, prompt, provider, model, maxSteps, enabled)
 

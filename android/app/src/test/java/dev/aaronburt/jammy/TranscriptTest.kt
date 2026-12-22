@@ -7,6 +7,7 @@ import dev.aaronburt.jammy.chat.parsePrompt
 import dev.aaronburt.jammy.net.ApiJson
 import dev.aaronburt.jammy.net.Message
 import dev.aaronburt.jammy.net.ServerEvent
+import dev.aaronburt.jammy.ui.scheduleLabel
 import kotlinx.serialization.builtins.ListSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -80,6 +81,12 @@ class TranscriptTest {
         assertEquals(Decision.CANCELLED, (done.items.single() as ChatItem.Approval).decision)
         val answered = asked.apply(event("approval_resolved", "approved", call = "a")).apply(event("turn_done"))
         assertEquals(Decision.APPROVED, (answered.items.single() as ChatItem.Approval).decision)
+    }
+
+    @Test
+    fun aScheduleShowsItsZoneAfterTheTimes() {
+        assertEquals("0 9 * * * (Europe/London)", scheduleLabel("CRON_TZ=Europe/London 0 9 * * *"))
+        assertEquals("@daily", scheduleLabel("@daily"))
     }
 
     @Test

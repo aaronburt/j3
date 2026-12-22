@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSchedule, defaultSchedule, describeSchedule, parseSchedule } from "./goalSchedule";
+import { buildSchedule, defaultSchedule, describeSchedule, localSchedule, parseSchedule, setUserZone } from "./goalSchedule";
 
 const zone = "Europe/London";
 
@@ -21,6 +21,14 @@ describe("goal schedules", () => {
       expect(form.frequency).toBe("custom");
       expect(buildSchedule(form, zone)).toBe(raw);
     }
+  });
+
+  it("uses the zone set for the user", () => {
+    setUserZone("Asia/Tokyo");
+    expect(buildSchedule({ ...defaultSchedule, frequency: "daily" })).toBe("CRON_TZ=Asia/Tokyo 0 9 * * *");
+    expect(localSchedule("CRON_TZ=Asia/Tokyo 0 7 * * *")).toBe("0 7 * * *");
+    expect(localSchedule("CRON_TZ=Europe/London 0 7 * * *")).toBe("CRON_TZ=Europe/London 0 7 * * *");
+    setUserZone("");
   });
 
   it("describes schedules", () => {

@@ -83,7 +83,7 @@ class ScreenshotTest {
         ready.copy(
             tab = Tab.JOBS,
             jobs = listOf(
-                Job("j1", "Morning news", "0 8 * * *", "Summarise the news", enabled = true, lastRunAt = "2026-12-19T08:00:00Z", lastStatus = "ok"),
+                Job("j1", "Morning news", "CRON_TZ=Europe/London 0 8 * * *", "Summarise the news", enabled = true, lastRunAt = "2026-12-19T08:00:00Z", lastStatus = "ok"),
                 Job("j2", "Check the backups", "0 3 * * 1", "Check", enabled = false),
             ),
         ),

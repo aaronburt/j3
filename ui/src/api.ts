@@ -279,6 +279,17 @@ export async function search(q: string): Promise<SearchHitJSON[]> {
   return request<SearchHitJSON[]>("GET", `/api/search?q=${encodeURIComponent(q)}`);
 }
 
+/** zone is the one in use: the user's choice, else the one the browser reported. */
+export type TimeZoneJSON = { zone: string; choice: string; detected: string };
+
+export async function getTimeZone(): Promise<TimeZoneJSON> {
+  return request<TimeZoneJSON>("GET", "/api/timezone");
+}
+
+export async function putTimeZone(body: { choice?: string; detected?: string }): Promise<TimeZoneJSON> {
+  return request<TimeZoneJSON>("PUT", "/api/timezone", body);
+}
+
 export async function getSettings(): Promise<SettingsJSON> {
   return request<SettingsJSON>("GET", "/api/settings");
 }
@@ -338,6 +349,7 @@ export type ActivityEntry = {
   session_id?: string;
   session?: string;
   scheduled?: boolean;
+  chat_deleted?: boolean;
   tool?: string;
   summary: string;
   arguments?: string;

@@ -120,11 +120,19 @@ func (s *Store) UpdateSession(ctx context.Context, id string, title, provider, m
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
-	// Subagent sessions belong to their parent chat and go with it.
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE parent_id = ?`, id); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
+	defer tx.Rollback()
+	if err := archiveActivity(ctx, tx, `se.id = ? OR se.parent_id = ?`, id, id); err != nil {
+		return err
+	}
+	// Subagent sessions belong to their parent chat and go with it.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE parent_id = ?`, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -135,7 +143,7 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) AddMessage(ctx context.Context, m Message) (int64, error) {
@@ -269,11 +277,17 @@ func (s *Store) DeleteMessage(ctx context.Context, sessionID string, id int64) e
 				if c.ID == "" {
 					continue
 				}
+				if err := archiveActivity(ctx, tx, `m.session_id = ? AND m.role = 'tool' AND m.tool_call_id = ?`, sessionID, c.ID); err != nil {
+					return err
+				}
 				if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND role = 'tool' AND tool_call_id = ?`, sessionID, c.ID); err != nil {
 					return err
 				}
 			}
 		}
+	}
+	if err := archiveActivity(ctx, tx, `m.id = ?`, id); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ? AND session_id = ?`, id, sessionID); err != nil {
 		return err

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, createCron, deleteCron, replyApproval, runCron, updateCron, type ApprovalJSON, type CronJSON } from "./api";
+import { userZone } from "./goalSchedule";
 import { relativeTime } from "./time";
 import { Card, IconButton, Row, Toggle, cx, inputClass } from "./ui";
 
@@ -87,7 +88,7 @@ export function Crons({ crons, refresh, onOpen, approvals, refreshApprovals }: P
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3 sm:p-4 md:p-6">
       <div className="flex items-start gap-3">
-        <div className="text-muted">Jobs run without you. One that needs approval waits here for up to 24 hours. You can also ask in any chat, for example "check this every morning".</div>
+        <div className="text-muted">Jobs run without you. One that needs approval waits here for up to 24 hours, and so does a chat you've closed. You can also ask in any chat, for example "check this every morning". Times are in {userZone()}.</div>
         <IconButton
           icon="plus"
           label={open ? "Close new job form" : "New job"}
@@ -114,7 +115,7 @@ export function Crons({ crons, refresh, onOpen, approvals, refreshApprovals }: P
               </div>
               <div className="ml-auto flex items-center gap-2">
                 <button type="button" className="h-10 rounded-[10px] border border-line bg-surface px-3 font-semibold text-muted" onClick={() => onOpen(a.session_id)}>
-                  Open run
+                  Open
                 </button>
                 <button type="button" className="h-10 rounded-[10px] border border-line bg-surface px-3 font-semibold text-err" onClick={() => decide(a, false)}>
                   Deny
