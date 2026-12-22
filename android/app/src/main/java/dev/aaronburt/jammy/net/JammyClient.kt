@@ -153,6 +153,14 @@ class JammyClient(
 
     suspend fun deleteJob(id: String) = execute(request("api/crons/${segment(id)}").delete().build()) {}
 
+    suspend fun goals(): List<Goal> = get("api/goals", ListSerializer(Goal.serializer()))
+
+    suspend fun checkGoal(id: String) = execute(request("api/goals/${segment(id)}/check").post(empty).build()) {}
+
+    /** The newest activity, or what came before the cursor [before]. */
+    suspend fun activity(before: String = ""): ActivityPage =
+        get("api/activity", ActivityPage.serializer(), if (before.isEmpty()) emptyMap() else mapOf("before" to before))
+
     suspend fun apps(): List<PinnedApp> = get("api/apps", ListSerializer(PinnedApp.serializer()))
 
     /** An app's page, with its saved data in it. */

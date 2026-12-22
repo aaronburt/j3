@@ -269,6 +269,8 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private fun onEvent(e: ServerEvent) {
+        if (e.type == "turn_done" || e.type == "goal_checkin") loadGoals()
+        if ((e.type == "turn_done" || e.type == "cron_completed") && state.value.tab == Tab.ACTIVITY) loadActivity()
         when (e.type) {
             "session_updated", "turn_done" -> loadSessions()
             "approvals_changed" -> loadApprovals()
@@ -322,6 +324,8 @@ class AppViewModel @JvmOverloads constructor(
         loadApprovals()
         loadJobs()
         loadApps()
+        loadGoals()
+        if (state.value.tab == Tab.ACTIVITY) loadActivity()
         act { current -> current.settings().let { s -> _state.update { it.copy(providers = s.providers.orEmpty()) } } }
     }
 
@@ -425,11 +429,70 @@ class AppViewModel @JvmOverloads constructor(
     override fun selectTab(tab: Tab) {
         _state.update { it.copy(tab = tab) }
         when (tab) {
+            Tab.HOME -> {
+                loadApprovals()
+                loadGoals()
+                loadApps()
+            }
             Tab.CHATS -> loadSessions()
-            Tab.APPROVALS -> loadApprovals()
-            Tab.JOBS -> loadJobs()
-            Tab.APPS -> loadApps()
+            Tab.GOALS -> {
+                loadGoals()
+                loadJobs()
+            }
+            Tab.ACTIVITY -> loadActivity()
             Tab.MORE -> {}
+        }
+    }
+
+    /** For a screen an older server does not have, which is then simply empty. */
+    private fun optional(block: suspend (JammyClient) -> Unit) = act {
+        try {
+            block(it)
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+        }
+    }
+
+    private fun loadGoals() = optional { current ->
+        val list = current.goals()
+        _state.update { it.copy(goals = list) }
+    }
+
+    private fun loadActivity() = optional { current ->
+        val page = current.activity()
+        _state.update { it.copy(activity = page.entries, activityNext = page.next) }
+    }
+
+    override fun olderActivity() = optional { current ->
+        val cursor = state.value.activityNext
+        if (cursor.isEmpty()) return@optional
+        val page = current.activity(cursor)
+        // Dropped if the list was reloaded or already extended meanwhile.
+        _state.update { if (it.activityNext == cursor) it.copy(activity = it.activity + page.entries, activityNext = page.next) else it }
+    }
+
+    override fun checkGoal(id: String) = act {
+        it.checkGoal(id)
+        notice("Checking in on that goal.")
+    }
+
+    override fun setAsk(text: String) = _state.update { it.copy(ask = text) }
+
+    override fun startChat() {
+        val text = state.value.ask.trim()
+        if (text.isEmpty() || state.value.starting) return
+        if (socket == null) return notice("Not connected yet. Try again in a moment.")
+        _state.update { it.copy(starting = true) }
+        act { current ->
+            try {
+                val session = current.createSession()
+                // Never takes over a chat opened while this one was being made.
+                if (state.value.chat != null) return@act
+                _state.update { it.copy(sessions = listOf(session) + it.sessions, chat = ChatState(session.id, syncing = false, fresh = true)) }
+                if (send(text)) _state.update { it.copy(ask = "") }
+            } finally {
+                _state.update { it.copy(starting = false) }
+            }
         }
     }
 
