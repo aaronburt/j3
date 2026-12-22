@@ -43,11 +43,10 @@ export function Activity({ socket, sessions, onOpen }: Props) {
   // Once older pages are on screen, live events must not throw them away.
   const paged = useRef(false);
 
-  const load = useCallback(
+  const fetchPage = useCallback(
     (before: string) => {
       const mine = before ? generation.current : ++generation.current;
       paged.current = before !== "";
-      setLoading(true);
       listActivity(kind, before).then(
         (page) => {
           if (mine !== generation.current) return;
@@ -67,9 +66,18 @@ export function Activity({ socket, sessions, onOpen }: Props) {
     [kind],
   );
 
+  const load = useCallback(
+    (before: string) => {
+      setLoading(true);
+      fetchPage(before);
+    },
+    [fetchPage],
+  );
+
+  // loading is already true here: on mount, and when the filter buttons change the kind.
   useEffect(() => {
-    load("");
-  }, [load]);
+    fetchPage("");
+  }, [fetchPage]);
 
   useEffect(() => {
     if (!socket) return;
@@ -115,6 +123,7 @@ export function Activity({ socket, sessions, onOpen }: Props) {
                 if (f.value === kind) return;
                 setEntries([]);
                 setNext("");
+                setLoading(true);
                 setKind(f.value);
               }}
               className={cx("btn", kind === f.value && "primary")}

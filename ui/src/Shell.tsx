@@ -216,35 +216,22 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
 export function SessionSearch({ sessions, pickSession }: { sessions: Session[]; pickSession: (id: string) => void }) {
   const inputId = useId();
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHitJSON[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<{ q: string; hits: SearchHitJSON[]; error: string } | null>(null);
   const q = query.trim();
+  const loading = result?.q !== q;
+  const hits = result?.hits ?? [];
+  const error = result?.error ?? "";
 
   useEffect(() => {
-    if (!q) {
-      setHits([]);
-      setError("");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!q) return;
     let cancel = false;
     const timer = window.setTimeout(() => {
       search(q).then(
         (results) => {
-          if (!cancel) {
-            setHits(results);
-            setError("");
-            setLoading(false);
-          }
+          if (!cancel) setResult({ q, hits: results, error: "" });
         },
         (err: unknown) => {
-          if (!cancel) {
-            setHits([]);
-            setError(err instanceof ApiError ? err.message : "Search failed.");
-            setLoading(false);
-          }
+          if (!cancel) setResult({ q, hits: [], error: err instanceof ApiError ? err.message : "Search failed." });
         },
       );
     }, 250);

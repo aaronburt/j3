@@ -39,10 +39,6 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
     return () => restore.current?.focus();
   }, []);
 
-  useEffect(() => {
-    setActive(0);
-  }, [query]);
-
   const entries = useMemo<Entry[]>(() => {
     const commands: Entry[] = [
       { key: "cmd-new", section: "Actions", label: "New chat", hint: "Start a fresh chat", icon: "plus", action: onNewChat },
@@ -147,7 +143,10 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
             placeholder="Search commands and chats…"
             aria-label="Search commands and chats"
             autoComplete="off"

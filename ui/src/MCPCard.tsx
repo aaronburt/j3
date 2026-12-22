@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ApiError,
   getMCPStatus,
@@ -37,6 +37,12 @@ function parseHeaders(raw: string): { headers?: Record<string, string>; error?: 
   return { headers };
 }
 
+function byName(list: MCPStatusJSON[]): Record<string, MCPStatusJSON> {
+  const map: Record<string, MCPStatusJSON> = {};
+  for (const s of list) map[s.name] = s;
+  return map;
+}
+
 export function MCPCard() {
   const [servers, setServers] = useState<MCPServerJSON[]>([]);
   const [statuses, setStatuses] = useState<Record<string, MCPStatusJSON>>({});
@@ -47,21 +53,18 @@ export function MCPCard() {
   const [url, setUrl] = useState("");
   const [headersRaw, setHeadersRaw] = useState("");
 
-  const refreshStatus = async () => {
-    try {
-      const list = await getMCPStatus();
-      const map: Record<string, MCPStatusJSON> = {};
-      for (const s of list) map[s.name] = s;
-      setStatuses(map);
-    } catch {
-      // Status is best-effort.
-    }
-  };
+  // Status is best-effort.
+  const refreshStatus = useCallback(() => {
+    getMCPStatus().then(
+      (list) => setStatuses(byName(list)),
+      () => {},
+    );
+  }, []);
 
   useEffect(() => {
     void listMCPServers().then(setServers, () => {});
-    void refreshStatus();
-  }, []);
+    refreshStatus();
+  }, [refreshStatus]);
 
   const buildDraft = (): MCPServerJSON | null => {
     const trimmedName = name.trim();
@@ -112,7 +115,7 @@ export function MCPCard() {
       setUrl("");
       setHeadersRaw("");
       setNotice(`Saved MCP server "${draft.name}".`);
-      void refreshStatus();
+      refreshStatus();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save MCP server.");
     } finally {
@@ -177,7 +180,7 @@ export function MCPCard() {
           type="button"
           className="text-[11px] font-semibold text-muted hover:text-ink disabled:opacity-50"
           disabled={busy}
-          onClick={() => void refreshStatus()}
+          onClick={() => refreshStatus()}
         >
           Refresh status
         </button>
