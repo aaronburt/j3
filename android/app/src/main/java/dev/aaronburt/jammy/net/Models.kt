@@ -1,0 +1,125 @@
+package dev.aaronburt.jammy.net
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+
+/** The shapes of docs/API.md. Unknown fields are ignored, so the server can grow. */
+val ApiJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+@Serializable
+data class Session(
+    val id: String,
+    val title: String = "",
+    val provider: String = "",
+    val model: String = "",
+    @SerialName("parent_id") val parentId: String? = null,
+    @SerialName("cost_usd") val costUsd: Double = 0.0,
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class Message(
+    val id: Long,
+    val role: String,
+    val text: String = "",
+    val payload: JsonElement? = null,
+    @SerialName("tool_call_id") val toolCallId: String? = null,
+)
+
+@Serializable
+data class SearchHit(
+    @SerialName("session_id") val sessionId: String,
+    val snippet: String = "",
+)
+
+@Serializable
+data class Attachment(
+    val name: String,
+    val path: String,
+    @SerialName("content_type") val contentType: String? = null,
+) {
+    val isImage: Boolean
+        get() = contentType?.startsWith("image/") == true ||
+            Regex("\\.(png|jpe?g|webp|gif)$", RegexOption.IGNORE_CASE).containsMatchIn(path)
+
+    val isHtml: Boolean
+        get() = contentType == "text/html" || path.endsWith(".html", true) || path.endsWith(".htm", true)
+
+    /** The name to ask GET /api/uploads for, or null if the path is not an upload. */
+    val uploadName: String?
+        get() = path.removePrefix("/workspace/uploads/")
+            .takeIf { path.startsWith("/workspace/uploads/") && it.isNotEmpty() && '/' !in it && ".." !in it }
+}
+
+@Serializable
+data class Approval(
+    val id: String,
+    @SerialName("session_id") val sessionId: String,
+    val title: String = "",
+    val tool: String = "",
+    val preview: String = "",
+    val reason: String? = null,
+)
+
+@Serializable
+data class Job(
+    val id: String,
+    val name: String = "",
+    val schedule: String = "",
+    val prompt: String = "",
+    val provider: String = "",
+    val model: String = "",
+    @SerialName("max_steps") val maxSteps: Int = 0,
+    val enabled: Boolean = false,
+    @SerialName("last_run_at") val lastRunAt: String? = null,
+    @SerialName("last_status") val lastStatus: String = "",
+    @SerialName("last_session_id") val lastSessionId: String = "",
+    val once: Boolean = false,
+)
+
+@Serializable
+data class JobInput(
+    val name: String,
+    val schedule: String,
+    val prompt: String,
+    val provider: String = "",
+    val model: String = "",
+    @SerialName("max_steps") val maxSteps: Int? = null,
+    val enabled: Boolean = true,
+)
+
+@Serializable
+data class Provider(val name: String, val configured: Boolean = false, val models: List<String>? = null)
+
+@Serializable
+data class Settings(val providers: List<Provider>? = null)
+
+/** A server-to-client message on /ws. */
+@Serializable
+data class ServerEvent(
+    val type: String,
+    @SerialName("session_id") val sessionId: String = "",
+    val text: String = "",
+    val reason: String = "",
+    @SerialName("tool_call_id") val toolCallId: String = "",
+    val name: String = "",
+    val arguments: String = "",
+)
+
+/** A client-to-server message on /ws. */
+@Serializable
+data class ClientMessage(
+    val type: String,
+    @SerialName("session_id") val sessionId: String? = null,
+    val prompt: String? = null,
+    val goal: Boolean? = null,
+    val attachments: List<Attachment>? = null,
+    @SerialName("tool_call_id") val toolCallId: String? = null,
+    val approve: Boolean? = null,
+)

@@ -1,9 +1,8 @@
 name: Android emulator test
 
-# Boots the full Jammy stack on the runner, runs the Android app in an
-# emulator against it, and uploads screenshots and layout metrics at several
-# screen sizes with the keyboard open and closed. No model key is needed: it
-# only looks at layout, keyboard handling and login.
+# Boots the full Jammy stack on the runner, installs a minified release build of
+# the Android app in an emulator, and walks through sign-in, the tabs, a new
+# chat and a restart. No model key is needed.
 
 on:
   pull_request:
@@ -12,11 +11,6 @@ on:
     branches: [main]
     paths: ["android/**"]
   workflow_dispatch:
-    inputs:
-      shell_ref:
-        description: "universal-webview branch, tag or SHA to build against"
-        required: false
-        default: "main"
 
 permissions:
   contents: read
@@ -43,28 +37,24 @@ jobs:
         with:
           path: j3
 
-      - name: Check out universal-webview shell
-        uses: actions/checkout@v7
-        with:
-          repository: aaronburt/universal-webview
-          ref: ${{ inputs.shell_ref || 'main' }}
-          path: shell
-
-      - name: Add Jammy flavor to the shell
-        run: |
-          mkdir -p shell/apps/jammy shell/app/src/jammy
-          cp j3/android/app-config.json shell/apps/jammy/
-          cp -r j3/android/res shell/app/src/jammy/
-
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Build debug APK
-        working-directory: shell
-        run: ./gradlew assembleJammyDebug
+      # The release build, so the test covers what minification does to it.
+      - name: Build a release APK with a throwaway key
+        working-directory: j3/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/e2e.jks
+          ANDROID_KEYSTORE_PASSWORD: e2e-only
+          ANDROID_KEYSTORE_ALIAS: e2e
+          ANDROID_KEY_PASSWORD: e2e-only
+        run: |
+          keytool -genkeypair -keystore "$ANDROID_KEYSTORE_PATH" -storepass e2e-only -keypass e2e-only \
+            -alias e2e -keyalg RSA -keysize 2048 -validity 1 -dname CN=e2e
+          ./gradlew assembleRelease
 
       - uses: docker/setup-buildx-action@v4
 
@@ -92,6 +82,9 @@ jobs:
             echo "JAMMY_MASTER_KEY=$(openssl rand -hex 32)"
             echo "JAMMY_ACCESS_TOKEN=$(openssl rand -hex 24)"
             echo "SEARXNG_SECRET=$(openssl rand -hex 32)"
+            # Never called: a new chat just needs a default provider and model.
+            echo "OPENAI_API_KEY=sk-not-a-real-key"
+            echo "JAMMY_DEFAULT_MODEL=gpt-test"
           } > .env
           # Layer-cache settings for the build below.
           cat > "$RUNNER_TEMP/compose-cache.yml" <<'YAML'
@@ -132,9 +125,6 @@ jobs:
           echo "JAMMY_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
           docker builder prune -af >/dev/null || true
           df -h /
-
-      - name: Install script dependencies
-        run: pip install websocket-client
 
       - name: Enable KVM
         run: |
@@ -190,18 +180,8 @@ jobs:
           disable-animations: true
           script: bash j3/android/e2e/run.sh
         env:
-          APK: ${{ github.workspace }}/shell/app/build/outputs/apk/jammy/debug/app-jammy-debug.apk
+          APK: ${{ github.workspace }}/j3/android/app/build/outputs/apk/release/app-release.apk
           OUT: ${{ github.workspace }}/android-e2e-out
-
-      - name: Summarise layout metrics
-        if: always()
-        run: |
-          {
-            echo "### Layout metrics"
-            echo '```json'
-            cat android-e2e-out/metrics.jsonl 2>/dev/null || echo "no metrics"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload screenshots
         if: always()

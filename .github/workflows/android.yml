@@ -7,11 +7,6 @@ on:
     branches: [main]
     paths: ["android/**"]
   workflow_dispatch:
-    inputs:
-      shell_ref:
-        description: "universal-webview branch, tag or SHA to build against"
-        required: false
-        default: "main"
 
 permissions:
   contents: read
@@ -26,22 +21,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: j3
-
-      - name: Check out universal-webview shell
-        uses: actions/checkout@v7
-        with:
-          repository: aaronburt/universal-webview
-          ref: ${{ inputs.shell_ref || 'main' }}
-          path: shell
-
-      - name: Add Jammy flavor to the shell
-        run: |
-          python3 -m json.tool j3/android/app-config.json > /dev/null
-          mkdir -p shell/apps/jammy shell/app/src/jammy
-          cp j3/android/app-config.json shell/apps/jammy/
-          cp -r j3/android/res shell/app/src/jammy/
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -61,23 +40,23 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Test, lint and build
-        working-directory: shell
+        working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew testJammyDebugUnitTest lintJammyDebug assembleJammyDebug assembleJammyRelease
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
 
       - name: Check 16 KB page alignment
-        working-directory: shell
+        working-directory: android
         run: |
           ZIPALIGN="$(ls "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -1)"
-          for apk in app/build/outputs/apk/jammy/release/*.apk; do "$ZIPALIGN" -c -P 16 4 "$apk"; done
+          for apk in app/build/outputs/apk/release/*.apk; do "$ZIPALIGN" -c -P 16 4 "$apk"; done
 
       - name: Collect APKs
         run: |
           mkdir -p dist
-          cp shell/app/build/outputs/apk/jammy/debug/*.apk shell/app/build/outputs/apk/jammy/release/*.apk dist/
+          cp android/app/build/outputs/apk/debug/*.apk android/app/build/outputs/apk/release/*.apk dist/
           (cd dist && sha256sum *.apk > SHA256SUMS)
 
       - name: Upload APKs
@@ -85,3 +64,9 @@ jobs:
         with:
           name: jammy-android
           path: dist/*
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v7
+        with:
+          name: jammy-android-screenshots
+          path: android/app/build/screenshots/

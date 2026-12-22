@@ -81,7 +81,7 @@ jammy/
 │   ├── agent/{loop.go,prompt.go,memory.go,tools.go,approval.go}
 │   ├── cron/scheduler.go
 │   └── server/{server.go,ws.go,api.go,embed.go}
-├── android/                  # Android app config + icons for the universal-webview shell
+├── android/                  # Native Android app (Kotlin, Jetpack Compose)
 └── ui/                       # Vite + TS + Tailwind SPA
 ```
 
@@ -234,7 +234,7 @@ CREATE TABLE settings (
 
 ### 7. Server & UI (`internal/server/`, `ui/`)
 - **Network guard:** reject requests to `:8080` whose `RemoteAddr` is in `JAMMY_INTERNAL_CIDR` (`172.30.0.0/24`) with 403, so the workspace can't reach the UI/API.
-- **Auth:** `POST /api/auth/login` (constant-time compare of `JAMMY_ACCESS_TOKEN`) sets a signed `HttpOnly; SameSite=Strict; Path=/` cookie. All other `/api/*` and `/ws` need the cookie or `Authorization: Bearer`. The client API is documented in `docs/API.md`.
+- **Auth:** `POST /api/auth/login` (constant-time compare of `JAMMY_ACCESS_TOKEN`) sets a signed `HttpOnly; SameSite=Strict; Path=/` cookie. All other `/api/*` and `/ws` need the cookie or `Authorization: Bearer`. `POST /api/auth/refresh` reissues a valid cookie (cookie only, never bearer) so the Android app stays signed in without storing the access token; "log out everywhere" still ends it. The client API is documented in `docs/API.md`.
 - **WebSocket (`/ws`, `coder/websocket`):** enforce `Origin` matching the request host (never `InsecureSkipVerify`; allow extra origins only via an explicit env list). Mismatch → 403, covered by a test.
   - A chat turn belongs to the server, not the socket: closing the socket detaches it (up to 24 h) and `session_watch` rejoins it. A detached turn's approvals go to the approval inbox and notify, and a reply that finishes with no client connected notifies too. Deleting the chat cancels it. PTYs stay tied to the socket.
   - Client→server: `prompt_send`, `turn_cancel`, `approval_reply`, `pty_attach`, `pty_input`, `pty_resize`.
@@ -243,7 +243,7 @@ CREATE TABLE settings (
 - **Activity page:** `GET /api/activity` is one newest-first, cursor-paged feed of what the agent did: tool calls (from stored messages), scheduled run starts and `egress_audit` rows, filterable to actions, scheduled, problems or network, with 24-hour totals. It is read-only and derived from existing tables, so it has no migration, and deleting a chat also removes its actions from the feed.
 - **SPA:** `embed.go` serves `dist/` with fallback to `index.html`.
 - **UI (no component libraries):** Chat & sessions (streaming Markdown, collapsible tool cards, inline Approve/Deny, cost pill, Stop, FTS search); Brain (SOUL/MEMORY with 8 KB meter/skills); Network (allowlist editor, audit feed, 1-click allow); Settings & Crons; Apps (pinned mini-apps); Activity (the feed above, grouped by day, adjacent network requests folded); optional xterm drawer on `/pty/main`.
-- **Android app (`android/`):** a branded build of the separate `aaronburt/universal-webview` WebView shell, which loads this same SPA and uses the same session cookie. Only Jammy's `app-config.json` and icons live here; app-specific config never goes into the shell repo. `.github/workflows/android.yml` builds the APK. No server-side code or API differs for the app.
+- **Android app (`android/`):** a native Kotlin + Jetpack Compose client of the API in `docs/API.md`; chats, approvals and scheduled jobs are native, and everything else opens the web UI in the browser. It keeps the session cookie (never the access token), encrypted with an Android Keystore key, sends it only to the configured origin, follows no redirects, and allows plain HTTP only to private and Tailscale addresses. It never hands agent-written HTML to another app. `.github/workflows/android.yml` builds and tests it; `android-e2e.yml` runs a release build in an emulator.
 
 **Goal mode (`/goal <task>`):** typing `/goal` in the chat sends `prompt_send` with `goal: true`. The loop runs like a normal turn but with the goal step cap instead of `max_steps`, and ends when the model replies without tool calls. When the cap is hit, the classifier (same model choice as tool approvals) judges recent progress and answers `continue` or `stop` (any failure or unclear answer stops). `continue` adds `goal_extend_steps` and emits `goal_extended`; at most `goal_max_extensions` extensions are granted. All three limits are settings (`goal_steps` 50, `goal_extend_steps` 10, `goal_max_extensions` 10 by default; Settings → /goal limits), never hardcoded.
 
