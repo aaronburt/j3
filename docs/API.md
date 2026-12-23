@@ -161,11 +161,22 @@ every entry of one check-in (null outside one), and the entry that ends a
 check-in has a `summary` of what was done and understood. `heartbeat_minutes` in
 `/api/settings` sets how often that is looked at; 0 is off.
 
+## Voice
+
+`POST /api/transcribe` takes a recording as the raw request body, with its type in
+`Content-Type` (`audio/wav`, `audio/mpeg`, `audio/mp4`, `audio/ogg`,
+`audio/webm` or `audio/flac`, at most 10 MiB), and returns `{"text": "..."}`.
+It uses the audio input model in Settings (503 if none is set) and stores
+nothing. A key with the chat scope may call it.
+
+`POST /api/speech` takes `{"text": "...", "voice": "..."}` and streams back
+audio from the audio output model in Settings (503 if none is set).
+
 ## Settings and administration
 
 `/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/heartbeat`, `/api/memory`,
 `/api/skills`, `/api/egress/*`, `/api/mcp*`, `/api/ssh/*`, `/api/secrets`,
-`/api/notifications`, `/api/status`, `/api/run` and `/api/speech` back the web
+`/api/notifications`, `/api/status` and `/api/run` back the web
 UI's other screens. Their shapes are typed in [`ui/src/api.ts`](../ui/src/api.ts)
 and they are registered in `internal/server/server.go`.
 

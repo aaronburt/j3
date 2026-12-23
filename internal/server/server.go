@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/uploads", s.uploadFile)
 	mux.HandleFunc("GET /api/uploads/{name}", s.getUpload)
 	mux.HandleFunc("POST /api/speech", s.synthesizeSpeech)
+	mux.HandleFunc("POST /api/transcribe", s.transcribeAudio)
 	mux.HandleFunc("GET /api/providers/{name}/models", s.listProviderModels)
 	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
 	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
