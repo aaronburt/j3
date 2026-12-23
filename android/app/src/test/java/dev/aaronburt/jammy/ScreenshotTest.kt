@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.aaronburt.jammy.chat.ChatItem
+import dev.aaronburt.jammy.net.GoalNote
 import dev.aaronburt.jammy.net.GoalStep
 import dev.aaronburt.jammy.net.Goal
 import dev.aaronburt.jammy.net.ActivityEntry
@@ -132,6 +133,22 @@ class ScreenshotTest {
         compose.onNodeWithText("Ran a command and read a file").performClick()
         compose.onNodeWithText("build.sh").assertExists()
         compose.onRoot().captureRoboImage("build/screenshots/chat-steps-open.png")
+    }
+
+    @Test
+    fun goalCheckinOpen() {
+        val began = "2026-12-20T09:00:00Z"
+        val notes = listOf(
+            GoalNote(1, "Read the week's forecast.", steps = listOf("Check the forecast"), checkinAt = "2026-12-19T09:00:00Z", createdAt = "2026-12-19T09:01:00Z"),
+            GoalNote(2, "Listed the beds.", steps = listOf("List the beds"), checkinAt = began, createdAt = "2026-12-20T09:01:00Z"),
+            GoalNote(3, "Four beds need water twice a week.", "**Dry week ahead.** The two south beds dry out first.\n\nNext I need to know which days suit you.", checkinAt = began, createdAt = "2026-12-20T09:02:00Z"),
+        )
+        show(ready.copy(tab = Tab.GOALS, goals = listOf(goals[0].copy(notes = notes))), "Four beds need water")
+        compose.onNodeWithText("Read the week's forecast.").assertDoesNotExist()
+        compose.onNodeWithText("Four beds need water twice a week.").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Dry week ahead", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Earlier check-ins (1)").assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/goal-checkin.png")
     }
 
     @Test

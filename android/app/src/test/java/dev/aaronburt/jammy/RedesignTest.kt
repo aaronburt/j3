@@ -6,7 +6,9 @@ import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.chat.chatRows
 import dev.aaronburt.jammy.chat.pendingApprovals
 import dev.aaronburt.jammy.net.ActivityEntry
+import dev.aaronburt.jammy.net.GoalNote
 import dev.aaronburt.jammy.ui.approvalDetail
+import dev.aaronburt.jammy.ui.checkins
 import dev.aaronburt.jammy.ui.describeSchedule
 import dev.aaronburt.jammy.ui.foldNetwork
 import dev.aaronburt.jammy.ui.stepFailed
@@ -40,6 +42,24 @@ class RedesignTest {
         assertEquals(listOf(0, 1, 5), rows.map { it.at })
         assertTrue((rows[1] as ChatRow.Steps).waiting)
         assertEquals(listOf("approval_2"), pendingApprovals(items).map { it.id })
+    }
+
+    @Test
+    fun aCheckinIsOneItemLedByItsSummary() {
+        val out = checkins(
+            listOf(
+                GoalNote(1, "one", steps = listOf("a"), checkinAt = "x"),
+                GoalNote(2, "two", "Both found.", listOf("b"), "x"),
+                GoalNote(3, "alone"),
+                GoalNote(4, "four", checkinAt = "y"),
+                GoalNote(5, "five", checkinAt = "y"),
+            ),
+        )
+        assertEquals(listOf("five", "alone", "two"), out.map { it.headline })
+        assertEquals(listOf("four"), out[0].earlier)
+        assertFalse(out[1].opens)
+        assertEquals(listOf("a", "b"), out[2].steps)
+        assertEquals("Both found.", out[2].summary)
     }
 
     @Test
