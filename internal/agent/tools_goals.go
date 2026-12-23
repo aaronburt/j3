@@ -279,6 +279,16 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	return fmt.Sprintf("updated goal %s: %s, %s", g.ID, g.Status, describeNext(g, zone)), nil
 }
 
+// goalState is the state a goal_progress call gives. A question means that the
+// goal needs the user, also where the model called that waiting: the question
+// would otherwise be dropped and never reach them.
+func goalState(state, question string) string {
+	if question != "" && (state == "" || state == store.StateWaiting) {
+		return store.StateNeedsUser
+	}
+	return state
+}
+
 func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var in struct {
 		Note           string   `json:"note"`
@@ -300,8 +310,9 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	}
 	summary := clipText(strings.TrimSpace(in.Summary), maxCheckinSummary)
 	question := clipText(strings.TrimSpace(in.Question), maxGoalQuestion)
-	if in.State == "" && question != "" {
-		in.State = store.StateNeedsUser
+	in.State = goalState(in.State, question)
+	if in.State == store.StateContinue && question != "" {
+		return "", errors.New("not recorded: do what does not depend on the answer first, then ask with needs_user; with continue, leave the question out")
 	}
 	switch in.State {
 	case "", store.StateContinue, store.StateWaiting, store.GoalDone:
