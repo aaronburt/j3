@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Activity } from "./Activity";
 import {
   ApiError,
@@ -16,6 +16,7 @@ import {
   logout as apiLogout,
   logoutAll as apiLogoutAll,
   me,
+  updateSession,
   type AppJSON,
   type ApprovalJSON,
   type AuditEntry,
@@ -29,11 +30,14 @@ import {
 } from "./api";
 import { Apps } from "./Apps";
 import { Brain } from "./Brain";
-import { Chat } from "./Chat";
+import { Chat, type FirstMessage } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { reportTimeZone } from "./timeZone";
-import { Goals } from "./Goals";
-import { Home, HomeLists } from "./Home";
+import { GoalForm, GoalView } from "./Goals";
+import { GoalsSide, type GoalPick } from "./GoalsSide";
+import { Approvals, Home, PinnedApps } from "./Home";
+import { JobForm, JobView } from "./Jobs";
+import { Icon } from "./icons";
 import { Login } from "./Login";
 import { dropPendingApprovals } from "./messages";
 import { Network } from "./Network";
@@ -47,8 +51,8 @@ import { useWide } from "./wide";
 import { cx } from "./ui";
 import { Socket } from "./ws";
 
-// These draw their own heading, so the bar above them holds only the menu.
-const headed: Page[] = ["home", "goals", ...settingsPages];
+// The column beside the sidebar stays put across these. Only what it lists changes.
+const listed: Page[] = ["home", "chat", "apps", "goals"];
 
 const titles: Partial<Record<Page, string>> = {
   home: "Home",
@@ -143,18 +147,29 @@ export function App() {
     window.location.hash === "#devices" ? "settings" : sessionIdFromHash() ? "chat" : "home",
   );
   // A prompt typed on Home, waiting for its new chat to be ready.
-  const [queued, setQueued] = useState<{ sessionId: string; text: string } | null>(null);
+  const [queued, setQueued] = useState<({ sessionId: string } & FirstMessage) | null>(null);
   const [starting, setStarting] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
   const [ownApprovals, setOwnApprovals] = useState<ApprovalJSON[]>([]);
   const [notices, setNotices] = useState<NoticeJSON[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
   const [goals, setGoals] = useState<GoalJSON[]>([]);
+  const [pick, setPick] = useState<GoalPick | null>(null);
+  const [goalsTab, setGoalsTab] = useState<"goals" | "jobs">("goals");
   const [sessionId, setSessionId] = useState("");
   // The chat list is beside every chat on a wide screen; this opens it on a narrow one.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
+  const goalSessions = useMemo(() => new Set(goals.map((g) => g.session_id)), [goals]);
+  // A goal's own chat opens beside the goals, wherever it was asked for.
+  const goalChat = page === "chat" ? goals.find((g) => g.session_id === sessionId) : undefined;
+  if (goalChat) {
+    setPage("goals");
+    setGoalsTab("goals");
+    setPick({ kind: "goal", id: goalChat.id, tab: "chat" });
+    setSessionId(state.sessions.find((s) => !goalSessions.has(s.id))?.id ?? "");
+  }
   // Built while rendering, connected by the effect below.
   const socket = useMemo(() => (authed ? new Socket() : null), [authed]);
   const [openSocket, setOpenSocket] = useState<Socket | null>(null);
@@ -193,7 +208,7 @@ export function App() {
   }, []);
 
   const refreshGoals = useCallback(() => {
-    listGoals().then(setGoals, () => {});
+    return listGoals().then(setGoals, () => {});
   }, []);
 
   const refreshSessions = useCallback(() => {
@@ -239,6 +254,7 @@ export function App() {
       setNotices([]);
       setBellOpen(false);
       setGoals([]);
+      setPick(null);
       setSessionId("");
       setPage("home");
       setQueued(null);
@@ -394,15 +410,18 @@ export function App() {
     if (authed) refreshNotices();
   }, [authed, questions, refreshNotices]);
 
+  const goal = page === "goals" && pick?.kind === "goal" ? goals.find((g) => g.id === pick.id) : undefined;
+  const goalTab = pick?.kind === "goal" ? pick.tab : "goal";
   // The address names the chat only while one is on screen, so a reload comes back to the same place.
+  const chatOnScreen = page === "chat" ? sessionId : goal && goalTab === "chat" ? goal.session_id : "";
   useEffect(() => {
-    if (page !== "chat") {
-      if (window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (!chatOnScreen) {
+      if (page !== "chat" && window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
       return;
     }
-    if (!sessionId || sessionIdFromHash() === sessionId) return;
-    window.history.replaceState(null, "", sessionHash(sessionId));
-  }, [sessionId, page]);
+    if (sessionIdFromHash() === chatOnScreen) return;
+    window.history.replaceState(null, "", sessionHash(chatOnScreen));
+  }, [chatOnScreen, page]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -469,6 +488,8 @@ export function App() {
 
   const navigate = (next: Page) => {
     if (next === "apps") setAppId("");
+    // Home and Goals always open on the greeting.
+    setPick(null);
     setPage(next);
     if (window.innerWidth <= 760) setHistoryOpen(false);
   };
@@ -529,12 +550,16 @@ export function App() {
     if (id === sessionId) {
       const next = rest[0]?.id ?? "";
       setSessionId(next);
+      if (wide) {
+        setPage("home");
+        return;
+      }
       window.history.replaceState(null, "", next ? sessionHash(next) : window.location.pathname + window.location.search);
     }
   };
 
   /** Opens an empty chat, reusing a blank one, and returns its id. */
-  const newChat = async (): Promise<string> => {
+  const openEmptyChat = async (model = ""): Promise<string> => {
     if (freshChatBusy.current) return "";
     freshChatBusy.current = true;
     setActionError("");
@@ -546,11 +571,12 @@ export function App() {
         if (s.title !== "New session") continue;
         const rows = await listMessages(s.id).catch(() => null);
         if (rows && rows.length === 0) {
+          if (model && model !== s.model) sessionPatched(await updateSession(s.id, { model }));
           pickSession(s.id);
           return s.id;
         }
       }
-      const created = await createSession();
+      const created = await createSession(model);
       setState((s) => ({ ...s, sessions: [toSession(created), ...s.sessions] }));
       pickSession(created.id);
       return created.id;
@@ -562,11 +588,18 @@ export function App() {
     return "";
   };
 
-  const startChat = async (text: string) => {
+  // A wide screen starts from the greeting, and the chat is made with its first message.
+  const newChat = () => {
+    if (wide) navigate("home");
+    else void openEmptyChat();
+  };
+
+  const startChat = async (first: FirstMessage, model = ""): Promise<boolean> => {
     setStarting(true);
-    const id = await newChat();
-    if (id) setQueued({ sessionId: id, text });
+    const id = await openEmptyChat(model);
+    if (id) setQueued({ sessionId: id, ...first });
     setStarting(false);
+    return id !== "";
   };
 
   const logout = async (everywhere = false) => {
@@ -590,6 +623,7 @@ export function App() {
     setNotices([]);
     setBellOpen(false);
     setGoals([]);
+    setPick(null);
     setSessionId("");
     setPage("home");
     setQueued(null);
@@ -616,20 +650,111 @@ export function App() {
 
   const isChat = page === "chat";
   const session = state.sessions.find((s) => s.id === sessionId);
-  const items = sessionId ? (chats[sessionId] ?? noItems) : noItems;
   const hasMessages = sessionId ? (chats[sessionId]?.length ?? 0) > 0 : false;
   const topTitle = isChat ? (session && hasMessages ? session.title : "New chat") : (titles[page] ?? "");
-  const recentSessions = state.sessions.filter((s) => s.id !== sessionId && s.title !== "New session").slice(0, 2);
+  const job = page === "goals" && pick?.kind === "job" ? crons.find((j) => j.id === pick.id) : undefined;
+  const form = page === "goals" && (pick?.kind === "goal-form" || pick?.kind === "job-form") ? pick : undefined;
+  const opened = Boolean(goal || job || form);
+  // Everything but Apps and Settings shares one message box, so it holds still between them.
+  const showsChat = isChat || (wide && page === "home") || (page === "goals" && (wide || opened));
+  const goalSession = goal && state.sessions.find((s) => s.id === goal.session_id);
+  const mainId = isChat ? sessionId : (goalSession?.id ?? "");
+  const mainItems = mainId ? (chats[mainId] ?? noItems) : noItems;
+  const formGoal = form?.kind === "goal-form" ? goals.find((g) => g.id === form.id) : undefined;
+  const formJob = form?.kind === "job-form" ? crons.find((j) => j.id === form.id) : undefined;
+  const showGoal = (id: string, tab: "goal" | "chat" = "goal") => setPick({ kind: "goal", id, tab });
+  const goalsSide = <GoalsSide goals={goals} crons={crons} tab={goalsTab} setTab={setGoalsTab} pick={pick} setPick={setPick} />;
+
+  let panel: ReactElement | undefined;
+  if (goal && goalTab === "goal") {
+    panel = (
+      <GoalView
+        key={goal.id}
+        goal={goal}
+        refresh={() => void refreshGoals()}
+        onEdit={() => setPick({ kind: "goal-form", id: goal.id })}
+        onDeleted={() => {
+          setPick(null);
+          void refreshGoals();
+        }}
+      />
+    );
+  } else if (job) {
+    panel = (
+      <JobView
+        key={job.id}
+        job={job}
+        refresh={refreshCrons}
+        onOpen={pickSession}
+        onEdit={() => setPick({ kind: "job-form", id: job.id })}
+        onDeleted={() => {
+          setPick(null);
+          refreshCrons();
+        }}
+      />
+    );
+  } else if (form?.kind === "goal-form") {
+    panel = (
+      <GoalForm
+        key={`goal-form-${form.id ?? "new"}`}
+        goal={formGoal}
+        onCancel={() => (form.id ? showGoal(form.id) : setPick(null))}
+        onSaved={(id) => void refreshGoals().then(() => showGoal(id))}
+      />
+    );
+  } else if (form) {
+    panel = (
+      <JobForm
+        key={`job-form-${form.id ?? "new"}`}
+        job={formJob}
+        onCancel={() => setPick(form.id ? { kind: "job", id: form.id } : null)}
+        onSaved={(id) => {
+          refreshCrons();
+          setPick({ kind: "job", id });
+        }}
+      />
+    );
+  }
+
+  const goalBar = opened && (
+    <span className="goal-bar">
+      {!wide && (
+        <button type="button" className="round-btn" aria-label="Back to goals" onClick={() => setPick(null)}>
+          <Icon name="chevronRight" className="rotate-180" />
+        </button>
+      )}
+      {goal && (
+        <span className="goal-switch" role="group" aria-label="Show">
+          <button type="button" aria-pressed={goalTab === "goal"} onClick={() => showGoal(goal.id)}>
+            Goal
+          </button>
+          <button type="button" aria-pressed={goalTab === "chat"} onClick={() => showGoal(goal.id, "chat")}>
+            Chat
+          </button>
+        </span>
+      )}
+    </span>
+  );
+  const recentSessions = state.sessions.filter((s) => s.id !== sessionId && s.title !== "New session" && !goalSessions.has(s.id)).slice(0, 2);
 
   return (
     <>
-      <div className={cx("app", `on-${page}`, isChat && "hist-open", historyOpen && "nav-open", headed.includes(page) && "headed")}>
+      <div className={cx(
+          "app",
+          showsChat ? "on-chat" : `on-${page}`,
+          (wide ? listed.includes(page) : isChat) && "hist-open",
+          page === "goals" && "goals-listed",
+          historyOpen && "nav-open",
+          // These draw their own heading, so the bar above them holds only the menu.
+          (settingsPages.includes(page) || (!showsChat && page !== "apps")) && "headed",
+          showsChat && !isChat && !goal && "untitled",
+        )}>
         <Dock
           page={page}
           setPage={navigate}
           historyOpen={historyOpen}
           toggleHistory={() => setHistoryOpen((v) => !v)}
-          newChat={() => void newChat()}
+          newChat={newChat}
           approvals={waiting.length}
           questions={questions}
           news={waiting.length + noticeCards(notices).length}
@@ -651,25 +776,27 @@ export function App() {
         )}
         <HistoryPanel
           sessions={state.sessions}
-          sessionId={sessionId}
+          sessionId={isChat ? sessionId : ""}
           pickSession={pickSession}
           deleteSession={(id) => void removeSession(id)}
-          newChat={() => void newChat()}
-          atHome={wide && page === "home"}
-          home={wide && <HomeLists goals={goals} apps={apps} onOpenGoals={() => navigate("goals")} onOpenApp={openApp} onOpenApps={() => navigate("apps")} />}
+          newChat={newChat}
+          hidden={goalSessions}
+          footer={wide && <PinnedApps apps={apps} onOpenApp={openApp} onOpenApps={() => navigate("apps")} />}
+          goals={wide && goalsSide}
+          onGoals={page === "goals"}
         />
         <div className="stage">
-          <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
+          <Topbar title={goalBar || topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
           {actionError && (
             <div role="alert" className="err-card mx-5 mb-2">
               {actionError}
             </div>
           )}
-          {isChat && (
+          {showsChat && (
             <Chat
-              sessionId={sessionId}
-              session={session}
-              items={items}
+              sessionId={mainId}
+              session={isChat ? session : goalSession}
+              items={mainItems}
               setItems={setChatItems}
               onSessionPatched={sessionPatched}
               socket={socket}
@@ -677,23 +804,28 @@ export function App() {
               terminalOpen={terminal}
               toggleTerminal={() => setTerminal(!terminal)}
               closeTerminal={() => setTerminal(false)}
-              recentSessions={recentSessions}
+              recentSessions={wide ? [] : recentSessions}
               onPickSession={pickSession}
               toolVisibility={toolPrefs.toolVisibility}
               queued={queued}
               onQueuedSent={() => setQueued(null)}
+              onStart={startChat}
+              panel={panel}
+              onSent={() => goal && showGoal(goal.id, "chat")}
+              placeholder={goalSession && (goal?.question ? "Answer Jammy" : "Message Jammy about this goal")}
+              below={wide && !isChat && <Approvals approvals={waiting} onDecide={decideApproval} onOpenChat={pickSession} refresh={refreshApprovals} />}
+              emptyNote={goal && (goalSession ? "Nothing here yet. Jammy works on this goal in this chat, and you can talk to it here." : "This goal's chat was deleted. Its next check-in starts a new one.")}
             />
           )}
-          {page === "home" && (
+          {page === "home" && !wide && (
             <Home
-              wide={wide}
               approvals={waiting}
               onDecide={decideApproval}
               refreshApprovals={refreshApprovals}
               goals={goals}
               apps={apps}
               starting={starting}
-              onAsk={(text) => void startChat(text)}
+              onAsk={(text) => void startChat({ text, files: [] })}
               onOpenChat={pickSession}
               onOpenGoals={() => navigate("goals")}
               onOpenApp={openApp}
@@ -701,7 +833,7 @@ export function App() {
             />
           )}
           {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
-          {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} crons={crons} refreshCrons={refreshCrons} />}
+          {page === "goals" && !showsChat && <div className="screen screen-goals">{goalsSide}</div>}
           {settingsPages.includes(page) && (
             <SettingsFrame page={page} onNavigate={navigate}>
               {page === "settings" && (
@@ -736,7 +868,7 @@ export function App() {
           sessions={state.sessions}
           onClose={() => setPaletteOpen(false)}
           onPickSession={pickSession}
-          onNewChat={() => void newChat()}
+          onNewChat={newChat}
           onNavigate={navigate}
           onToggleTheme={theme.toggleDark}
           onLogout={() => void logout()}

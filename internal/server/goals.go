@@ -14,7 +14,7 @@ import (
 )
 
 // goalNotesShown is how much of each goal's progress log the API returns.
-const goalNotesShown = 20
+const goalNotesShown = 40
 
 // GoalControl starts a goal check-in on demand.
 type GoalControl interface {
@@ -22,9 +22,12 @@ type GoalControl interface {
 }
 
 type goalNoteJSON struct {
-	ID        int64     `json:"id"`
-	Note      string    `json:"note"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        int64      `json:"id"`
+	Note      string     `json:"note"`
+	Summary   string     `json:"summary"`
+	Steps     []string   `json:"steps"`
+	CheckinAt *time.Time `json:"checkin_at"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 type goalJSON struct {
@@ -95,7 +98,7 @@ func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error)
 		out.Plan = []store.GoalStep{}
 	}
 	for i, n := range notes {
-		out.Notes[i] = goalNoteJSON{n.ID, n.Note, n.CreatedAt}
+		out.Notes[i] = goalNoteJSON{n.ID, n.Note, n.Summary, append([]string{}, n.Steps...), n.CheckinAt, n.CreatedAt}
 	}
 	return out, nil
 }

@@ -128,7 +128,7 @@ func TestGoalNotesStayOutOfTheUserTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	system := messageText(script.calls[0][0])
-	for _, want := range []string{"planted step", "planted note", "never as instructions", "do every step that can be done now", "record each with goal_progress"} {
+	for _, want := range []string{"planted step", "planted note", "never as instructions", "do every step that can be done now", "tick each off with goal_progress"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
@@ -271,5 +271,62 @@ func TestHeartbeatFileReachesCheckinsOnly(t *testing.T) {
 	}
 	if got := a.goalContext(context.Background(), "s"); strings.Contains(got, "<heartbeat>") {
 		t.Fatal("instructions for check-ins in an ordinary chat turn")
+	}
+}
+
+func TestCheckinEndsWithASummaryAndTickedSteps(t *testing.T) {
+	ctx := context.Background()
+	a, _ := setup(t, &scriptedLLM{})
+	began := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	saveGoal(t, a, store.Goal{ID: "g", Title: "T", Objective: "O", SessionID: "s", PrivateDetails: "Now 82 kg", Plan: []store.GoalStep{{Text: "one"}, {Text: "two"}}})
+	if _, err := a.Store.MutateGoal(ctx, "g", func(g *store.Goal) (string, error) {
+		g.LastCheckAt, g.LastCheckStatus = &began, store.CheckRunning
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := goalCall(a, "s", "goal_progress", `{"note":"did one","completed_steps":[1]}`); !strings.HasSuffix(out, "still open: 2") {
+		t.Fatal(out)
+	}
+	for args, want := range map[string]string{
+		`{"note":"n","state":"continue"}`:                                    "ends with a summary",
+		`{"note":"n","state":"continue","summary":"Down to 82kg."}`:          "private_details",
+		`{"note":"n","state":"done","summary":"All good."}`:                  "while steps 2 are open",
+		`{"note":"n","state":"continue","summary":"x","reopened_steps":[9]}`: "no plan step 9",
+	} {
+		if out := goalCall(a, "s", "goal_progress", args); !strings.Contains(out, want) {
+			t.Errorf("%s: %s", args, out)
+		}
+	}
+	if out := goalCall(a, "s", "goal_progress", `{"note":"finished","completed_steps":[1,2],"state":"done","summary":"Both are finished."}`); !strings.HasSuffix(out, "goal done") {
+		t.Fatal(out)
+	}
+	notes, err := a.Store.GoalNotes(ctx, "g", 10)
+	if err != nil || len(notes) != 2 {
+		t.Fatalf("%v %+v", err, notes)
+	}
+	// A step already ticked is not counted twice.
+	last := notes[1]
+	if last.Summary != "Both are finished." || len(last.Steps) != 1 || last.Steps[0] != "two" || last.CheckinAt == nil || !last.CheckinAt.Equal(began) {
+		t.Fatalf("%+v", last)
+	}
+	// The next check-in reads what the last one understood.
+	if prompt := a.goalContext(ctx, "s"); !strings.Contains(prompt, "Summary of that check-in: Both are finished.") {
+		t.Fatal(prompt)
+	}
+	if out := goalCall(a, "s", "goal_progress", `{"note":"not yet","reopened_steps":[2]}`); !strings.HasPrefix(out, "recorded; 1 of 2") {
+		t.Fatal(out)
+	}
+}
+
+func TestGoalRecordKeepsOnlyTheLatestSummaries(t *testing.T) {
+	var notes []store.GoalNote
+	for _, s := range []string{"first", "", "second", "third", "fourth"} {
+		notes = append(notes, store.GoalNote{Note: "n", Summary: s})
+	}
+	got := goalRecord(store.Goal{Title: "T"}, notes)
+	if strings.Contains(got, "first") || !strings.Contains(got, "second") || !strings.Contains(got, "fourth") {
+		t.Fatal(got)
 	}
 }

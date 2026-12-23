@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   ApiError,
   getContextInfo,
@@ -39,6 +39,7 @@ import { cx } from "./ui";
 import type { Socket } from "./ws";
 
 type Props = {
+  /** Empty on the greeting, before a chat exists; the first message then goes to onStart. */
   sessionId: string;
   session?: { provider: string; model: string };
   items: ChatItem[];
@@ -53,9 +54,22 @@ type Props = {
   onPickSession: (id: string) => void;
   toolVisibility: ToolVisibility;
   /** A prompt asked for from another screen, sent once its chat is ready. */
-  queued: { sessionId: string; text: string } | null;
+  queued: ({ sessionId: string } & FirstMessage) | null;
   onQueuedSent: () => void;
+  /** Starts a chat with this first message. False means it could not, so the message is kept. */
+  onStart: (first: FirstMessage, model: string) => Promise<boolean>;
+  /** Shown above the message box in place of the messages, such as a goal. Its key says which one it is. */
+  panel?: ReactElement;
+  /** Runs after a message is sent from under a panel. */
+  onSent?: () => void;
+  placeholder?: string;
+  /** Under the greeting. */
+  below?: ReactNode;
+  /** Said in an empty chat in place of the greeting. */
+  emptyNote?: string;
 };
+
+export type FirstMessage = { text: string; files: UploadJSON[] };
 
 type Totals = { tokensIn: number; tokensOut: number; cost: number };
 
@@ -110,7 +124,7 @@ function lastAssistantTokensIn(rows: MessageJSON[]): number {
 
 export function Chat({
   sessionId,
-  session,
+  session: saved,
   items,
   setItems,
   onSessionPatched,
@@ -124,7 +138,14 @@ export function Chat({
   toolVisibility,
   queued,
   onQueuedSent,
+  onStart,
+  panel,
+  onSent,
+  placeholder = "Ask Jammy anything, / for commands, @secret to add a key",
+  below,
+  emptyNote,
 }: Props) {
+  const showsPanel = Boolean(panel);
   const [draft, setDraft] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
   const [secretBar, setSecretBar] = useState(false);
@@ -143,6 +164,8 @@ export function Chat({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
   const [pickModel, setPickModel] = useState("");
+  const [firstModel, setFirstModel] = useState("");
+  const [starting, setStarting] = useState(false);
   const [pickError, setPickError] = useState("");
   const [picking, setPicking] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<{ provider: string; models: ProviderModelJSON[] } | null>(null);
@@ -154,6 +177,7 @@ export function Chat({
   const [dragging, setDragging] = useState(false);
   const [contextInfo, setContextInfo] = useState<{ key: string; limit: number; compact: number } | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -166,6 +190,8 @@ export function Chat({
   // only on top of it, so one reconnect asks for one replay.
   const historyOf = useRef("");
   const reconnected = useRef(false);
+  // Before a chat exists the picker shows what it will start with.
+  const session = saved ?? (!sessionId && settings ? { provider: settings.default_provider, model: firstModel || settings.default_model } : undefined);
   const contextProvider = session?.provider ?? "";
   const contextModel = (pickerOpen && pickModel.trim()) || session?.model || "";
   const contextKey = contextProvider && contextModel ? `${contextProvider}\x00${contextModel}` : "";
@@ -182,6 +208,7 @@ export function Chat({
     setAttachments([]);
     setUploadError("");
     setUploading(0);
+    setFirstModel("");
   }
   const [seenConnected, setSeenConnected] = useState(connected);
   if (seenConnected !== connected) {
@@ -277,7 +304,13 @@ export function Chat({
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [items, sessionId]);
+  }, [items, sessionId, showsPanel]);
+
+  // A panel opens at its top, whatever was scrolled before it.
+  const panelKey = panel?.key;
+  useEffect(() => {
+    if (panelKey) scroller.current?.scrollTo(0, 0);
+  }, [panelKey]);
 
   useEffect(() => {
     const previous = wasConnected.current;
@@ -318,7 +351,7 @@ export function Chat({
     };
   }, [sessionId, setItems, reloadKey]);
 
-  const introReady = Boolean(sessionId) && loadedSession === sessionId && items.length === 0;
+  const introReady = !showsPanel && !emptyNote && loadedSession === sessionId && items.length === 0;
   const intro = useIntro(introReady, sessionId);
 
   // Ask the server to replay a turn that is already streaming, e.g. one
@@ -521,23 +554,39 @@ export function Chat({
     return true;
   };
 
+  const start = async () => {
+    const first = { text: draft.trim(), files: attachments };
+    if ((!first.text && first.files.length === 0) || starting) return;
+    setStarting(true);
+    setDraft("");
+    const ok = await onStart(first, firstModel);
+    if (!ok) setDraft((now) => now || first.text);
+    setStarting(false);
+  };
+
   const send = () => {
-    if (uploading > 0 || !sendPrompt(draft.trim(), attachments)) return;
+    if (uploading > 0) return;
+    if (!sessionId) {
+      void start();
+      return;
+    }
+    if (!sendPrompt(draft.trim(), attachments)) return;
     setDraft("");
     setAttachments([]);
     setUploadError("");
+    onSent?.();
   };
 
-  const sendQueued = useEffectEvent((text: string) => {
-    if (sendPrompt(text, [])) onQueuedSent();
+  const sendQueued = useEffectEvent((first: FirstMessage) => {
+    if (sendPrompt(first.text, first.files)) onQueuedSent();
   });
-  const queuedText = queued && queued.sessionId === sessionId && loadedSession === sessionId && connected ? queued.text : "";
+  const ready = queued && queued.sessionId === sessionId && loadedSession === sessionId && connected ? queued : null;
   useEffect(() => {
-    if (!queuedText) return;
+    if (!ready) return;
     // After the render, so the chat's history is on screen before the message joins it.
-    const timer = window.setTimeout(() => sendQueued(queuedText));
+    const timer = window.setTimeout(() => sendQueued(ready));
     return () => window.clearTimeout(timer);
-  }, [queuedText]);
+  }, [ready]);
 
   const uploadFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -627,7 +676,12 @@ export function Chat({
 
   const applySessionModel = async () => {
     const model = pickModel.trim();
-    if (!sessionId || !model || picking) return;
+    if (!sessionId) {
+      setFirstModel(model);
+      setPickerOpen(false);
+      return;
+    }
+    if (!model || picking) return;
     setPicking(true);
     setPickError("");
     try {
@@ -696,13 +750,15 @@ export function Chat({
 
   return (
     <>
-      <div className="scroll">
-        <div className={cx("column", items.length === 0 && "is-empty")}>
-          {items.length === 0 && (
+      <div className="scroll" ref={scroller}>
+        <div className={cx("column", showsPanel ? "is-panel" : items.length === 0 && !emptyNote && "is-empty")}>
+          {panel}
+          {!showsPanel && emptyNote && items.length === 0 && <p className="empty-note">{emptyNote}</p>}
+          {!showsPanel && !emptyNote && items.length === 0 && (
             <section className="hello">
               <Hello
                 intro={intro}
-                level="h2"
+                level={sessionId ? "h2" : "h1"}
                 onStarter={(prompt) => {
                   setDraft(prompt);
                   window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -720,10 +776,11 @@ export function Chat({
                   </div>
                 </div>
               )}
+              {below}
             </section>
           )}
-          {rendered}
-          {waiting && (
+          {!showsPanel && rendered}
+          {!showsPanel && waiting && (
             <div className="msg bot">
               <Jar className="think" />
               <div className="mbody">
@@ -740,7 +797,7 @@ export function Chat({
               {error}
             </div>
           )}
-          <div ref={end} />
+          {!showsPanel && <div ref={end} />}
         </div>
       </div>
 
@@ -1070,7 +1127,7 @@ export function Chat({
                   void uploadFiles(files);
                 }
               }}
-              placeholder={running ? "Steer the running turn, or type / for commands" : "Ask Jammy anything, / for commands, @secret to add a key"}
+              placeholder={running ? "Steer the running turn, or type / for commands" : placeholder}
               aria-label="Message Jammy"
             />
             </div>
@@ -1080,7 +1137,7 @@ export function Chat({
                 className="icon-btn attach-file"
                 aria-label="Attach files"
                 title="Attach files"
-                disabled={uploading > 0 || !sessionId}
+                disabled={uploading > 0}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Icon name="attach" size={20} />
@@ -1117,7 +1174,7 @@ export function Chat({
                 className="send"
                 aria-label={stopMode ? "Stop" : running ? "Steer" : "Send"}
                 title={stopMode ? "Stop" : running ? "Steer" : "Send"}
-                disabled={stopMode ? !socket : (!draft.trim() && attachments.length === 0) || uploading > 0 || !sessionId || !socket || !connected}
+                disabled={stopMode ? !socket : (!draft.trim() && attachments.length === 0) || uploading > 0 || starting || !socket || !connected}
                 onClick={stopMode ? () => socket?.send({ type: "turn_cancel", session_id: sessionId }) : send}
               >
                 <Icon name={stopMode ? "stop" : "arrowUp"} size={stopMode ? 16 : 20} />

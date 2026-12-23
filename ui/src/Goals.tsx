@@ -1,21 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { ApiError, checkGoal, createGoal, deleteGoal, updateGoal, type CronJSON, type GoalJSON, type GoalStep } from "./api";
-import { buildSchedule, defaultSchedule, describeSchedule, parseSchedule, WEEKDAYS, type Frequency, type ScheduleForm } from "./goalSchedule";
+import { ApiError, checkGoal, createGoal, deleteGoal, updateGoal, type GoalJSON, type GoalStatus, type GoalStep } from "./api";
+import { buildSchedule, defaultSchedule, parseSchedule, WEEKDAYS, type Frequency, type ScheduleForm } from "./goalSchedule";
+import { goalWhen, groupCheckins, type Checkin } from "./goalCheckins";
 import { Icon } from "./icons";
-import { Jobs } from "./Jobs";
-import { clockTime, relativeTime } from "./time";
+import { Markdown } from "./markdown";
+import { clockTime } from "./time";
 import { Menu, cx, inputClass, type MenuItem } from "./ui";
 
-type Props = {
-  goals: GoalJSON[];
-  refresh: () => void;
-  onOpen: (sessionId: string) => void;
-  crons: CronJSON[];
-  refreshCrons: () => void;
-};
-
-const button = "btn min-h-10 disabled:opacity-40";
-const primary = "btn primary min-h-10 disabled:opacity-40";
 const field = "flex flex-col gap-1 text-xs font-semibold text-muted";
 
 /** Keeps the done mark of any step whose text is unchanged. */
@@ -28,7 +19,7 @@ function toPlan(text: string, old: GoalStep[]): GoalStep[] {
     .map((line) => ({ text: line, done: done.has(line) }));
 }
 
-function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () => void; onCancel: () => void }) {
+export function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: (id: string) => void; onCancel: () => void }) {
   const [title, setTitle] = useState(goal?.title ?? "");
   const [objective, setObjective] = useState(goal?.objective ?? "");
   const [instructions, setInstructions] = useState(goal?.instructions ?? "");
@@ -45,15 +36,16 @@ function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () =>
     setError("");
     const body = { title, objective, instructions, plan: toPlan(plan, goal?.plan ?? []), schedule: buildSchedule(schedule) };
     try {
+      let id = goal?.id ?? "";
       if (goal) {
         // An untouched schedule is left out so a pending check-in is not moved.
         await updateGoal(goal.id, body.schedule === goal.schedule ? { ...body, schedule: undefined } : body);
       } else {
-        const created = await createGoal(body);
+        id = (await createGoal(body)).id;
         // The first check-in starts straight away and drafts a plan if there is none.
-        await checkGoal(created.id).catch(() => {});
+        await checkGoal(id).catch(() => {});
       }
-      onSaved();
+      onSaved(id);
     } catch (err) {
       setSaving(false);
       setError(err instanceof ApiError ? err.message : "Could not save the goal.");
@@ -61,7 +53,8 @@ function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () =>
   };
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3 p-4">
+    <form onSubmit={(e) => void submit(e)} className="detail">
+      <h2>{goal ? "Edit goal" : "New goal"}</h2>
       <label className={field}>
         Name
         <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} required placeholder="Run a 10k" className={inputClass} />
@@ -124,10 +117,10 @@ function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () =>
           </label>
         )}
         <div className="ml-auto flex gap-2">
-          <button type="button" className={button} onClick={onCancel}>
+          <button type="button" className="pbtn" onClick={onCancel}>
             Cancel
           </button>
-          <button type="submit" className={primary} disabled={saving}>
+          <button type="submit" className="pbtn primary" disabled={saving}>
             {goal ? "Save" : "Save and start"}
           </button>
         </div>
@@ -150,180 +143,139 @@ export function GoalProgress({ plan }: { plan: GoalStep[] }) {
   );
 }
 
-function subtitle(goal: GoalJSON): string {
-  if (goal.status === "paused") return "Paused";
-  if (goal.status === "done") return "Done";
-  return goal.schedule ? `Checks in: ${describeSchedule(goal.schedule)}` : "Checks in only when you ask";
-}
+type ViewProps = {
+  goal: GoalJSON;
+  refresh: () => void;
+  onEdit: () => void;
+  onDeleted: () => void;
+};
 
-function resumes(at: string): string {
-  return Date.parse(at) > Date.now() ? `Looks again ${clockTime(at)}` : "Carries on at the next heartbeat";
-}
-
-function GoalCard({ goal, refresh, onOpen }: { goal: GoalJSON; refresh: () => void; onOpen: (sessionId: string) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [history, setHistory] = useState(false);
+/** One goal in the main window: what it is for, its steps and what each check-in came to. */
+export function GoalView({ goal, refresh, onEdit, onDeleted }: ViewProps) {
   const [error, setError] = useState("");
   const running = goal.last_check_status === "running";
   const failed = !running && goal.last_check_status !== "" && goal.last_check_status !== "ok";
-  const latest = goal.notes.at(-1);
+  const checkins = groupCheckins(goal.notes);
+  const done = goal.plan.filter((s) => s.done).length;
 
-  const act = (action: Promise<unknown>) => {
+  const act = (action: Promise<unknown>, after: () => void = refresh) => {
     setError("");
-    action.then(refresh, (err: unknown) => {
+    action.then(after, (err: unknown) => {
       setError(err instanceof ApiError ? err.message : "That did not work.");
       refresh();
     });
   };
-
-  const toggle = (i: number) => act(updateGoal(goal.id, { plan: goal.plan.map((s, j) => (j === i ? { ...s, done: !s.done } : s)) }));
   const check = () => act(checkGoal(goal.id));
-
-  if (editing) {
-    return (
-      <section className="flat-card">
-        <GoalForm
-          goal={goal}
-          onCancel={() => setEditing(false)}
-          onSaved={() => {
-            setEditing(false);
-            refresh();
-          }}
-        />
-      </section>
-    );
-  }
+  const setStatus = (status: GoalStatus) => act(updateGoal(goal.id, { status }));
 
   const menu: MenuItem[] = [
-    ...(goal.question ? [{ label: "Open chat", onPick: () => onOpen(goal.session_id) }] : []),
+    { label: "Edit", onPick: onEdit },
     ...(goal.status === "paused" ? [{ label: "Check now", disabled: running, onPick: check }] : []),
-    ...(goal.status === "active" ? [{ label: "Pause", onPick: () => act(updateGoal(goal.id, { status: "paused" })) }] : []),
-    { label: "Edit", onPick: () => setEditing(true) },
-    ...(goal.status !== "done" ? [{ label: "Mark done", onPick: () => act(updateGoal(goal.id, { status: "done" })) }] : []),
-    { label: "Delete", danger: true, confirm: "Delete this goal?", onPick: () => act(deleteGoal(goal.id)) },
+    ...(goal.status === "active" ? [{ label: "Pause", onPick: () => setStatus("paused") }] : []),
+    ...(goal.status !== "done" ? [{ label: "Mark done", onPick: () => setStatus("done") }] : []),
+    { label: "Delete", danger: true, confirm: "Delete this goal?", onPick: () => act(deleteGoal(goal.id), onDeleted) },
   ];
 
   return (
-    <section className="flat-card goal-card">
-      <div className="goal-head">
+    <section className="detail" aria-label={goal.title}>
+      <header className="detail-head">
         <div>
           <h2>{goal.title}</h2>
-          <div className="goal-when">
-            {subtitle(goal)}
-            {running && <b> · checking in now</b>}
-          </div>
-          {failed && <div className="goal-warn">Last check-in: {goal.last_check_status}</div>}
+          <div className="detail-when">{goalWhen(goal)}</div>
+          {failed && <div className="detail-warn">Last check-in: {goal.last_check_status}</div>}
         </div>
-        <Menu label={`More for ${goal.title}`} items={menu} />
-      </div>
-      {/* The middle of the card scrolls, so long text never makes it taller. */}
-      <div className="goal-body">
-        <p className="goal-objective">{goal.objective}</p>
-        <GoalProgress plan={goal.plan} />
-        {goal.plan.length > 0 && (
-          <ul className="goal-steps">
-            {goal.plan.map((s, i) => (
-              <li key={`${i}-${s.text}`}>
-                <button type="button" role="checkbox" aria-checked={s.done} className={cx(s.done && "done")} onClick={() => toggle(i)}>
-                  <span className="goal-mark">{s.done ? <Icon name="check" size={16} /> : <i />}</span>
-                  <span className="goal-step-text" title={s.text}>
-                    {s.text}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+        {goal.status === "active" ? (
+          <button type="button" className="pbtn" disabled={running} onClick={check}>
+            {running ? "Checking in…" : "Check now"}
+          </button>
+        ) : (
+          <button type="button" className="pbtn" onClick={() => setStatus("active")}>
+            {goal.status === "done" ? "Reopen" : "Resume"}
+          </button>
         )}
-      </div>
+        <Menu label={`More for ${goal.title}`} items={menu} />
+      </header>
+      {error && (
+        <div role="alert" className="screen-error">
+          {error}
+        </div>
+      )}
+      <p className="detail-text">{goal.objective}</p>
       {goal.question && (
-        <div className="goal-question">
+        <div className="goal-ask">
           <b>Jammy needs your answer</b>
           <div>{goal.question}</div>
         </div>
       )}
-      {latest && (
-        <div className="goal-checkin">
-          <button type="button" aria-expanded={history} onClick={() => setHistory((v) => !v)}>
-            <Icon name="chevronRight" size={12} className="chev" />
-            Last check-in, {clockTime(goal.last_check_at ?? latest.created_at)}
-          </button>
-          {history && (
-            <ul>
-              {[...goal.notes].reverse().map((n) => (
-                <li key={n.id}>
-                  <b>{clockTime(n.created_at)}</b> {n.note}
-                </li>
-              ))}
-              {goal.resume_at && <li>{resumes(goal.resume_at)}</li>}
-              {goal.next_check_at && <li>Next check-in {clockTime(goal.next_check_at)}</li>}
-              {goal.last_check_at && <li>Checked {relativeTime(goal.last_check_at)}</li>}
-            </ul>
-          )}
-        </div>
-      )}
-      {error && <div className="screen-error">{error}</div>}
-      <div className="goal-actions">
-        {goal.question ? (
-          <button type="button" className="pbtn primary" onClick={() => onOpen(goal.session_id)}>
-            Reply
-          </button>
-        ) : (
-          <button type="button" className="pbtn text" onClick={() => onOpen(goal.session_id)}>
-            Open chat
-          </button>
-        )}
-        {goal.status === "active" ? (
-          <button type="button" className="pbtn text" disabled={running} onClick={check}>
-            Check now
-          </button>
-        ) : (
-          <button type="button" className="pbtn text" onClick={() => act(updateGoal(goal.id, { status: "active" }))}>
-            {goal.status === "done" ? "Reopen" : "Resume"}
-          </button>
-        )}
+      <div className="goal-columns">
+        <section>
+          <div className="goal-columns-head">
+            <h3>Steps</h3>
+            {goal.plan.length > 0 && (
+              <span>
+                {done} of {goal.plan.length}
+              </span>
+            )}
+          </div>
+          <GoalProgress plan={goal.plan} />
+          {goal.plan.length === 0 && <p className="detail-note">Jammy drafts the steps at its first check-in.</p>}
+          <ul className="goal-steps">
+            {goal.plan.map((s, i) => (
+              <li key={`${i}-${s.text}`} className={cx(s.done && "done")}>
+                <span className="goal-mark">{s.done ? <Icon name="check" size={16} /> : <i />}</span>
+                <span>
+                  {s.text}
+                  {s.done && <span className="sr-only"> (done)</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <div className="goal-columns-head">
+            <h3>Check-ins</h3>
+          </div>
+          {checkins.length === 0 && <p className="detail-note">{running ? "The first check-in is under way." : "Jammy has not checked in yet."}</p>}
+          {checkins.map((c) => (
+            <CheckinRow key={c.key} checkin={c} />
+          ))}
+        </section>
       </div>
     </section>
   );
 }
 
-const order = { active: 0, paused: 1, done: 2 };
-
-export function Goals({ goals, refresh, onOpen, crons, refreshCrons }: Props) {
+/** A check-in in one line, which opens to Jammy's summary of it and the steps it ticked off. */
+function CheckinRow({ checkin }: { checkin: Checkin }) {
   const [open, setOpen] = useState(false);
+  const line = (
+    <span className="checkin-line">
+      <span className="checkin-time">{clockTime(checkin.at)}</span>
+      <span>{checkin.headline}</span>
+    </span>
+  );
+  if (!checkin.summary && checkin.steps.length === 0 && checkin.earlier.length === 0) return <div className="checkin plain">{line}</div>;
   return (
-    <div className="screen screen-goals">
-      <header className="screen-head">
-        <h1>Goals</h1>
-        <button type="button" className="pbtn primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? "Close" : "+ New goal"}
-        </button>
-      </header>
-      <div className="goals-layout">
-        <div className="goals-grid">
-          {open && (
-            <section className="flat-card goal-new">
-              <GoalForm
-                onCancel={() => setOpen(false)}
-                onSaved={() => {
-                  setOpen(false);
-                  refresh();
-                }}
-              />
-            </section>
+    <div className="checkin">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon name="chevronRight" size={14} className="chev" />
+        {line}
+      </button>
+      {open && (
+        <div className="checkin-more">
+          {checkin.summary ? <Markdown text={checkin.summary} /> : checkin.earlier.map((note, i) => <p key={i}>{note}</p>)}
+          {checkin.steps.length > 0 && (
+            <ul aria-label="Steps finished">
+              {checkin.steps.map((s) => (
+                <li key={s}>
+                  <Icon name="check" size={14} />
+                  {s}
+                </li>
+              ))}
+            </ul>
           )}
-          {goals.length === 0 && !open && (
-            <p className="goals-empty">
-              No goals yet. A goal is a longer aim that Jammy keeps coming back to. Make one here, or ask in any chat, for example "save this as a goal and check in weekly".
-            </p>
-          )}
-          {[...goals]
-            .sort((a, b) => order[a.status] - order[b.status])
-            .map((g) => (
-              <GoalCard key={g.id} goal={g} refresh={refresh} onOpen={onOpen} />
-            ))}
         </div>
-        <Jobs crons={crons} refresh={refreshCrons} onOpen={onOpen} />
-      </div>
+      )}
     </div>
   );
 }

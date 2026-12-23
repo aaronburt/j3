@@ -42,8 +42,7 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
     const commands: Entry[] = [
       { key: "cmd-new", section: "Actions", label: "New chat", hint: "Start a fresh chat", icon: "plus", action: onNewChat },
       { key: "cmd-theme", section: "Actions", label: "Toggle theme", hint: "Switch between dark and light", icon: "moon", action: onToggleTheme },
-      { key: "cmd-home", section: "Pages", label: "Home", hint: "What needs you, goals and pinned apps", icon: "home", action: () => onNavigate("home") },
-      { key: "cmd-chats", section: "Pages", label: "Chats", hint: "Your conversations", icon: "chat", action: () => onNavigate("chat") },
+      { key: "cmd-home", section: "Pages", label: "Home", hint: "Your chats, pinned apps and what needs you", icon: "home", action: () => onNavigate("home") },
       { key: "cmd-apps", section: "Pages", label: "Apps", hint: "Pinned trackers, planners and dashboards", icon: "apps", action: () => onNavigate("apps") },
       { key: "cmd-brain", section: "Pages", label: "Memory", hint: "SOUL, memory and skills", icon: "brain", action: () => onNavigate("brain") },
       { key: "cmd-network", section: "Pages", label: "Network", hint: "Egress allowlist and audit", icon: "network", action: () => onNavigate("network") },

@@ -19,6 +19,9 @@ const (
 	StateNeedsUser = "needs_user" // nothing more until the user answers
 	StateWaiting   = "waiting"    // blocked by something other than the user
 
+	// CheckRunning is a goal's LastCheckStatus while a check-in is under way.
+	CheckRunning = "running"
+
 	// maxGoalNotes bounds a goal's progress log; the oldest entries are dropped.
 	maxGoalNotes = 200
 )
@@ -72,9 +75,18 @@ func (g Goal) ContinuesAt() *time.Time {
 	return g.ResumeAt
 }
 
+// GoalNote is one entry in a goal's progress log.
 type GoalNote struct {
-	ID        int64
-	Note      string
+	ID   int64
+	Note string
+	// Summary is what the check-in did and now understands. Only the entry that
+	// ends a check-in has one.
+	Summary string
+	// Steps are the plan steps finished with this entry.
+	Steps []string
+	// CheckinAt is when the check-in that wrote the entry began, or nil when it
+	// was written outside one.
+	CheckinAt *time.Time
 	CreatedAt time.Time
 }
 
@@ -143,10 +155,18 @@ func (s *Store) ListGoals(ctx context.Context) ([]Goal, error) {
 	return out, rows.Err()
 }
 
-// MutateGoal applies change to the stored goal in one transaction and, when
-// note is not empty afterwards, appends it to the progress log. An error from
-// change leaves the goal untouched. change must not call the store.
+// MutateGoal is RecordGoal with a plain note.
 func (s *Store) MutateGoal(ctx context.Context, id string, change func(g *Goal) (note string, err error)) (Goal, error) {
+	return s.RecordGoal(ctx, id, func(g *Goal) (GoalNote, error) {
+		note, err := change(g)
+		return GoalNote{Note: note}, err
+	})
+}
+
+// RecordGoal applies change to the stored goal in one transaction and, when
+// the entry it returns has a note, appends it to the progress log. An error
+// from change leaves the goal untouched. change must not call the store.
+func (s *Store) RecordGoal(ctx context.Context, id string, change func(g *Goal) (GoalNote, error)) (Goal, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Goal{}, err
@@ -173,8 +193,16 @@ func (s *Store) MutateGoal(ctx context.Context, id string, change func(g *Goal) 
 		g.Instructions, g.NeedsTidy, g.State, g.ResumeAt, id); err != nil {
 		return Goal{}, err
 	}
-	if note != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO goal_notes (goal_id, note) VALUES (?, ?)`, id, note); err != nil {
+	if note.Note != "" {
+		steps, err := json.Marshal(note.Steps)
+		if err != nil {
+			return Goal{}, err
+		}
+		if len(note.Steps) == 0 {
+			steps = []byte("[]")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO goal_notes (goal_id, note, summary, steps_json, checkin_at) VALUES (?, ?, ?, ?, ?)`,
+			id, note.Note, note.Summary, string(steps), note.CheckinAt); err != nil {
 			return Goal{}, err
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -189,7 +217,8 @@ func (s *Store) MutateGoal(ctx context.Context, id string, change func(g *Goal) 
 // GoalNotes returns up to limit of the newest progress entries, oldest first.
 func (s *Store) GoalNotes(ctx context.Context, goalID string, limit int) ([]GoalNote, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, note, created_at FROM (SELECT id, note, created_at FROM goal_notes WHERE goal_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
+		`SELECT id, note, summary, steps_json, checkin_at, created_at FROM
+		   (SELECT * FROM goal_notes WHERE goal_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id`,
 		goalID, limit)
 	if err != nil {
 		return nil, err
@@ -198,7 +227,11 @@ func (s *Store) GoalNotes(ctx context.Context, goalID string, limit int) ([]Goal
 	var out []GoalNote
 	for rows.Next() {
 		var n GoalNote
-		if err := rows.Scan(&n.ID, &n.Note, &n.CreatedAt); err != nil {
+		var steps string
+		if err := rows.Scan(&n.ID, &n.Note, &n.Summary, &steps, &n.CheckinAt, &n.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(steps), &n.Steps); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

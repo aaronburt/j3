@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,7 +19,7 @@ import (
 
 // goalPrivacy keeps personal details out of the text a goal puts on screen.
 // What the work needs goes in private_details, which no screen shows.
-const goalPrivacy = "Goals are shown on screen, so their title, objective, plan, notes and questions must hold no personal information: no names, addresses, contact details, body measurements such as weight, injuries or medical conditions, or money or family details. Say \"you\" or leave it out (\"Lose weight\" without the figures, \"low-impact exercise\" without the injury); a country or other broad place is fine where the work needs it. Put personal details the work needs in private_details instead."
+const goalPrivacy = "Goals are shown on screen, so their title, objective, plan, notes, summaries and questions must hold no personal information: no names, addresses, contact details, body measurements such as weight, injuries or medical conditions, or money or family details. Say \"you\" or leave it out (\"Lose weight\" without the figures, \"low-impact exercise\" without the injury); a country or other broad place is fine where the work needs it. Put personal details the work needs in private_details instead."
 
 var bodyMeasure = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:kg|kgs|lb|lbs|stone|cm|ft|feet)\b|\b(?:\d*[02-9]|\d*11)(?:\.\d+)?\s*st\b`)
 
@@ -79,7 +80,9 @@ func init() {
 	toolTable["goal_progress"] = tool{
 		def: def("goal_progress", "Record progress on the saved goal that this chat tracks. "+goalPrivacy, []string{"note"},
 			schemas.KV("note", str("What was done or learned since the last entry, in one to three sentences; put long material in the chat or a workspace file")),
-			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished", "items": map[string]any{"type": "integer"}}),
+			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished; this ticks them off", "items": map[string]any{"type": "integer"}}),
+			schemas.KV("reopened_steps", map[string]any{"type": "array", "description": "Numbers of ticked steps that turn out not to be finished", "items": map[string]any{"type": "integer"}}),
+			schemas.KV("summary", str("With state, at the end of a check-in: a short summary, up to 1500 characters, of what you did and found, what you now understand about the goal and what comes next. The user can open it and you read it at the next check-in.")),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
 			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("state", map[string]any{"type": "string", "enum": []string{store.StateContinue, store.StateNeedsUser, store.StateWaiting, store.GoalDone},
@@ -279,7 +282,9 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var in struct {
 		Note           string   `json:"note"`
+		Summary        string   `json:"summary"`
 		CompletedSteps []int    `json:"completed_steps"`
+		ReopenedSteps  []int    `json:"reopened_steps"`
 		Plan           []string `json:"plan"`
 		Question       string   `json:"question"`
 		WaitHours      float64  `json:"wait_hours"`
@@ -293,6 +298,7 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if note == "" || utf8.RuneCountInString(note) > maxGoalNoteRunes {
 		return "", fmt.Errorf("note must be between 1 and %d characters", maxGoalNoteRunes)
 	}
+	summary := clipText(strings.TrimSpace(in.Summary), maxCheckinSummary)
 	question := clipText(strings.TrimSpace(in.Question), maxGoalQuestion)
 	if in.State == "" && question != "" {
 		in.State = store.StateNeedsUser
@@ -314,10 +320,17 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if err != nil {
 		return "", err
 	}
-	g, err := a.Store.MutateGoal(ctx, bound.ID, func(g *store.Goal) (string, error) {
+	g, err := a.Store.RecordGoal(ctx, bound.ID, func(g *store.Goal) (store.GoalNote, error) {
+		entry := store.GoalNote{Note: note, Summary: summary}
+		if g.LastCheckStatus == store.CheckRunning {
+			entry.CheckinAt = g.LastCheckAt
+		}
+		if entry.CheckinAt != nil && in.State != "" && summary == "" {
+			return entry, errors.New("not recorded: a check-in ends with a summary, so give one with the state")
+		}
 		if len(in.Plan) > 0 {
 			if len(g.Plan) > 0 {
-				return "", errors.New("the goal already has a plan; changing it needs goal_update, which the user approves")
+				return entry, errors.New("the goal already has a plan; changing it needs goal_update, which the user approves")
 			}
 			g.Plan = planSteps(in.Plan)
 		}
@@ -326,8 +339,8 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		if in.Private != nil && strings.TrimSpace(*in.Private) != "" {
 			g.PrivateDetails = *in.Private
 		}
-		if err := privateLeak(g.PrivateDetails, append([]string{note, in.Question}, in.Plan...)...); err != nil {
-			return "", err
+		if err := privateLeak(g.PrivateDetails, append([]string{note, summary, in.Question}, in.Plan...)...); err != nil {
+			return entry, err
 		}
 		now := time.Now().UTC()
 		switch in.State {
@@ -348,20 +361,31 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 			}
 		}
 		if err := NormalizeGoal(g, now); err != nil {
-			return "", err
+			return entry, err
 		}
 		// Recording progress must not push back a check-in that is already due.
 		if g.Status == store.GoalActive {
 			g.NextCheckAt = next
 		}
 		// Numbers refer to the plan after blank steps are dropped.
-		for _, n := range in.CompletedSteps {
+		for _, n := range slices.Concat(in.CompletedSteps, in.ReopenedSteps) {
 			if n < 1 || n > len(g.Plan) {
-				return "", fmt.Errorf("there is no plan step %d", n)
+				return entry, fmt.Errorf("there is no plan step %d", n)
 			}
-			g.Plan[n-1].Done = true
 		}
-		return note, nil
+		for _, n := range in.ReopenedSteps {
+			g.Plan[n-1].Done = false
+		}
+		for _, n := range in.CompletedSteps {
+			if st := &g.Plan[n-1]; !st.Done {
+				st.Done = true
+				entry.Steps = append(entry.Steps, st.Text)
+			}
+		}
+		if open := openStepNumbers(g.Plan); entry.CheckinAt != nil && in.State == store.GoalDone && open != "" {
+			return entry, fmt.Errorf("not recorded: the goal is not done while steps %s are open; tick off what is finished with completed_steps, or give another state", open)
+		}
+		return entry, nil
 	})
 	if err != nil {
 		return "", err
@@ -373,10 +397,24 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		}
 	}
 	out := fmt.Sprintf("recorded; %d of %d steps done, goal %s", done, len(g.Plan), g.Status)
+	if open := openStepNumbers(g.Plan); open != "" && g.Status == store.GoalActive {
+		out += "; still open: " + open
+	}
 	if g.Status == store.GoalActive && g.Schedule == "" && (in.State == store.StateContinue || in.WaitHours > 0) {
 		out += "; this goal is worked on only when the user asks, so you will not be woken: do now what can be done"
 	}
 	return out, nil
+}
+
+// openStepNumbers lists the unfinished steps, numbered as the model sees them.
+func openStepNumbers(plan []store.GoalStep) string {
+	var open []string
+	for i, st := range plan {
+		if !st.Done {
+			open = append(open, strconv.Itoa(i+1))
+		}
+	}
+	return strings.Join(open, ", ")
 }
 
 // goalPreview is what the approval card shows for a goal write.
