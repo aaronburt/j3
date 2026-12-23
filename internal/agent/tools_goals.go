@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,7 +16,35 @@ import (
 	"github.com/aaronburt/j3/internal/store"
 )
 
+// goalPrivacy keeps personal details out of the text a goal puts on screen.
+// What the work needs goes in private_details, which no screen shows.
+const goalPrivacy = "Goals are shown on screen, so their title, objective, plan, notes and questions must hold no personal information: no names, addresses, contact details, body measurements such as weight, injuries or medical conditions, or money or family details. Say \"you\" or leave it out (\"Lose weight\" without the figures, \"low-impact exercise\" without the injury); a country or other broad place is fine where the work needs it. Put personal details the work needs in private_details instead."
+
+var bodyMeasure = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:kg|kgs|lb|lbs|stone|cm)\b`)
+
+// privateLeak refuses goal text that repeats a weight or height the model
+// itself filed as private, which it does even when told not to.
+func privateLeak(private string, shown ...string) error {
+	normal := func(s string) []string {
+		found := bodyMeasure.FindAllString(s, -1)
+		for i, f := range found {
+			found[i] = strings.ToLower(strings.Join(strings.Fields(f), ""))
+		}
+		return found
+	}
+	kept := normal(private)
+	for _, text := range shown {
+		for _, m := range normal(text) {
+			if slices.Contains(kept, m) {
+				return fmt.Errorf("not saved: %q is in private_details, so leave it out of the text shown on screen and try again", m)
+			}
+		}
+	}
+	return nil
+}
+
 func init() {
+	privateDesc := "Personal details the check-ins need, such as a current and target weight. Never shown on screen. Replaces what is kept, so include everything still needed."
 	stringList := func(desc string) map[string]any {
 		return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
 	}
@@ -24,28 +54,31 @@ func init() {
 		run: goalList,
 	}
 	toolTable["goal_create"] = tool{
-		def: def("goal_create", "Save a long-term goal the user wants tracked over time, with a plan and scheduled check-ins that run in the goal's own chat. Use only when the user asks to save or track a goal, not for a task you can finish now.", []string{"title", "objective"},
+		def: def("goal_create", "Save a long-term goal the user wants tracked over time, with a plan and scheduled check-ins that run in the goal's own chat. Use only when the user asks to save or track a goal, not for a task you can finish now. "+goalPrivacy, []string{"title", "objective"},
 			schemas.KV("title", str("Short name, up to 80 characters")),
-			schemas.KV("objective", str("What the user wants to achieve, including constraints and how to tell it is done. Check-ins see this, so make it self-contained.")),
+			schemas.KV("objective", str("What the user wants to achieve and how to tell it is done, shown on screen with no personal details or figures such as weights; check-ins also get private_details, so those go there.")),
 			schemas.KV("plan", stringList("Ordered plan steps")),
+			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("schedule", str(scheduleDesc))),
 		run: goalCreate,
 	}
 	toolTable["goal_update"] = tool{
-		def: def("goal_update", "Change a saved goal's title, objective, plan, schedule or status. Only the fields given are changed.", []string{"goal_id"},
+		def: def("goal_update", "Change a saved goal's title, objective, plan, schedule or status. Only the fields given are changed. "+goalPrivacy, []string{"goal_id"},
 			schemas.KV("goal_id", str("Goal id from goal_list")),
 			schemas.KV("title", str("New title")),
 			schemas.KV("objective", str("New objective")),
 			schemas.KV("plan", stringList("Replacement plan; steps with unchanged text stay done")),
+			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("schedule", str(scheduleDesc)),
 			schemas.KV("status", str("active, paused or done"))),
 		run: goalUpdate,
 	}
 	toolTable["goal_progress"] = tool{
-		def: def("goal_progress", "Record progress on the saved goal that this chat tracks.", []string{"note"},
+		def: def("goal_progress", "Record progress on the saved goal that this chat tracks. "+goalPrivacy, []string{"note"},
 			schemas.KV("note", str("What was done or learned since the last entry, in one to three sentences; put long material in the chat or a workspace file")),
 			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished", "items": map[string]any{"type": "integer"}}),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
+			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("question", str("Something you need the user to answer or do before you can go on; omit otherwise")),
 			schemas.KV("complete", map[string]any{"type": "boolean", "description": "True when the whole goal is achieved; stops check-ins"})),
 		run: goalProgress,
@@ -110,8 +143,12 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		Objective string   `json:"objective"`
 		Plan      []string `json:"plan"`
 		Schedule  string   `json:"schedule"`
+		Private   string   `json:"private_details"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
+		return "", err
+	}
+	if err := privateLeak(in.Private, append([]string{in.Title, in.Objective}, in.Plan...)...); err != nil {
 		return "", err
 	}
 	parent, err := a.Store.GetSession(ctx, sessionIDFromContext(ctx))
@@ -119,7 +156,7 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		return "", err
 	}
 	zone := a.userZone(ctx)
-	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: ZonedSchedule(in.Schedule, zone), Status: store.GoalActive}
+	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: ZonedSchedule(in.Schedule, zone), Status: store.GoalActive, PrivateDetails: in.Private}
 	if err := NormalizeGoal(&g, time.Now()); err != nil {
 		return "", err
 	}
@@ -140,6 +177,7 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		Plan      *[]string `json:"plan"`
 		Schedule  *string   `json:"schedule"`
 		Status    *string   `json:"status"`
+		Private   *string   `json:"private_details"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -162,6 +200,23 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		if in.Status != nil {
 			g.Status = *in.Status
 		}
+		if in.Private != nil {
+			g.PrivateDetails = *in.Private
+		}
+		// Only what this call writes is checked: the user may have typed figures
+		// into the goal themselves.
+		var written []string
+		for _, s := range []*string{in.Title, in.Objective} {
+			if s != nil {
+				written = append(written, *s)
+			}
+		}
+		if in.Plan != nil {
+			written = append(written, *in.Plan...)
+		}
+		if err := privateLeak(g.PrivateDetails, written...); err != nil {
+			return "", err
+		}
 		return "", NormalizeGoal(g, time.Now())
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -180,6 +235,7 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		Plan           []string `json:"plan"`
 		Question       string   `json:"question"`
 		Complete       bool     `json:"complete"`
+		Private        *string  `json:"private_details"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -204,6 +260,13 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 			g.Plan = planSteps(in.Plan)
 		}
 		next := g.NextCheckAt
+		// An empty string is more likely a filled-in blank than a request to forget.
+		if in.Private != nil && strings.TrimSpace(*in.Private) != "" {
+			g.PrivateDetails = *in.Private
+		}
+		if err := privateLeak(g.PrivateDetails, append([]string{note, in.Question}, in.Plan...)...); err != nil {
+			return "", err
+		}
 		if in.Complete {
 			g.Status = store.GoalDone
 		}
@@ -246,6 +309,7 @@ func goalPreview(arguments, zone, current string) (string, bool) {
 		Plan      *[]string `json:"plan"`
 		Schedule  *string   `json:"schedule"`
 		Status    *string   `json:"status"`
+		Private   *string   `json:"private_details"`
 	}
 	if err := json.Unmarshal([]byte(arguments), &in); err != nil {
 		return "", false
@@ -276,5 +340,6 @@ func goalPreview(arguments, zone, current string) (string, bool) {
 		}
 	}
 	line("Status", in.Status)
+	line("Kept for check-ins, not shown on the goal", in.Private)
 	return strings.TrimRight(b.String(), "\n"), true
 }

@@ -133,6 +133,17 @@ func TestGoalNotesStayOutOfTheUserTurn(t *testing.T) {
 			t.Errorf("system prompt lacks %q", want)
 		}
 	}
+	if !strings.Contains(system, goalPrivacy) {
+		t.Error("check-in is not told to leave personal information out")
+	}
+	if strings.Contains(prompt, "private_details") {
+		t.Error("the check-in turn should carry only the title and objective")
+	}
+	for _, name := range []string{"goal_create", "goal_update", "goal_progress"} {
+		if !strings.Contains(*toolTable[name].def.Function.Description, goalPrivacy) {
+			t.Errorf("%s does not ask for goals without personal information", name)
+		}
+	}
 	if strings.Count(system, "</goal_record>") != 1 {
 		t.Errorf("a note closed the record early:\n%s", system)
 	}
@@ -144,5 +155,48 @@ func TestGoalUpdatePreviewNamesTheGoal(t *testing.T) {
 	got := a.preview(context.Background(), llm.ToolCall{Name: "goal_update", Arguments: `{"goal_id":"g","status":"paused"}`})
 	if got != "Changes to \"Run 10k\"\nStatus: paused" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestGoalPrivateDetailsReachCheckinsOnly(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{})
+	goalCall(a, "s", "goal_create", `{"title":"Lose weight","objective":"Lose weight steadily.","private_details":"Now 90 kg, aiming for 80 kg."}`)
+	goals, err := a.Store.ListGoals(context.Background())
+	if err != nil || len(goals) != 1 {
+		t.Fatalf("goals %+v, %v", goals, err)
+	}
+	g := goals[0]
+	if strings.Contains(GoalCheckinPrompt(g), "90 kg") {
+		t.Error("private details are in the check-in turn")
+	}
+	if got := a.goalContext(context.Background(), g.SessionID); !strings.Contains(got, "Now 90 kg") {
+		t.Errorf("check-in cannot see the private details:\n%s", got)
+	}
+	// A progress entry may replace them, but a blank does not wipe them.
+	goalCall(a, g.SessionID, "goal_progress", `{"note":"On track","private_details":"Now 88 kg, aiming for 80 kg."}`)
+	goalCall(a, g.SessionID, "goal_progress", `{"note":"Still on track","private_details":""}`)
+	g, _ = a.Store.GetGoal(context.Background(), g.ID)
+	if g.PrivateDetails != "Now 88 kg, aiming for 80 kg." {
+		t.Errorf("private details %q", g.PrivateDetails)
+	}
+}
+
+func TestGoalTextCannotRepeatPrivateMeasurements(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{})
+	got := goalCall(a, "s", "goal_create", `{"title":"Lose weight","objective":"Get from 90kg to 80 kg.","private_details":"Now 90 kg, aiming for 80 kg."}`)
+	if goals, _ := a.Store.ListGoals(context.Background()); len(goals) != 0 || !strings.Contains(got, "private_details") {
+		t.Fatalf("saved %+v: %s", goals, got)
+	}
+	goalCall(a, "s", "goal_create", `{"title":"Lose weight","objective":"Lose weight steadily.","private_details":"Now 90 kg, aiming for 80 kg."}`)
+	goals, _ := a.Store.ListGoals(context.Background())
+	if len(goals) != 1 {
+		t.Fatalf("goals %+v", goals)
+	}
+	g := goals[0]
+	goalCall(a, g.SessionID, "goal_progress", `{"note":"Down from 90 KG"}`)
+	goalCall(a, "s", "goal_update", `{"goal_id":"`+g.ID+`","plan":["Reach 80 kg"]}`)
+	notes, _ := a.Store.GoalNotes(context.Background(), g.ID, 5)
+	if after, _ := a.Store.GetGoal(context.Background(), g.ID); len(notes) != 0 || len(after.Plan) != 0 {
+		t.Errorf("a private weight was written: notes %+v, plan %+v", notes, after.Plan)
 	}
 }
