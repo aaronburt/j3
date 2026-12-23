@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
 import com.mikepenz.markdown.compose.MarkdownElement
@@ -194,7 +195,7 @@ private fun Transcript(chat: ChatState, actions: Actions, modifier: Modifier) {
                 when (row) {
                     is ChatRow.Said -> when (val item = row.item) {
                         is ChatItem.User -> UserBubble(item, actions)
-                        is ChatItem.Reply -> Reply(item.text)
+                        is ChatItem.Reply -> MarkdownText(item.text)
                         else -> {}
                     }
                     is ChatRow.Steps -> Steps(row, chat.transcript.running, actions)
@@ -244,7 +245,7 @@ private fun UserBubble(item: ChatItem.User, actions: Actions) {
 }
 
 @Composable
-private fun Reply(text: String) {
+fun MarkdownText(text: String, body: TextStyle = MaterialTheme.typography.bodyLarge) {
     // retainState keeps the old rendering up while new text is parsed.
     val state = rememberMarkdownState(text, retainState = true)
     // HTML in a reply is shown as the text it is, as the web UI does.
@@ -276,6 +277,11 @@ private fun Reply(text: String) {
             components = components,
             // The library's headings are display sizes, far too big for a chat.
             typography = markdownTypography(
+                text = body,
+                paragraph = body,
+                ordered = body,
+                bullet = body,
+                list = body,
                 h1 = type.headlineSmall,
                 h2 = type.titleLarge,
                 h3 = type.titleMedium,

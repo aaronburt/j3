@@ -99,6 +99,7 @@ private fun GoalCard(goal: Goal, actions: Actions) {
                 Text("Jammy needs your answer", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 Text(goal.question, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
+            Checkins(goal.notes)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (goal.sessionId.isNotEmpty()) {
                     if (goal.question.isNotEmpty()) Button(onClick = { actions.openChat(goal.sessionId) }) { Text("Reply") }

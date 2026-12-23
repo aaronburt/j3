@@ -138,6 +138,20 @@ data class ClientMessage(
 @Serializable
 data class GoalStep(val text: String = "", val done: Boolean = false)
 
+/** An entry in a goal's log. Older servers send only the note. */
+@Serializable
+data class GoalNote(
+    val id: Long = 0,
+    val note: String = "",
+    /** What the check-in did and now understands, on the entry that ended it. */
+    val summary: String = "",
+    /** The plan steps finished with this entry. */
+    val steps: List<String> = emptyList(),
+    /** The same for every entry of one check-in, null outside one. */
+    @SerialName("checkin_at") val checkinAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
 @Serializable
 data class Goal(
     val id: String,
@@ -150,6 +164,8 @@ data class Goal(
     /** What Jammy is waiting to be told, or empty. */
     val question: String = "",
     @SerialName("session_id") val sessionId: String = "",
+    /** Oldest first. */
+    val notes: List<GoalNote> = emptyList(),
 )
 
 /** One line of the activity feed: a tool call, a scheduled run or a network request. */
