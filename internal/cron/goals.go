@@ -39,6 +39,11 @@ type Goals struct {
 	// Deliver, when set, receives each check-in's result.
 	Deliver func(Checkin)
 
+	// Tidy, when set, rewrites the on-screen text of goals saved by older
+	// versions. It runs before the first check-ins and again, if it failed, an
+	// hour later.
+	Tidy func(context.Context) error
+
 	timeout  time.Duration
 	interval time.Duration
 	stopWait time.Duration
@@ -81,7 +86,16 @@ func (g *Goals) Start(ctx context.Context) {
 		defer g.active.Done()
 		t := time.NewTicker(g.interval)
 		defer t.Stop()
+		tidy, tidyAt := g.Tidy, time.Time{}
 		for {
+			if tidy != nil && !g.now().Before(tidyAt) {
+				if err := tidy(base); err == nil {
+					tidy = nil
+				} else if base.Err() == nil {
+					log.Printf("goals: tidy: %v", err)
+					tidyAt = g.now().Add(time.Hour)
+				}
+			}
 			g.RunDue()
 			select {
 			case <-base.Done():

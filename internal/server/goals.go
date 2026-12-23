@@ -31,6 +31,7 @@ type goalJSON struct {
 	ID              string           `json:"id"`
 	Title           string           `json:"title"`
 	Objective       string           `json:"objective"`
+	Instructions    string           `json:"instructions"`
 	Plan            []store.GoalStep `json:"plan"`
 	Schedule        string           `json:"schedule"`
 	Status          string           `json:"status"`
@@ -44,19 +45,28 @@ type goalJSON struct {
 
 // goalRequest changes only the fields that are present.
 type goalRequest struct {
-	Title     *string           `json:"title"`
-	Objective *string           `json:"objective"`
-	Plan      *[]store.GoalStep `json:"plan"`
-	Schedule  *string           `json:"schedule"`
-	Status    *string           `json:"status"`
+	Title     *string `json:"title"`
+	Objective *string `json:"objective"`
+	// Instructions is how check-ins should work; the goal's card leaves it out.
+	Instructions *string           `json:"instructions"`
+	Plan         *[]store.GoalStep `json:"plan"`
+	Schedule     *string           `json:"schedule"`
+	Status       *string           `json:"status"`
 }
 
 func (req goalRequest) apply(g *store.Goal) {
+	// What the user typed is not to be rewritten afterwards.
+	if (req.Title != nil && *req.Title != g.Title) || (req.Objective != nil && *req.Objective != g.Objective) {
+		g.NeedsTidy = false
+	}
 	if req.Title != nil {
 		g.Title = *req.Title
 	}
 	if req.Objective != nil {
 		g.Objective = *req.Objective
+	}
+	if req.Instructions != nil {
+		g.Instructions = *req.Instructions
 	}
 	if req.Plan != nil {
 		g.Plan = *req.Plan
@@ -75,7 +85,7 @@ func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error)
 		return goalJSON{}, err
 	}
 	out := goalJSON{
-		ID: g.ID, Title: g.Title, Objective: g.Objective, Plan: g.Plan, Schedule: g.Schedule,
+		ID: g.ID, Title: g.Title, Objective: g.Objective, Instructions: g.Instructions, Plan: g.Plan, Schedule: g.Schedule,
 		Status: g.Status, Question: g.Question, SessionID: g.SessionID,
 		NextCheckAt: g.NextCheckAt, LastCheckAt: g.LastCheckAt, LastCheckStatus: g.LastCheckStatus,
 		Notes: make([]goalNoteJSON, len(notes)),

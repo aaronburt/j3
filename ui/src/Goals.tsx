@@ -31,6 +31,7 @@ function toPlan(text: string, old: GoalStep[]): GoalStep[] {
 function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () => void; onCancel: () => void }) {
   const [title, setTitle] = useState(goal?.title ?? "");
   const [objective, setObjective] = useState(goal?.objective ?? "");
+  const [instructions, setInstructions] = useState(goal?.instructions ?? "");
   const [plan, setPlan] = useState(goal?.plan.map((s) => s.text).join("\n") ?? "");
   const [schedule, setSchedule] = useState<ScheduleForm>(goal ? parseSchedule(goal.schedule) : defaultSchedule);
   const [saving, setSaving] = useState(false);
@@ -42,7 +43,7 @@ function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () =>
     if (saving) return;
     setSaving(true);
     setError("");
-    const body = { title, objective, plan: toPlan(plan, goal?.plan ?? []), schedule: buildSchedule(schedule) };
+    const body = { title, objective, instructions, plan: toPlan(plan, goal?.plan ?? []), schedule: buildSchedule(schedule) };
     try {
       if (goal) {
         // An untouched schedule is left out so a pending check-in is not moved.
@@ -77,6 +78,12 @@ function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved: () =>
           className={cx(inputClass, "resize-y")}
         />
       </label>
+      {goal && (
+        <label className={field}>
+          Instructions for check-ins (not shown on the goal)
+          <textarea rows={goal.instructions ? 5 : 2} value={instructions} onChange={(e) => setInstructions(e.target.value)} maxLength={4000} className={cx(inputClass, "resize-y")} />
+        </label>
+      )}
       <label className={field}>
         Plan, one step per line{goal ? "" : " (leave empty and Jammy drafts one)"}
         <textarea rows={goal ? Math.max(3, goal.plan.length) : 2} value={plan} onChange={(e) => setPlan(e.target.value)} className={cx(inputClass, "resize-y")} />
@@ -205,20 +212,25 @@ function GoalCard({ goal, refresh, onOpen }: { goal: GoalJSON; refresh: () => vo
         </div>
         <Menu label={`More for ${goal.title}`} items={menu} />
       </div>
-      <p className="goal-objective">{goal.objective}</p>
-      <GoalProgress plan={goal.plan} />
-      {goal.plan.length > 0 && (
-        <ul className="goal-steps">
-          {goal.plan.map((s, i) => (
-            <li key={`${i}-${s.text}`}>
-              <button type="button" role="checkbox" aria-checked={s.done} className={cx(s.done && "done")} onClick={() => toggle(i)}>
-                <span className="goal-mark">{s.done ? <Icon name="check" size={16} /> : <i />}</span>
-                <span>{s.text}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* The middle of the card scrolls, so long text never makes it taller. */}
+      <div className="goal-body">
+        <p className="goal-objective">{goal.objective}</p>
+        <GoalProgress plan={goal.plan} />
+        {goal.plan.length > 0 && (
+          <ul className="goal-steps">
+            {goal.plan.map((s, i) => (
+              <li key={`${i}-${s.text}`}>
+                <button type="button" role="checkbox" aria-checked={s.done} className={cx(s.done && "done")} onClick={() => toggle(i)}>
+                  <span className="goal-mark">{s.done ? <Icon name="check" size={16} /> : <i />}</span>
+                  <span className="goal-step-text" title={s.text}>
+                    {s.text}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {goal.question && (
         <div className="goal-question">
           <b>Jammy needs your answer</b>

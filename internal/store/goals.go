@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -39,6 +40,12 @@ type Goal struct {
 	UpdatedAt       time.Time
 	// PrivateDetails is for the assistant's check-ins only; no screen shows it.
 	PrivateDetails string
+	// Instructions is how check-ins should do the work. The goal's card does
+	// not show it.
+	Instructions string
+	// NeedsTidy marks a goal saved before instructions were kept apart, whose
+	// on-screen text has not been tidied yet.
+	NeedsTidy bool
 }
 
 type GoalNote struct {
@@ -47,13 +54,14 @@ type GoalNote struct {
 	CreatedAt time.Time
 }
 
-const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details`
+const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy`
 
 func scanGoal(r scanner) (Goal, error) {
 	var g Goal
 	var plan string
 	err := r.Scan(&g.ID, &g.Title, &g.Objective, &plan, &g.Schedule, &g.Status, &g.Question, &g.SessionID,
-		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt, &g.PrivateDetails)
+		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt, &g.PrivateDetails,
+		&g.Instructions, &g.NeedsTidy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
@@ -80,8 +88,8 @@ func (s *Store) CreateGoal(ctx context.Context, g Goal) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails)
+		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details, instructions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails, g.Instructions)
 	return err
 }
 
@@ -134,9 +142,11 @@ func (s *Store) MutateGoal(ctx context.Context, id string, change func(g *Goal) 
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE goals SET title = ?, objective = ?, plan_json = ?, schedule = ?, status = ?, question = ?, session_id = ?,
-		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, instructions = ?, needs_tidy = ?,
+		   updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		g.Title, g.Objective, plan, g.Schedule, g.Status, g.Question, g.SessionID,
-		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, g.PrivateDetails, id); err != nil {
+		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, g.PrivateDetails,
+		g.Instructions, g.NeedsTidy, id); err != nil {
 		return Goal{}, err
 	}
 	if note != "" {
@@ -170,6 +180,80 @@ func (s *Store) GoalNotes(ctx context.Context, goalID string, limit int) ([]Goal
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// GoalTidy is a goal's on-screen text rewritten by TidyGoal.
+type GoalTidy struct {
+	Title, Objective, Instructions, Question, PrivateDetails string
+	Plan                                                     []string
+	// Notes maps a progress entry's id to its new text.
+	Notes map[int64]string
+}
+
+// ErrGoalChanged means the goal was edited while it was being tidied.
+var ErrGoalChanged = errors.New("the goal changed while it was being tidied")
+
+// TidyGoal replaces the on-screen text of a goal still marked NeedsTidy, keeping
+// what it replaces in original_json, and renames the goal's chat and notice to
+// match. seen is the goal the new text was written from.
+func (s *Store) TidyGoal(ctx context.Context, seen Goal, t GoalTidy) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	g, err := scanGoal(tx.QueryRowContext(ctx, `SELECT `+goalCols+` FROM goals WHERE id = ?`, seen.ID))
+	if err != nil {
+		return err
+	}
+	same := g.NeedsTidy && g.Title == seen.Title && g.Objective == seen.Objective && g.Question == seen.Question &&
+		slices.EqualFunc(g.Plan, seen.Plan, func(a, b GoalStep) bool { return a.Text == b.Text })
+	if !same || len(t.Plan) != len(g.Plan) {
+		return ErrGoalChanged
+	}
+	original := map[string]any{"title": g.Title, "objective": g.Objective, "plan": g.Plan, "question": g.Question}
+	notes := map[int64]string{}
+	for id := range t.Notes {
+		var old string
+		err := tx.QueryRowContext(ctx, `SELECT note FROM goal_notes WHERE id = ? AND goal_id = ?`, id, g.ID).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		notes[id] = old
+		if _, err := tx.ExecContext(ctx, `UPDATE goal_notes SET note = ? WHERE id = ?`, t.Notes[id], id); err != nil {
+			return err
+		}
+	}
+	original["notes"] = notes
+	kept, err := json.Marshal(original)
+	if err != nil {
+		return err
+	}
+	for i := range g.Plan {
+		g.Plan[i].Text = t.Plan[i]
+	}
+	plan, err := planJSON(g.Plan)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE goals SET title = ?, objective = ?, instructions = ?, plan_json = ?, question = ?, private_details = ?,
+		   needs_tidy = 0, original_json = ? WHERE id = ?`,
+		t.Title, t.Objective, t.Instructions, plan, t.Question, t.PrivateDetails, string(kept), g.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET title = ? WHERE id = ? AND title = ?`,
+		"Goal: "+t.Title, g.SessionID, "Goal: "+g.Title); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE notices SET title = ? WHERE title = ? AND (key = ? OR session_id = ?)`,
+		t.Title, g.Title, "goal:"+g.ID, g.SessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DeleteGoal removes the goal and its log. Its chat is left in place.

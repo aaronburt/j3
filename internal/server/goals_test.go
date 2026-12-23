@@ -48,6 +48,23 @@ func TestGoalsAPI(t *testing.T) {
 	if u.Title != "Ship" || len(u.Plan) != 1 || !u.Plan[0].Done || !u.NextCheckAt.Equal(*g.NextCheckAt) {
 		t.Fatalf("%+v", u)
 	}
+	// Ticking a step leaves an old goal due for tidying; retyping its text does not.
+	if _, err := st.MutateGoal(t.Context(), g.ID, func(x *store.Goal) (string, error) {
+		x.NeedsTidy = true
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	do("PUT", "/api/goals/"+g.ID, `{"title":"Ship","plan":[{"text":"write it"}]}`, http.StatusOK)
+	if got, _ := st.GetGoal(t.Context(), g.ID); !got.NeedsTidy {
+		t.Fatal("an unrelated edit cancelled the tidy")
+	}
+	if e := do("PUT", "/api/goals/"+g.ID, `{"objective":"Ship v3","instructions":"Ask before tagging."}`, http.StatusOK); e.Instructions != "Ask before tagging." {
+		t.Fatalf("%+v", e)
+	}
+	if got, _ := st.GetGoal(t.Context(), g.ID); got.NeedsTidy {
+		t.Fatal("the user's own text would be rewritten")
+	}
 	if p := do("PUT", "/api/goals/"+g.ID, `{"status":"paused"}`, http.StatusOK); p.NextCheckAt != nil {
 		t.Fatalf("%+v", p)
 	}

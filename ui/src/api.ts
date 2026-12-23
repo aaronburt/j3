@@ -740,6 +740,8 @@ export type GoalJSON = {
   id: string;
   title: string;
   objective: string;
+  /** How check-ins should work; kept off the goal's card. */
+  instructions: string;
   plan: GoalStep[];
   schedule: string;
   status: GoalStatus;
@@ -752,7 +754,7 @@ export type GoalJSON = {
   notes: { id: number; note: string; created_at: string }[];
 };
 
-export type GoalInput = { title?: string; objective?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus };
+export type GoalInput = { title?: string; objective?: string; instructions?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus };
 
 export async function listGoals(): Promise<GoalJSON[]> {
   return request<GoalJSON[]>("GET", "/api/goals");
