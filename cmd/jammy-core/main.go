@@ -309,6 +309,7 @@ func main() {
 		audit.record(e)
 		if !e.Allowed {
 			srv.Hub.Publish(agent.Event{Type: "egress_blocked", Text: e.Host})
+			srv.NoticeBlocked(e.Host)
 		}
 	}
 	scheduler := cron.New(db, srv, runtimeCfg, srv.Hub.Publish)

@@ -420,6 +420,7 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request, method str
 		s.notify("Jammy: new sign-in",
 			"New sign-in with "+method+" on "+deviceName(r.UserAgent())+". If it wasn't you, change your password and log out everywhere.",
 			"devices")
+		s.addNotice(store.Notice{Key: "sign_in:" + newID(), Kind: "sign_in", Title: deviceName(r.UserAgent())})
 	}
 	http.SetCookie(w, authCookie(r, knownCookieName, known, time.Now().Add(knownLifetime), int(knownLifetime/time.Second)))
 	w.WriteHeader(http.StatusNoContent)

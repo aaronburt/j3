@@ -220,17 +220,18 @@ func (s *Server) checkGoal(w http.ResponseWriter, r *http.Request) {
 // DeliverCheckin tells the user about a finished check-in. The report is
 // already in the goal's chat; a run with nothing new stays quiet.
 func (s *Server) DeliverCheckin(res cron.Checkin) {
-	title := ""
+	title, kind := "", ""
 	switch {
 	case strings.HasPrefix(res.Status, "error: "):
-		title = "Jammy check-in failed"
+		title, kind = "Jammy check-in failed", "goal_failed"
 	case res.Goal.Question != "":
-		title = "Jammy needs your answer"
+		title, kind = "Jammy needs your answer", store.NoticeQuestion
 	case res.Report != "":
-		title = "Jammy checked in on a goal"
+		title, kind = "Jammy checked in on a goal", "goal_report"
 	default:
 		return
 	}
 	// Only the goal's name: a notification may pass through a public server.
 	s.notify(title, res.Goal.Title, "id="+res.Goal.SessionID)
+	s.addNotice(store.Notice{Key: "goal:" + res.Goal.ID, Kind: kind, Title: res.Goal.Title, SessionID: res.Goal.SessionID})
 }

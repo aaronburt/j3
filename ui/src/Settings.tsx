@@ -486,6 +486,47 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         </div>
       )}
 
+      <Card className="min-w-0 basis-full">
+        <div className="px-4 py-3.5 font-bold">Appearance</div>
+        <Row>
+          <span className="flex-1 font-semibold">Dark mode</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={dark}
+            aria-label="Dark mode"
+            onClick={toggleDark}
+            className={cx("flex h-7 w-12 rounded-full p-[3px]", dark ? "justify-end bg-accent" : "bg-line")}
+          >
+            <i className="block size-[22px] rounded-full bg-white" />
+          </button>
+        </Row>
+        <Row className="flex-wrap">
+          <span className="flex-1 font-semibold">Flavour</span>
+          <div role="group" aria-label="Flavour" className="inline-flex flex-none overflow-hidden rounded-[10px] border border-line">
+            {flavours.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                aria-label={f.value}
+                title={f.value}
+                aria-pressed={flavour === f.value}
+                onClick={() => setFlavour(f.value)}
+                className={cx("flex h-10 w-12 items-center justify-center border-0", flavour === f.value ? "bg-soft" : "bg-transparent")}
+              >
+                <span className="block size-4 rounded-full" style={{ background: `oklch(0.6 0.2 ${f.hue})` }} />
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row>
+          <span className="flex-1 font-semibold">This browser</span>
+          <button type="button" className="pbtn" onClick={logout}>
+            Log out
+          </button>
+        </Row>
+      </Card>
+
       <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
         <div className="px-4 py-3.5 font-bold">Providers</div>
         {settings.providers.map((p) => (
@@ -1011,45 +1052,6 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
 
       <Security logoutEverywhere={logoutEverywhere} />
 
-      <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[360px]">
-        <div className="font-bold">Appearance</div>
-        <div className="text-[11px] font-bold uppercase tracking-wider text-muted">Flavour</div>
-        <div role="group" aria-label="Flavour" className="inline-flex self-start overflow-hidden rounded-[10px] border border-line">
-          {flavours.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              aria-label={f.value}
-              title={f.value}
-              aria-pressed={flavour === f.value}
-              onClick={() => setFlavour(f.value)}
-              className={cx("flex h-10 w-12 items-center justify-center border-0", flavour === f.value ? "bg-soft" : "bg-transparent")}
-            >
-              <span className="block size-4 rounded-full" style={{ background: `oklch(0.6 0.2 ${f.hue})` }} />
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card className="basis-full md:hidden">
-        <div className="px-4 py-3.5 font-bold">Account</div>
-        <Row>
-          <span className="flex-1 font-semibold">Dark mode</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={dark}
-            aria-label="Dark mode"
-            onClick={toggleDark}
-            className={cx("flex h-7 w-12 rounded-full p-[3px]", dark ? "justify-end bg-accent" : "bg-line")}
-          >
-            <i className="block size-[22px] rounded-full bg-white" />
-          </button>
-        </Row>
-        <Row>
-          <IconButton icon="logout" label="Log out" tone="danger" size={44} wide className="w-full" onClick={logout} />
-        </Row>
-      </Card>
     </div>
   );
 }

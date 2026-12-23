@@ -695,6 +695,29 @@ export async function replyApproval(id: string, approve: boolean): Promise<void>
   await request<void>("POST", `/api/approvals/${encodeURIComponent(id)}`, { approve });
 }
 
+/** News for the bell, kept until it is dismissed. Approvals are listed apart. */
+export type NoticeJSON = {
+  id: number;
+  kind: string;
+  title: string;
+  question?: string;
+  session_id: string;
+  created_at: string;
+};
+
+export async function listNotices(): Promise<NoticeJSON[]> {
+  return request<NoticeJSON[]>("GET", "/api/notices");
+}
+
+export async function dismissNotice(id: number): Promise<void> {
+  await request<void>("DELETE", `/api/notices/${id}`);
+}
+
+/** Dismisses every notice up to this id, so one that just arrived stays. */
+export async function dismissNotices(upTo: number): Promise<void> {
+  await request<void>("DELETE", `/api/notices?up_to=${upTo}`);
+}
+
 export type NotificationsJSON = { url: string; has_token: boolean; public_url: string };
 
 export async function getNotifications(): Promise<NotificationsJSON> {

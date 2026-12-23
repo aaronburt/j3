@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
 import { ApiError, search, type Page, type SearchHitJSON, type Session } from "./api";
 import { Icon, Jar, type IconName } from "./icons";
 import { displayTitle, groupSessions } from "./history";
+import { settingsPages } from "./SettingsFrame";
 import { cx } from "./ui";
 
 type DockProps = {
@@ -10,22 +11,22 @@ type DockProps = {
   historyOpen: boolean;
   toggleHistory: () => void;
   newChat: () => void;
-  blocked: number;
   approvals: number;
   questions: number;
-  dark: boolean;
-  toggleDark: () => void;
+  /** What the bell counts: waiting requests and undismissed news. */
+  news: number;
+  bellOpen: boolean;
+  toggleBell: () => void;
 };
 
-export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, approvals, questions, dark, toggleDark }: DockProps) {
-  const item = (id: string, icon: IconName, label: string, target: Page, badge = 0) => (
-    <button id={id} type="button" className="dock-btn" title={label} aria-current={page === target ? "page" : undefined} onClick={() => setPage(target)}>
+export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, approvals, questions, news, bellOpen, toggleBell }: DockProps) {
+  const item = (id: string, icon: IconName, label: string, target: Page, current: boolean, badge = 0) => (
+    <button id={id} type="button" className="dock-btn" title={label} aria-current={current ? "page" : undefined} onClick={() => setPage(target)}>
       <Icon name={icon} size={20} />
       <span className="lbl">{label}</span>
       {badge > 0 && <span className="dock-badge">{badge}</span>}
     </button>
   );
-  const theme = `Theme: ${dark ? "dark" : "light"}`;
 
   return (
     <nav className="dock" aria-label="Jammy">
@@ -47,20 +48,26 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
       <button id="newBtn" type="button" className="dock-btn" aria-label="New chat" title="New chat" onClick={newChat}>
         <Icon name="plus" size={20} />
       </button>
-      {item("homeTab", "home", "Home", "home", approvals)}
-      {item("chatsTab", "chat", "Chats", "chat")}
-      {item("goalsTab", "target", "Goals", "goals", questions)}
-      {item("activityTab", "activity", "Activity", "activity")}
-      <hr className="dock-rule" />
-      {item("appsTab", "apps", "Apps", "apps")}
-      {item("memoryTab", "brain", "Memory", "brain")}
-      {item("mcpTab", "network", "Network", "network", blocked)}
+      {/* Pinned apps are reached from Home. */}
+      {item("homeTab", "home", "Home", "home", page === "home" || page === "apps", approvals)}
+      {item("chatsTab", "chat", "Chats", "chat", page === "chat")}
+      {item("goalsTab", "target", "Goals", "goals", page === "goals", questions)}
       <div className="spacer" />
-      <button id="themeBtn" type="button" className="dock-btn" aria-label={theme} title={theme} onClick={toggleDark}>
-        <Icon name="moon" size={20} />
-        <span className="lbl">Theme</span>
+      <button
+        id="bellBtn"
+        type="button"
+        className="dock-btn"
+        title="Notifications"
+        aria-label={news > 0 ? `Notifications, ${news} new` : "Notifications"}
+        aria-expanded={bellOpen}
+        aria-controls="notifications"
+        onClick={toggleBell}
+      >
+        <Icon name="bell" size={20} />
+        <span className="lbl">Notifications</span>
+        {news > 0 && <span className="dock-badge">{news > 99 ? "99+" : news}</span>}
       </button>
-      {item("openSettings", "settings", "Settings", "settings")}
+      {item("openSettings", "settings", "Settings", "settings", settingsPages.includes(page))}
     </nav>
   );
 }
@@ -313,46 +320,6 @@ export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarP
             }}
           >
             Goals
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("activity");
-            }}
-          >
-            Activity
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("apps");
-            }}
-          >
-            Apps
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("brain");
-            }}
-          >
-            Brain and memory
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("network");
-            }}
-          >
-            Network and security
           </button>
           <button
             className="menu-nav"

@@ -108,6 +108,7 @@ Server to client. Events for all chats arrive on every socket, so filter by
 | `approval_required` | `tool_call_id`, `name`, `text` (preview), `reason?`. |
 | `approval_resolved` | `tool_call_id`, `text` is `approved` or `denied`. |
 | `approvals_changed` | Reload `GET /api/approvals`. |
+| `notices_changed` | Reload `GET /api/notices`. |
 | `cost_update` | `tokens_in`, `tokens_out`, `cost_usd`. |
 | `steer_applied`, `goal_extended` | The turn took a new message, or got more steps. |
 | `session_updated` | Reload the chat list. |
@@ -120,6 +121,18 @@ Approvals that no open connection owns: scheduled runs, and chats whose socket
 has closed. `GET /api/approvals` returns
 `[{id, session_id, title, tool, preview, reason?, created_at}]`;
 `POST /api/approvals/{id}` takes `{"approve": true|false}`.
+
+## Notices
+
+What the bell in the web UI lists, newest first. Approvals are not among them.
+
+- `GET /api/notices` returns `[{ "id", "kind", "title", "question"?, "session_id", "created_at" }]`.
+  `kind` is `report`, `job_failed`, `question`, `goal_report`, `goal_failed`,
+  `reply`, `reply_failed`, `sign_in` or `blocked`. Show the title of a kind you
+  do not know. `session_id` is empty when there is no chat to open.
+- `DELETE /api/notices/{id}` dismisses one.
+- `DELETE /api/notices?up_to={id}` dismisses that one and every older one, so a
+  notice that arrived since you loaded the list stays.
 
 ## Scheduled jobs
 

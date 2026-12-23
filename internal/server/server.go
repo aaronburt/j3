@@ -35,6 +35,7 @@ type Server struct {
 	Hub             *Hub
 	live            liveRegistry
 	inbox           approvalInbox
+	blocked         blockedHosts
 	Cron            CronControl
 	Goals           GoalControl
 	SyncProviders   func(rc *config.RuntimeConfig) error
@@ -157,6 +158,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/notifications", s.getNotifications)
 	mux.HandleFunc("PUT /api/notifications", s.putNotifications)
 	mux.HandleFunc("POST /api/notifications/test", s.testNotification)
+	mux.HandleFunc("GET /api/notices", s.listNotices)
+	mux.HandleFunc("DELETE /api/notices", s.dismissNotices)
+	mux.HandleFunc("DELETE /api/notices/{id}", s.dismissNotice)
 	mux.HandleFunc("GET /api/goals", s.listGoals)
 	mux.HandleFunc("POST /api/goals", s.createGoal)
 	mux.HandleFunc("PUT /api/goals/{id}", s.updateGoal)

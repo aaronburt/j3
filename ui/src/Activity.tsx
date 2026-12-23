@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { collapseNetwork, describe, groupByDay, hostList } from "./activity";
 import { ApiError, listActivity, type ActivityEntry, type ActivityKind, type ActivityStatus, type Session } from "./api";
 import { displayTitle } from "./history";
@@ -23,12 +23,15 @@ const statusNote: Partial<Record<ActivityStatus, string>> = {
 };
 
 type Props = {
+  /** What the Network filter shows in place of the feed, or null for the feed. */
+  network: ReactNode;
+  onNetwork: (show: boolean) => void;
   socket: Socket | null;
   sessions: Session[];
   onOpen: (sessionId: string) => void;
 };
 
-export function Activity({ socket, sessions, onOpen }: Props) {
+export function Activity({ network, onNetwork, socket, sessions, onOpen }: Props) {
   const [kind, setKind] = useState<ActivityKind>("all");
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [next, setNext] = useState("");
@@ -91,67 +94,71 @@ export function Activity({ socket, sessions, onOpen }: Props) {
     };
   }, [socket, load]);
 
-  // The network view is the raw log, so only the mixed views fold requests together.
-  const items = kind === "network" ? entries.map((e) => ({ kind: "entry" as const, entry: e })) : collapseNetwork(entries);
-  const days = groupByDay(items);
+  const days = groupByDay(collapseNetwork(entries));
   const known = new Set(sessions.map((s) => s.id));
 
   return (
-    <div className="screen screen-activity">
-      <header className="screen-head">
-        <h1>Activity</h1>
-        <button type="button" className="pbtn text" disabled={loading} onClick={() => load("")}>
-          Refresh
-        </button>
-      </header>
-      <div role="group" aria-label="Activity filter" className="filters">
-        {filters.map((f) => (
-          <button
-            key={f.value}
-            type="button"
-            aria-pressed={kind === f.value}
-            onClick={() => {
-              if (f.value === kind) return;
-              setEntries([]);
-              setNext("");
-              setLoading(true);
-              setKind(f.value);
-            }}
-          >
-            {f.label}
+    <>
+      <div className="activity-bar">
+        <div role="group" aria-label="Activity filter" className="filters">
+          {filters.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              aria-pressed={(network ? "network" : kind) === f.value}
+              onClick={() => {
+                onNetwork(f.value === "network");
+                if (f.value === "network" || f.value === kind) return;
+                setEntries([]);
+                setNext("");
+                setLoading(true);
+                setKind(f.value);
+              }}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {!network && (
+          <button type="button" className="pbtn text" disabled={loading} onClick={() => load("")}>
+            Refresh
           </button>
-        ))}
+        )}
       </div>
-      {error && (
-        <div role="alert" className="err-card">
-          {error}
-        </div>
-      )}
-      {days.map((d) => (
-        <section key={d.day} aria-label={d.day} className="activity-day">
-          <h2>{d.day}</h2>
-          {d.items.map((item) =>
-            item.kind === "entry" ? (
-              <Entry key={item.entry.id} entry={item.entry} canOpen={known.has(item.entry.session_id ?? "")} onOpen={onOpen} />
-            ) : item.entries.length === 1 ? (
-              <Entry key={item.id} entry={item.entries[0]} canOpen={false} onOpen={onOpen} />
-            ) : (
-              <NetworkGroup key={item.id} entries={item.entries} />
-            ),
+      {network ?? (
+        <div className="activity-feed">
+          {error && (
+            <div role="alert" className="err-card">
+              {error}
+            </div>
           )}
-        </section>
-      ))}
-      {entries.length === 0 && !error && (
-        <div className="py-6 text-center text-muted">
-          {loading ? "Loading…" : next ? "Nothing in the latest history." : "Nothing here yet."}
+          {days.map((d) => (
+            <section key={d.day} aria-label={d.day} className="activity-day">
+              <h2>{d.day}</h2>
+              {d.items.map((item) =>
+                item.kind === "entry" ? (
+                  <Entry key={item.entry.id} entry={item.entry} canOpen={known.has(item.entry.session_id ?? "")} onOpen={onOpen} />
+                ) : item.entries.length === 1 ? (
+                  <Entry key={item.id} entry={item.entries[0]} canOpen={false} onOpen={onOpen} />
+                ) : (
+                  <NetworkGroup key={item.id} entries={item.entries} />
+                ),
+              )}
+            </section>
+          ))}
+          {entries.length === 0 && !error && (
+            <div className="py-6 text-center text-muted">
+              {loading ? "Loading…" : next ? "Nothing in the latest history." : "Nothing here yet."}
+            </div>
+          )}
+          {next && (
+            <button type="button" className="pbtn text self-start" disabled={loading} onClick={() => load(next)}>
+              {loading ? "Loading…" : "Show older"}
+            </button>
+          )}
         </div>
       )}
-      {next && (
-        <button type="button" className="pbtn text self-start" disabled={loading} onClick={() => load(next)}>
-          {loading ? "Loading…" : "Show older"}
-        </button>
-      )}
-    </div>
+    </>
   );
 }
 
