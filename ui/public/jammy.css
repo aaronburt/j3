@@ -843,7 +843,7 @@ button { cursor: pointer; }
   .dock { position: relative; width: auto; height: calc(54px + env(safe-area-inset-top, 0px)); flex-direction: row; justify-content: flex-start; align-items: center; gap: 2px; padding: env(safe-area-inset-top, 0px) max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px)); overflow: visible; z-index: 22; border-right: 0; border-bottom: 1px solid var(--line); background: var(--bg); }
   .topbar #chatTitle { visibility: hidden; }
   #histBtn, #newBtn { display: grid; }
-  .dock .spacer, .dock .brand, #homeTab, #chatsTab, #goalsTab, #openSettings, .topbar .handoff-button { display: none; }
+  .dock .spacer, .dock .brand, #homeTab, #goalsTab, #openSettings, .topbar .handoff-button { display: none; }
   .dock .home { order: 1; width: 40px; height: 40px; justify-content: center; margin: 0; padding: 0; }
   .dock .home .jam { width: 30px; height: 30px; }
   .dock-btn { width: 40px; height: 40px; min-height: 40px; padding: 0; place-content: center; }
@@ -1041,46 +1041,60 @@ button.flat-card:hover { box-shadow: var(--shadow); }
 .home-note { margin: 0; color: var(--muted); font-size: 13px; }
 .home-starters { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.goals-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
-.goals-grid { display: grid; flex: 999 1 420px; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); align-items: start; gap: 16px; min-width: 0; }
-.goal-new, .goals-empty { grid-column: 1 / -1; }
-.goals-empty { margin: 0; color: var(--muted); }
-.goal-card { display: flex; flex-direction: column; gap: 10px; padding: 20px; }
-.goal-head { display: flex; align-items: flex-start; gap: 8px; }
-.goal-head > div:first-child { flex: 1; min-width: 0; }
-.goal-head .kebab { margin: -6px -8px 0 0; }
-.goal-head h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
-.goal-when { color: var(--muted); font-size: 12px; }
-.goal-when b { color: var(--accent); }
-.goal-warn { color: var(--warn); font-size: 12px; }
-.goal-body { display: flex; flex-direction: column; gap: 10px; max-height: 320px; overflow-y: auto; }
-.goal-body > * { flex: none; }
-.goal-objective { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-.goal-step-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.goal-steps { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.goal-steps button { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 3px 0; border: 0; background: none; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
-.goal-steps button.done { color: var(--muted); }
-.goal-mark { display: grid; place-items: center; flex: none; width: 16px; height: 22px; color: var(--ok); }
-.goal-mark i { width: 9px; height: 9px; border: 1.5px solid var(--muted); border-radius: 50%; }
-.goal-question { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
-.goal-question b { display: block; color: var(--accent); font-size: 14px; }
-.goal-checkin { padding-top: 6px; border-top: 1px solid var(--line); }
-.goal-checkin > button { display: flex; align-items: center; gap: 8px; padding: 6px 0; border: 0; background: none; color: var(--muted); font: 500 13px var(--f-body); }
-.goal-checkin .chev { transition: transform .15s; }
-.goal-checkin [aria-expanded="true"] .chev { transform: rotate(90deg); }
-.goal-checkin ul { display: flex; flex-direction: column; gap: 8px; max-height: 260px; margin: 6px 0 0; padding: 0; overflow: auto; color: var(--muted); font-size: 13px; list-style: none; }
-.goal-checkin li { white-space: pre-wrap; overflow-wrap: anywhere; }
-.goal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.jobs { display: flex; flex: 1 1 280px; flex-direction: column; min-width: 0; }
-.jobs h2 { margin: 0; font-size: 14px; font-weight: 600; }
-.jobs-note { margin: 4px 0 8px; color: var(--muted); font-size: 12px; }
-.job-row { display: flex; align-items: center; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
-.job-text { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.job-name { color: var(--fg); font-size: 15px; }
-.job-failed { color: var(--warn); }
-.jobs-new { align-self: flex-start; margin-top: 8px; }
-.job-form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding: 16px; }
+.detail { display: flex; flex-direction: column; gap: 18px; }
+.detail h2 { margin: 0; font: 700 24px/1.2 var(--f-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.detail h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.detail-head { display: flex; align-items: flex-start; gap: 8px; }
+.detail-head > div:first-child { flex: 1; min-width: 0; }
+.detail-head .kebab { margin-top: 2px; }
+.detail-when { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.detail-warn { color: var(--warn); }
+.detail-when + .detail-warn { font-size: 13px; }
+.detail-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+h3 + .detail-text { margin-top: 6px; }
+.detail-note { margin: 0; color: var(--muted); font-size: 14px; }
+.detail-link { margin-top: 12px; }
+.goal-ask { padding: 14px 16px; border-radius: 16px; background: var(--accent-soft); overflow-wrap: anywhere; }
+.goal-ask b { display: block; font-size: 14px; }
+.goal-columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: 32px; }
+.goal-columns > section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.goal-columns-head { display: flex; justify-content: space-between; gap: 8px; }
+.goal-columns-head span { color: var(--muted); font-size: 13px; }
+@container chat (max-width: 620px) { .goal-columns { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+.goal-steps { display: flex; flex-direction: column; margin: 2px 0 0; padding: 0; list-style: none; }
+.goal-steps li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; font-size: 14px; overflow-wrap: anywhere; }
+.goal-steps li.done { color: var(--muted); }
+.goal-mark { display: grid; place-items: center; flex: none; width: 18px; height: 22px; color: var(--ok); }
+.goal-mark i { width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; }
+.checkin { border-radius: 14px; background: color-mix(in oklch, var(--fg) 5%, transparent); font-size: 14px; line-height: 1.45; }
+.checkin > button { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 10px 12px; border: 0; border-radius: 14px; background: none; text-align: left; }
+.checkin > button:hover:not([aria-expanded="true"]) { background: var(--accent-soft); }
+.checkin.plain { padding: 10px 12px 10px 34px; }
+.checkin .chev { flex: none; margin-top: 3px; color: var(--muted); transition: transform .15s; }
+.checkin [aria-expanded="true"] .chev { transform: rotate(90deg); }
+.checkin-line { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.checkin-time { display: block; color: var(--muted); font-size: 12px; }
+.checkin-more { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px 34px; overflow-wrap: anywhere; }
+.checkin-more .md, .checkin-more p { margin: 0; font-size: 13.5px; }
+.checkin-more ul[aria-label] { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; color: var(--muted); font-size: 13px; list-style: none; }
+.checkin-more ul[aria-label] li { display: flex; gap: 6px; }
+.checkin-more ul[aria-label] svg { flex: none; margin-top: 3px; color: var(--ok); }
+.empty-note { margin: 24px 0; color: var(--muted); }
+.goal-bar { display: inline-flex; align-items: center; gap: 4px; pointer-events: auto; }
+.goal-switch, .side-tabs { gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; }
+.goal-switch { display: inline-flex; }
+.side-tabs { display: grid; flex: none; grid-template-columns: 1fr 1fr; }
+.goal-switch button, .side-tabs button { min-height: 32px; padding: 0 20px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 600 13px var(--f-body); }
+.goal-switch button[aria-pressed="true"], .side-tabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); }
+.side-note { margin: 0; padding: 8px 4px; color: var(--muted); font-size: 13px; }
+.conv .when.urgent { color: var(--accent); }
+.conv-count { flex: none; align-self: flex-start; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.8; }
+.screen-goals .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.screen-goals .head h2 { margin: 0; font: 700 28px/1.2 var(--f-display); letter-spacing: -.02em; }
+.screen-goals .convs { flex: none; }
+.screen-goals .conv { min-height: 56px; }
+.screen-goals .conv .t { font-size: 15px; }
 
 .screen-settings { gap: 14px; padding-inline: max(32px, calc((100% - 760px) / 2)); }
 .settings-tabs { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
@@ -1152,22 +1166,20 @@ summary.activity-row::-webkit-details-marker { display: none; }
   .app.headed .topbar { display: none; }
   .app.on-chat .topbar .title { padding-left: 44px; text-align: center; }
 
-  /* Home and an empty chat are laid out alike, so the greeting and the message box hold still
-     between them. Only the column beside them changes: Home's lists trade places with the chats. */
-  .app.on-home .topbar { display: flex; visibility: hidden; }
-  .app.on-home .stage { background: var(--surface); }
+  /* Home, Goals and the chats share one message box and one column, so both hold still between
+     them. Only the column's contents change: the goals trade places with the chats. */
+  .app.untitled .topbar { visibility: hidden; }
   .app .column.is-empty { justify-content: flex-start; padding-top: 2px; }
-  .app.on-home .history { width: 280px; border-right-color: var(--line); }
   .history { position: relative; }
-  .home-side { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 18px; padding: 20px 14px; overflow-y: auto; }
-  .home-side > * { flex: none; }
-  .home-side .goal-summary { padding: 14px; }
+  .history .side-goals { position: absolute; inset: 0; }
+  .history .home-apps { flex: none; gap: 6px; max-height: 40%; padding-top: 6px; border-top: 1px solid var(--line); overflow-y: auto; }
+  .history .home-apps > * { flex: none; }
+  .history .app-tile { padding: 8px 10px; border-radius: 14px; }
+  .history .app-letter { width: 30px; height: 30px; border-radius: 10px; font-size: 13px; }
   /* What leaves fades out first, then what arrives follows it in. */
-  .history .in, .home-side { transition: opacity .22s ease .1s, transform .22s cubic-bezier(.2,.8,.2,1) .1s, visibility 0s; }
-  .app.on-home .history .in, .app:not(.on-home) .home-side { opacity: 0; transform: translateX(-18px); visibility: hidden; transition: opacity .12s ease, transform .12s ease, visibility 0s .12s; }
-  .app.on-chat .topbar .title, .app.on-chat .composer .bar > :not(.send), .hello .resume { animation: appear .32s ease both; }
-  .home-composer .bar { min-height: 44px; }
-  .home-composer textarea { field-sizing: content; }
+  .side-chats, .side-goals { transition: opacity .21s ease .1s, transform .21s cubic-bezier(.2,.8,.2,1) .1s, visibility 0s; }
+  .app.goals-listed .side-chats, .app:not(.goals-listed) .side-goals { opacity: 0; transform: translateX(-18px); visibility: hidden; transition: opacity .11s ease, transform .11s ease, visibility 0s .11s; }
+  .app.on-chat .topbar .title, .hello, .detail { animation: appear .32s ease both; }
 }
 @keyframes appear { from { opacity: 0; } }
 /* A narrower window gets a slim rail with the names under the icons. */
@@ -1178,10 +1190,14 @@ summary.activity-row::-webkit-details-marker { display: none; }
   .dock .brand { display: none; }
   .notices { left: 84px; }
   .dock-btn { flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 4px 2px; border-radius: 16px; font-size: 11px; }
-  .app.hist-open .history, .app.on-home .history, .history .in { width: 240px; }
+  .app.hist-open .history, .history .in { width: 240px; }
 }
 @media (max-width: 760px) {
   /* The page's own heading names it, so the top bar need not. */
+  .goal-switch button { padding: 0 12px; }
+  /* Makes room for the way back and the Goal/Chat switch. */
+  .app.goals-listed #newBtn { display: none; }
+  .app.goals-listed .topbar { left: calc(max(10px, env(safe-area-inset-left, 0px)) + 130px); }
   .app.headed .topbar .title { visibility: hidden; }
   .screen { padding: 16px; }
   .screen-home { padding: 0 0 24px; }

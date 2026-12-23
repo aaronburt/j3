@@ -48,9 +48,8 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, appro
       <button id="newBtn" type="button" className="dock-btn" aria-label="New chat" title="New chat" onClick={newChat}>
         <Icon name="plus" size={20} />
       </button>
-      {/* Pinned apps are reached from Home. */}
-      {item("homeTab", "home", "Home", "home", page === "home" || page === "apps", approvals)}
-      {item("chatsTab", "chat", "Chats", "chat", page === "chat")}
+      {/* The chats and pinned apps are listed beside Home. */}
+      {item("homeTab", "home", "Home", "home", page === "home" || page === "chat" || page === "apps", approvals)}
       {item("goalsTab", "target", "Goals", "goals", page === "goals", questions)}
       <div className="spacer" />
       <button
@@ -78,16 +77,23 @@ type HistoryPanelProps = {
   pickSession: (id: string) => void;
   deleteSession: (id: string) => void;
   newChat: () => void;
-  /** What the column holds while on Home, on a wide screen. It trades places with the chat list. */
-  home?: ReactNode;
-  atHome?: boolean;
+  /** Chats listed somewhere else, such as a goal's own. */
+  hidden: Set<string>;
+  /** Under the chats. */
+  footer?: ReactNode;
+  /** The goals, on a wide screen. They trade places with the chats on the Goals page. */
+  goals?: ReactNode;
+  onGoals: boolean;
 };
 
-export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, newChat, home, atHome }: HistoryPanelProps) {
+export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, newChat, hidden, footer, goals, onGoals }: HistoryPanelProps) {
   const [confirming, setConfirming] = useState("");
   const [filter, setFilter] = useState<"chats" | "cron">("chats");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const { chats, subagents, cron } = useMemo(() => groupSessions(sessions), [sessions]);
+  const { chats, subagents, cron } = useMemo(() => {
+    const groups = groupSessions(sessions);
+    return { ...groups, chats: groups.chats.filter((s) => !hidden.has(s.id)) };
+  }, [sessions, hidden]);
   const view = filter === "cron" && cron.length > 0 ? "cron" : "chats";
   const activeParent = sessions.find((x) => x.id === sessionId)?.parentId;
   const toggle = (id: string) =>
@@ -152,8 +158,8 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
   };
 
   return (
-    <aside className="history" aria-label={atHome ? "Goals and apps" : "Chat history"}>
-      <div className="in">
+    <aside className="history" aria-label={goals && onGoals ? "Goals" : "Chats"}>
+      <div className="in side-chats">
         <div className="head">
           <h2>Chats</h2>
           <button type="button" className="pbtn primary" onClick={newChat}>
@@ -186,8 +192,9 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
             })}
           {view === "cron" && cron.map((s) => row(s))}
         </div>
+        {footer}
       </div>
-      {home && <div className="home-side">{home}</div>}
+      {goals && <div className="in side-goals">{goals}</div>}
     </aside>
   );
 }
@@ -264,7 +271,7 @@ export function SessionSearch({ sessions, pickSession }: { sessions: Session[]; 
 }
 
 type TopbarProps = {
-  title: string;
+  title: ReactNode;
   chat?: boolean;
   onNavigate: (p: Page) => void;
   onLogout: () => void;

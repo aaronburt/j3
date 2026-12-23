@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,9 @@ const (
 	statusCancelled = "cancelled" // the user pressed Stop
 	// statusInterrupted is a check-in cut off because core stopped.
 	statusInterrupted = "interrupted"
+
+	// checkinNotes is how far back a check-in's own log entries are looked for.
+	checkinNotes = 50
 
 	stuckQuestion = "I have not been able to finish another step. Open the chat to see where I got to, and tell me how you want to go on."
 )
@@ -159,7 +163,7 @@ func (g *Goals) recoverInterrupted(ctx context.Context) {
 		return
 	}
 	for _, goal := range goals {
-		if goal.LastCheckStatus == "running" {
+		if goal.LastCheckStatus == store.CheckRunning {
 			g.settle(goal, statusInterrupted)
 		}
 	}
@@ -239,7 +243,7 @@ func (g *Goals) start(id string, beat bool) error {
 	now := g.now().UTC()
 	goal, err = g.st.MutateGoal(base, id, func(x *store.Goal) (string, error) {
 		x.LastCheckAt = &now
-		x.LastCheckStatus = "running"
+		x.LastCheckStatus = store.CheckRunning
 		x.State, x.ResumeAt = "", nil
 		if x.Status != store.GoalActive {
 			return "", nil
@@ -263,6 +267,7 @@ func (g *Goals) start(id string, beat bool) error {
 		if status == statusCancelled && base.Err() != nil {
 			status = statusInterrupted
 		}
+		g.summarize(base, goal, status)
 		g.settle(before, status)
 		g.deliver(base, before, beat, status)
 		g.mu.Lock()
@@ -347,6 +352,32 @@ func (g *Goals) settle(before store.Goal, status string) {
 	})
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Printf("goal %s: record check-in: %v", before.ID, err)
+	}
+}
+
+// summarize makes sure a check-in that ran to its end left a summary, using its
+// report when the model did not write one. goal is as it was when it began.
+func (g *Goals) summarize(ctx context.Context, goal store.Goal, status string) {
+	if status == statusCancelled || status == statusInterrupted || isError(status) {
+		return
+	}
+	notes, err := g.st.GoalNotes(ctx, goal.ID, checkinNotes)
+	if err != nil {
+		log.Printf("goal %s: read progress: %v", goal.ID, err)
+		return
+	}
+	own := slices.DeleteFunc(notes, func(n store.GoalNote) bool { return n.CheckinAt == nil || !n.CheckinAt.Equal(*goal.LastCheckAt) })
+	report := finalReply(ctx, g.st, goal.SessionID, status)
+	if slices.ContainsFunc(own, func(n store.GoalNote) bool { return n.Summary != "" }) || report == "" && len(own) > 0 {
+		return
+	}
+	_, err = g.st.RecordGoal(ctx, goal.ID, func(x *store.Goal) (store.GoalNote, error) {
+		entry := agent.FallbackSummary(*x, report)
+		entry.CheckinAt = goal.LastCheckAt
+		return entry, nil
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("goal %s: record summary: %v", goal.ID, err)
 	}
 }
 

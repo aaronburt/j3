@@ -155,7 +155,10 @@ returns to the foreground: `PUT /api/timezone` `{"detected": "Europe/London"}`.
 A goal's `objective` is the short text its card shows. `instructions` is how its
 check-ins should work: clients offer it when editing and leave it off the card.
 `resume_at` is when the heartbeat may carry on with a goal's open steps before
-`next_check_at`, or null when it will not. `heartbeat_minutes` in
+`next_check_at`, or null when it will not. `notes` is its progress log, oldest
+first: `steps` are the plan steps an entry finished, `checkin_at` is the same for
+every entry of one check-in (null outside one), and the entry that ends a
+check-in has a `summary` of what was done and understood. `heartbeat_minutes` in
 `/api/settings` sets how often that is looked at; 0 is off.
 
 ## Settings and administration

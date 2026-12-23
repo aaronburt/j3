@@ -271,8 +271,8 @@ export async function listSessions(): Promise<SessionJSON[]> {
   return request<SessionJSON[]>("GET", "/api/sessions");
 }
 
-export async function createSession(): Promise<SessionJSON> {
-  return request<SessionJSON>("POST", "/api/sessions");
+export async function createSession(model = ""): Promise<SessionJSON> {
+  return request<SessionJSON>("POST", "/api/sessions", model ? { model } : undefined);
 }
 
 export type SessionUpdate = { title?: string; provider?: string; model?: string };
@@ -747,6 +747,18 @@ export type GoalStep = { text: string; done: boolean };
 
 export type GoalStatus = "active" | "paused" | "done";
 
+export type GoalNoteJSON = {
+  id: number;
+  note: string;
+  /** What the check-in did and now understands, on the entry that ended it. */
+  summary: string;
+  /** The plan steps finished with this entry. */
+  steps: string[];
+  /** The same for every entry of one check-in; null outside one. */
+  checkin_at: string | null;
+  created_at: string;
+};
+
 export type GoalJSON = {
   id: string;
   title: string;
@@ -764,7 +776,7 @@ export type GoalJSON = {
   resume_at: string | null;
   last_check_at: string | null;
   last_check_status: string;
-  notes: { id: number; note: string; created_at: string }[];
+  notes: GoalNoteJSON[];
 };
 
 export type GoalInput = { title?: string; objective?: string; instructions?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus };

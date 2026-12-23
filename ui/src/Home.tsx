@@ -1,9 +1,8 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { AppJSON, ApprovalJSON, GoalJSON } from "./api";
 import { ApprovalRequest, approvalTitle, type Decide } from "./ApprovalRequest";
 import { scheduleWords } from "./approvalSummary";
 import { GoalProgress } from "./Goals";
-import { Hello } from "./Hello";
 import { displayTitle } from "./history";
 import { Icon, Jar } from "./icons";
 import { useIntro } from "./intro";
@@ -16,8 +15,8 @@ type ListsProps = {
   onOpenApps: () => void;
 };
 
-/** Goals in progress and pinned apps: beside Home on a wide screen, under the ask box on a phone. */
-export function HomeLists({ goals, apps, onOpenGoals, onOpenApp, onOpenApps }: ListsProps) {
+/** Goals in progress and pinned apps, under the ask box. */
+function HomeLists({ goals, apps, onOpenGoals, onOpenApp, onOpenApps }: ListsProps) {
   // A goal with a question comes first, however many others there are.
   const current = goals
     .filter((g) => g.status === "active")
@@ -50,33 +49,37 @@ export function HomeLists({ goals, apps, onOpenGoals, onOpenApp, onOpenApps }: L
           ))}
         </section>
       )}
-      <section className="home-apps">
-        <div className="section-head">
-          <h2>Pinned apps</h2>
-          <button type="button" className="pbtn text" onClick={onOpenApps}>
-            All apps
-          </button>
-        </div>
-        {apps.length === 0 && <p className="home-note">Ask Jammy for a tracker or planner and it can live here.</p>}
-        {apps.map((app) => (
-          <button key={app.id} type="button" className="flat-card app-tile" onClick={() => onOpenApp(app.id)}>
-            <span className="app-letter" aria-hidden="true">
-              {app.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="app-tile-text">
-              <b>{app.name}</b>
-              {app.schedule && <span>{app.paused ? "Refresh paused" : scheduleWords(app.schedule)}</span>}
-            </span>
-          </button>
-        ))}
-      </section>
+      <PinnedApps apps={apps} onOpenApp={onOpenApp} onOpenApps={onOpenApps} />
     </>
   );
 }
 
+export function PinnedApps({ apps, onOpenApp, onOpenApps }: Pick<ListsProps, "apps" | "onOpenApp" | "onOpenApps">) {
+  return (
+    <section className="home-apps">
+      <div className="section-head">
+        <h2>Pinned apps</h2>
+        <button type="button" className="pbtn text" onClick={onOpenApps}>
+          All apps
+        </button>
+      </div>
+      {apps.length === 0 && <p className="home-note">Ask Jammy for a tracker or planner and it can live here.</p>}
+      {apps.map((app) => (
+        <button key={app.id} type="button" className="flat-card app-tile" onClick={() => onOpenApp(app.id)}>
+          <span className="app-letter" aria-hidden="true">
+            {app.name.slice(0, 1).toUpperCase()}
+          </span>
+          <span className="app-tile-text">
+            <b>{app.name}</b>
+            {app.schedule && <span>{app.paused ? "Refresh paused" : scheduleWords(app.schedule)}</span>}
+          </span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
 type Props = ListsProps & {
-  /** A wide screen shows the lists beside Home, and Home itself is laid out like an empty chat. */
-  wide: boolean;
   approvals: ApprovalJSON[];
   onDecide: Decide;
   refreshApprovals: () => void;
@@ -85,8 +88,8 @@ type Props = ListsProps & {
   onOpenChat: (sessionId: string) => void;
 };
 
-/** What needs the person, what Jammy is working on, and a box to ask for more. */
-export function Home({ wide, approvals, onDecide, refreshApprovals, starting, onAsk, onOpenChat, ...lists }: Props) {
+/** Home on a phone: what needs the person, what Jammy is working on, and a box to ask for more. */
+export function Home({ approvals, onDecide, refreshApprovals, starting, onAsk, onOpenChat, ...lists }: Props) {
   const [ask, setAsk] = useState("");
   const intro = useIntro(true);
 
@@ -96,59 +99,6 @@ export function Home({ wide, approvals, onDecide, refreshApprovals, starting, on
     if (!text || starting) return;
     onAsk(text);
   };
-
-  const needsYou = approvals.map((a) => (
-    <NeedsYou onDecide={onDecide} key={a.id} approval={a} onOpenChat={onOpenChat} refresh={refreshApprovals} />
-  ));
-
-  if (wide) {
-    const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing) return;
-      e.preventDefault();
-      submit();
-    };
-    return (
-      <>
-        <div className="scroll">
-          <div className="column is-empty">
-            <section className="hello">
-              <Hello
-                intro={intro}
-                level="h1"
-                onStarter={(prompt) => {
-                  setAsk(prompt);
-                  document.getElementById("homeMsg")?.focus();
-                }}
-              />
-            </section>
-            {needsYou}
-          </div>
-        </div>
-        <div className="composer-shell">
-          <form className="composer home-composer" onSubmit={submit}>
-            <div className="inner">
-              <div>
-                <textarea
-                  id="homeMsg"
-                  rows={1}
-                  value={ask}
-                  onChange={(e) => setAsk(e.target.value)}
-                  onKeyDown={onKeyDown}
-                  aria-label="Ask Jammy anything"
-                  placeholder="Ask Jammy anything"
-                />
-              </div>
-              <div className="bar">
-                <button type="submit" className="send" aria-label="Send" title="Send" disabled={!ask.trim() || starting}>
-                  <Icon name="arrowUp" size={20} />
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      </>
-    );
-  }
 
   return (
     <div className="screen screen-home">
@@ -165,7 +115,7 @@ export function Home({ wide, approvals, onDecide, refreshApprovals, starting, on
         </form>
       </header>
       <div className="home-body">
-        {needsYou}
+        <Approvals approvals={approvals} onDecide={onDecide} onOpenChat={onOpenChat} refresh={refreshApprovals} />
         <div className="home-columns">
           <HomeLists {...lists} />
         </div>
@@ -179,6 +129,18 @@ export function Home({ wide, approvals, onDecide, refreshApprovals, starting, on
       </div>
     </div>
   );
+}
+
+type ApprovalsProps = {
+  approvals: ApprovalJSON[];
+  onDecide: Decide;
+  onOpenChat: (id: string) => void;
+  refresh: () => void;
+};
+
+/** The requests waiting for an answer. */
+export function Approvals({ approvals, ...rest }: ApprovalsProps) {
+  return approvals.map((a) => <NeedsYou key={a.id} approval={a} {...rest} />);
 }
 
 type NeedsYouProps = {

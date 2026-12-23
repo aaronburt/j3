@@ -362,3 +362,52 @@ func TestHeartbeatSettingStartsWork(t *testing.T) {
 	g.cfg.Store(&rc)
 	wait(t, delivered)
 }
+
+func TestCheckinAlwaysLeavesASummary(t *testing.T) {
+	ctx := context.Background()
+	own := func(st *store.Store, summary string) {
+		_, err := st.RecordGoal(ctx, "g", func(g *store.Goal) (store.GoalNote, error) {
+			return store.GoalNote{Note: "did it", Summary: summary, CheckinAt: g.LastCheckAt}, nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		reply, private string
+		during         func(st *store.Store)
+		notes          int
+		note, summary  string
+	}{
+		"from the report":         {"## Found **two** shops\n\nBoth have it.", "", nil, 1, "Found two shops", "## Found **two** shops\n\nBoth have it."},
+		"after a plain note":      {"Two shops have it.", "", func(st *store.Store) { own(st, "") }, 2, "Two shops have it.", "Two shops have it."},
+		"nothing new":             {agent.NothingToReport, "", nil, 1, "Checked in. Nothing new to report.", ""},
+		"the model wrote its own": {"Report.", "", func(st *store.Store) { own(st, "Mine.") }, 1, "did it", "Mine."},
+		"private figures":         {"You are at 82kg.", "Weighs 82 kg", nil, 1, "Checked in. The report is in the chat.", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, f, st, delivered := goalHarness(t, tc.reply)
+			dueGoal(t, st)
+			if _, err := st.MutateGoal(ctx, "g", func(g *store.Goal) (string, error) { g.PrivateDetails = tc.private; return "", nil }); err != nil {
+				t.Fatal(err)
+			}
+			inner := f.fn
+			f.fn = func(ctx context.Context, id, p string, emit func(agent.Event)) error {
+				if tc.during != nil {
+					tc.during(st)
+				}
+				return inner(ctx, id, p, emit)
+			}
+			startGoals(t, g)
+			got := wait(t, delivered)
+			notes, err := st.GoalNotes(ctx, "g", 10)
+			if err != nil || len(notes) != tc.notes {
+				t.Fatalf("%v %+v", err, notes)
+			}
+			last := notes[len(notes)-1]
+			if last.Note != tc.note || last.Summary != tc.summary || last.CheckinAt == nil || !last.CheckinAt.Equal(*got.Goal.LastCheckAt) {
+				t.Fatalf("%+v", last)
+			}
+		})
+	}
+}
