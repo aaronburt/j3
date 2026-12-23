@@ -14,6 +14,11 @@ const (
 	GoalPaused = "paused"
 	GoalDone   = "done"
 
+	// How a check-in on an active goal ended.
+	StateContinue  = "continue"   // more can be done; the heartbeat goes on
+	StateNeedsUser = "needs_user" // nothing more until the user answers
+	StateWaiting   = "waiting"    // blocked by something other than the user
+
 	// maxGoalNotes bounds a goal's progress log; the oldest entries are dropped.
 	maxGoalNotes = 200
 )
@@ -46,6 +51,25 @@ type Goal struct {
 	// NeedsTidy marks a goal saved before instructions were kept apart, whose
 	// on-screen text has not been tidied yet.
 	NeedsTidy bool
+	// State is how the last check-in ended, or empty when it did not say.
+	State string
+	// ResumeAt is when the heartbeat may next carry on with the open steps. It
+	// is nil when only the user or the schedule can move the goal on.
+	ResumeAt *time.Time
+}
+
+// OpenSteps reports whether the plan has work left, or is still to be drafted.
+func (g Goal) OpenSteps() bool {
+	return len(g.Plan) == 0 || slices.ContainsFunc(g.Plan, func(s GoalStep) bool { return !s.Done })
+}
+
+// ContinuesAt is when the heartbeat will carry on with the goal, or nil if it
+// will not. A goal without a schedule is only worked on when the user asks.
+func (g Goal) ContinuesAt() *time.Time {
+	if g.Status != GoalActive || g.Schedule == "" || !g.OpenSteps() {
+		return nil
+	}
+	return g.ResumeAt
 }
 
 type GoalNote struct {
@@ -54,14 +78,14 @@ type GoalNote struct {
 	CreatedAt time.Time
 }
 
-const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy`
+const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy, state, resume_at`
 
 func scanGoal(r scanner) (Goal, error) {
 	var g Goal
 	var plan string
 	err := r.Scan(&g.ID, &g.Title, &g.Objective, &plan, &g.Schedule, &g.Status, &g.Question, &g.SessionID,
 		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt, &g.PrivateDetails,
-		&g.Instructions, &g.NeedsTidy)
+		&g.Instructions, &g.NeedsTidy, &g.State, &g.ResumeAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
@@ -88,8 +112,8 @@ func (s *Store) CreateGoal(ctx context.Context, g Goal) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details, instructions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails, g.Instructions)
+		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details, instructions, resume_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails, g.Instructions, g.ResumeAt)
 	return err
 }
 
@@ -142,11 +166,11 @@ func (s *Store) MutateGoal(ctx context.Context, id string, change func(g *Goal) 
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE goals SET title = ?, objective = ?, plan_json = ?, schedule = ?, status = ?, question = ?, session_id = ?,
-		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, instructions = ?, needs_tidy = ?,
+		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, instructions = ?, needs_tidy = ?, state = ?, resume_at = ?,
 		   updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		g.Title, g.Objective, plan, g.Schedule, g.Status, g.Question, g.SessionID,
 		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, g.PrivateDetails,
-		g.Instructions, g.NeedsTidy, id); err != nil {
+		g.Instructions, g.NeedsTidy, g.State, g.ResumeAt, id); err != nil {
 		return Goal{}, err
 	}
 	if note != "" {
@@ -273,8 +297,9 @@ func (s *Store) DeleteGoal(ctx context.Context, id string) error {
 }
 
 // ClearGoalQuestion drops the open question of the goal tracked by the
-// session, if any: the user has answered in its chat.
+// session, if any: the user has answered in its chat, so the heartbeat may
+// carry on with what was waiting for it.
 func (s *Store) ClearGoalQuestion(ctx context.Context, sessionID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE goals SET question = '' WHERE session_id = ? AND question != ''`, sessionID)
+	_, err := s.db.ExecContext(ctx, `UPDATE goals SET question = '', state = '', resume_at = ? WHERE session_id = ? AND question != ''`, time.Now().UTC(), sessionID)
 	return err
 }

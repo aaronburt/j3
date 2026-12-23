@@ -128,6 +128,8 @@ export type SettingsJSON = {
   goal_steps: number;
   goal_extend_steps: number;
   goal_max_extensions: number;
+  /** Minutes between heartbeats; 0 is off. */
+  heartbeat_minutes: number;
   custom_introductions: boolean;
   reasoning_effort: string;
   compact_limit: number;
@@ -145,6 +147,7 @@ export type SettingsUpdate = {
   goal_steps?: number;
   goal_extend_steps?: number;
   goal_max_extensions?: number;
+  heartbeat_minutes?: number;
   custom_introductions?: boolean;
   reasoning_effort?: string;
   compact_limit?: number;
@@ -423,6 +426,14 @@ export async function getSoul(): Promise<{ content: string }> {
 
 export async function updateSoul(content: string): Promise<void> {
   await request<void>("PUT", "/api/soul", { content });
+}
+
+export async function getHeartbeat(): Promise<{ content: string }> {
+  return request<{ content: string }>("GET", "/api/heartbeat");
+}
+
+export async function updateHeartbeat(content: string): Promise<void> {
+  await request<void>("PUT", "/api/heartbeat", { content });
 }
 
 export async function getMemory(): Promise<MemoryDoc> {
@@ -749,6 +760,8 @@ export type GoalJSON = {
   question: string;
   session_id: string;
   next_check_at: string | null;
+  /** When the heartbeat may carry on with the open steps, if it will. */
+  resume_at: string | null;
   last_check_at: string | null;
   last_check_status: string;
   notes: { id: number; note: string; created_at: string }[];

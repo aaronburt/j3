@@ -41,6 +41,7 @@ class SettingsScreenshotTest {
         goalSteps = 100,
         goalExtendSteps = 25,
         goalMaxExtensions = 10,
+        heartbeatMinutes = 15,
         reasoningEffort = "auto",
         approvals = mapOf("shell_exec" to "smart"),
         providers = listOf(

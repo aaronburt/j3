@@ -74,6 +74,10 @@ func TestNotices(t *testing.T) {
 	if _, err := st.MutateGoal(ctx, "g1", func(g *store.Goal) (string, error) { g.Question = "Which days?"; return "", nil }); err != nil {
 		t.Fatal(err)
 	}
+	srv.DeliverCheckin(cron.Checkin{Goal: goal, Status: "ok", AlreadyAsked: true})
+	if got := list(); len(got) != 2 {
+		t.Fatalf("a heartbeat repeated an open question: %+v", got)
+	}
 	srv.DeliverCheckin(cron.Checkin{Goal: goal, Status: "ok"})
 	if got := list(); len(got) != 3 || got[0].Kind != "question" || got[0].Question != "Which days?" {
 		t.Fatalf("after question: %+v", got)

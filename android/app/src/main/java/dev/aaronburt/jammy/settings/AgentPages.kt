@@ -44,6 +44,14 @@ fun ChatSettingsPage(state: SettingsState, model: SettingsModel) {
     Limit(model, "/goal: initial step cap", "goal_steps", settings.goalSteps, 1000)
     Limit(model, "/goal: steps added per extension", "goal_extend_steps", settings.goalExtendSteps, 200)
     Limit(model, "/goal: maximum extensions", "goal_max_extensions", settings.goalMaxExtensions, 100)
+    TextRow(
+        "Goal heartbeat (minutes)",
+        settings.heartbeatMinutes.toString(),
+        shown = if (settings.heartbeatMinutes > 0) "Every ${settings.heartbeatMinutes} minutes" else "Off",
+        hint = "How often to look for goals that can go on before their next check-in. The model runs only when one can. 1 to 1440, or 0 to turn it off.",
+        keyboard = KeyboardType.Number,
+        valid = { it.toIntOrNull() in 0..1440 },
+    ) { model.change { put("heartbeat_minutes", it.toInt()) } }
     SwitchRow(
         "AI welcome titles",
         "Personalises the empty chat title on the web from memory, once a day.",
@@ -98,6 +106,7 @@ fun ApprovalsPage(state: SettingsState, model: SettingsModel) {
 @Composable
 fun BrainPage(state: SettingsState, model: SettingsModel) {
     SettingRow("SOUL.md", "The default persona. Only you can edit it.") { model.open(Page.SOUL) }
+    SettingRow("HEARTBEAT.md", "What Jammy is told each time it wakes to work on a goal") { model.open(Page.HEARTBEAT) }
     SettingRow("MEMORY.md", "What Jammy remembers about you") { model.open(Page.MEMORY) }
     SectionTitle("Skills")
     val skills = state.skills ?: return
@@ -140,6 +149,10 @@ private fun EditorPage(
 @Composable
 fun SoulPage(state: SettingsState, model: SettingsModel) =
     DocumentPage(state, model, "SOUL.md", state.soul, null, model::saveSoul)
+
+@Composable
+fun HeartbeatPage(state: SettingsState, model: SettingsModel) =
+    DocumentPage(state, model, "HEARTBEAT.md", state.heartbeat, null, model::saveHeartbeat)
 
 @Composable
 fun MemoryPage(state: SettingsState, model: SettingsModel) =

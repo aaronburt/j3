@@ -5,12 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/store"
+)
+
+const (
+	statusCancelled = "cancelled" // the user pressed Stop
+	// statusInterrupted is a check-in cut off because core stopped.
+	statusInterrupted = "interrupted"
+
+	stuckQuestion = "I have not been able to finish another step. Open the chat to see where I got to, and tell me how you want to go on."
 )
 
 // CheckinRunner runs one goal check-in turn. Like Runner, a call that needs
@@ -26,10 +35,15 @@ type Checkin struct {
 	Goal   store.Goal
 	Report string
 	Status string
+	// AlreadyAsked is set when the heartbeat ran the check-in and it left the
+	// goal's question as it was, so the user has been told of it before.
+	AlreadyAsked bool
 }
 
-// Goals runs the scheduled check-ins of saved goals. Due times are stored, so
-// a check-in missed while core was down runs once after it starts again.
+// Goals runs the check-ins of saved goals. Due times are stored, so a check-in
+// missed while core was down runs once after it starts again. Between scheduled
+// check-ins a heartbeat reads the stored goals and runs only those with open
+// steps that can go on now; a beat that finds none calls no model.
 type Goals struct {
 	st     *store.Store
 	runner CheckinRunner
@@ -87,6 +101,8 @@ func (g *Goals) Start(ctx context.Context) {
 		t := time.NewTicker(g.interval)
 		defer t.Stop()
 		tidy, tidyAt := g.Tidy, time.Time{}
+		g.recoverInterrupted(base)
+		var lastBeat time.Time
 		for {
 			if tidy != nil && !g.now().Before(tidyAt) {
 				if err := tidy(base); err == nil {
@@ -97,6 +113,12 @@ func (g *Goals) Start(ctx context.Context) {
 				}
 			}
 			g.RunDue()
+			// Read each time, so a changed setting applies straight away.
+			every := time.Duration(g.cfg.Load().Heartbeat()) * time.Minute
+			if now := g.now(); every > 0 && now.Sub(lastBeat) >= every {
+				g.Beat()
+				lastBeat = now
+			}
 			select {
 			case <-base.Done():
 				return
@@ -126,8 +148,40 @@ func (g *Goals) Stop() {
 	}
 }
 
-// RunDue starts a check-in for every active goal whose time has come.
+// recoverInterrupted lets the heartbeat resume check-ins that were cut off when
+// core was killed.
+func (g *Goals) recoverInterrupted(ctx context.Context) {
+	goals, err := g.st.ListGoals(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("goals: list: %v", err)
+		}
+		return
+	}
+	for _, goal := range goals {
+		if goal.LastCheckStatus == "running" {
+			g.settle(goal, statusInterrupted)
+		}
+	}
+}
+
+// RunDue starts a check-in for every active goal whose scheduled time has come.
 func (g *Goals) RunDue() {
+	g.startWhere(false, func(goal store.Goal, now time.Time) bool {
+		return goal.Status == store.GoalActive && goal.NextCheckAt != nil && !goal.NextCheckAt.After(now)
+	})
+}
+
+// Beat is the heartbeat: it carries on with every goal that can make progress
+// before its next scheduled check-in.
+func (g *Goals) Beat() {
+	g.startWhere(true, func(goal store.Goal, now time.Time) bool {
+		at := goal.ContinuesAt()
+		return at != nil && !at.After(now)
+	})
+}
+
+func (g *Goals) startWhere(beat bool, due func(store.Goal, time.Time) bool) {
 	g.mu.Lock()
 	base := g.base
 	g.mu.Unlock()
@@ -143,11 +197,11 @@ func (g *Goals) RunDue() {
 	}
 	now := g.now()
 	for _, goal := range goals {
-		if goal.Status != store.GoalActive || goal.NextCheckAt == nil || goal.NextCheckAt.After(now) {
+		if !due(goal, now) {
 			continue
 		}
-		// A busy chat keeps its due time and is retried on the next tick.
-		if err := g.start(goal.ID); err != nil && !errors.Is(err, agent.ErrTurnAlreadyRunning) {
+		// A busy chat keeps its due time and is retried next time.
+		if err := g.start(goal.ID, beat); err != nil && !errors.Is(err, agent.ErrTurnAlreadyRunning) {
 			log.Printf("goal %s: check-in: %v", goal.ID, err)
 		}
 	}
@@ -155,11 +209,11 @@ func (g *Goals) RunDue() {
 
 // CheckNow starts a check-in at the user's request, whatever the schedule says.
 func (g *Goals) CheckNow(id string) error {
-	return g.start(id)
+	return g.start(id, false)
 }
 
 // start claims the goal's chat and runs the check-in in the background.
-func (g *Goals) start(id string) error {
+func (g *Goals) start(id string, beat bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	base := g.base
@@ -181,10 +235,12 @@ func (g *Goals) start(id string) error {
 	if err != nil {
 		return err
 	}
+	before := goal
 	now := g.now().UTC()
 	goal, err = g.st.MutateGoal(base, id, func(x *store.Goal) (string, error) {
 		x.LastCheckAt = &now
 		x.LastCheckStatus = "running"
+		x.State, x.ResumeAt = "", nil
 		if x.Status != store.GoalActive {
 			return "", nil
 		}
@@ -204,8 +260,11 @@ func (g *Goals) start(id string) error {
 	go func() {
 		defer g.active.Done()
 		status := g.run(base, goal, handle)
-		g.record(id, status)
-		g.deliver(base, id, status)
+		if status == statusCancelled && base.Err() != nil {
+			status = statusInterrupted
+		}
+		g.settle(before, status)
+		g.deliver(base, before, beat, status)
 		g.mu.Lock()
 		delete(g.running, id)
 		g.mu.Unlock()
@@ -250,17 +309,70 @@ func (g *Goals) record(id, status string) {
 	}
 }
 
+// settle records how a check-in ended and decides whether the heartbeat should
+// carry on with the goal. before is the goal as it was when the check-in began.
+//
+// The state the check-in gave stands, except that a second "continue" in a row
+// without finishing a step asks the user instead, so a goal that is stuck does
+// not call the model on every beat. Without a state, the heartbeat goes on only
+// after a check-in that got somewhere, was cut off, or failed for the first
+// time in a row.
+func (g *Goals) settle(before store.Goal, status string) {
+	_, err := g.st.MutateGoal(context.Background(), before.ID, func(x *store.Goal) (string, error) {
+		x.LastCheckStatus = status
+		if x.Status != store.GoalActive || status == statusCancelled {
+			x.ResumeAt = nil
+			return "", nil
+		}
+		progress := doneSteps(*x) > doneSteps(before) || len(before.Plan) == 0 && len(x.Plan) > 0
+		if x.State == store.StateContinue && before.State == store.StateContinue && !progress {
+			x.State, x.Question, x.ResumeAt = store.StateNeedsUser, stuckQuestion, nil
+			return "", nil
+		}
+		if x.State != "" || x.ResumeAt != nil {
+			return "", nil
+		}
+		again := status == "ok" && progress
+		switch {
+		case status == statusInterrupted:
+			again = true
+		case isError(status):
+			again = !isError(before.LastCheckStatus)
+		}
+		if again {
+			now := g.now().UTC()
+			x.ResumeAt = &now
+		}
+		return "", nil
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Printf("goal %s: record check-in: %v", before.ID, err)
+	}
+}
+
+func isError(status string) bool { return strings.HasPrefix(status, "error: ") }
+
+func doneSteps(g store.Goal) int {
+	n := 0
+	for _, st := range g.Plan {
+		if st.Done {
+			n++
+		}
+	}
+	return n
+}
+
 // deliver passes on the result. A run cut short by shutdown, or one whose goal
 // was deleted meanwhile, has nothing to tell anyone.
-func (g *Goals) deliver(ctx context.Context, id, status string) {
-	if g.Deliver == nil || ctx.Err() != nil || status == "cancelled" {
+func (g *Goals) deliver(ctx context.Context, before store.Goal, beat bool, status string) {
+	if g.Deliver == nil || ctx.Err() != nil || status == statusCancelled {
 		return
 	}
-	goal, err := g.st.GetGoal(ctx, id)
+	goal, err := g.st.GetGoal(ctx, before.ID)
 	if err != nil {
 		return
 	}
-	g.Deliver(Checkin{Goal: goal, Report: finalReply(ctx, g.st, goal.SessionID, status), Status: status})
+	g.Deliver(Checkin{Goal: goal, Report: finalReply(ctx, g.st, goal.SessionID, status), Status: status, AlreadyAsked: beat && goal.Question == before.Question})
 }
 
 func (g *Goals) run(base context.Context, goal store.Goal, handle *agent.TurnHandle) string {
@@ -296,7 +408,7 @@ func (g *Goals) run(base context.Context, goal store.Goal, handle *agent.TurnHan
 	case err != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded):
 		return errorStatus(context.DeadlineExceeded)
 	case errors.Is(err, context.Canceled):
-		return "cancelled"
+		return statusCancelled
 	case err != nil:
 		return errorStatus(err)
 	case runError != "":

@@ -154,10 +154,13 @@ returns to the foreground: `PUT /api/timezone` `{"detected": "Europe/London"}`.
 `/api/goals`, `/api/apps` and `GET /api/activity` back those three screens.
 A goal's `objective` is the short text its card shows. `instructions` is how its
 check-ins should work: clients offer it when editing and leave it off the card.
+`resume_at` is when the heartbeat may carry on with a goal's open steps before
+`next_check_at`, or null when it will not. `heartbeat_minutes` in
+`/api/settings` sets how often that is looked at; 0 is off.
 
 ## Settings and administration
 
-`/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/memory`,
+`/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/heartbeat`, `/api/memory`,
 `/api/skills`, `/api/egress/*`, `/api/mcp*`, `/api/ssh/*`, `/api/secrets`,
 `/api/notifications`, `/api/status`, `/api/run` and `/api/speech` back the web
 UI's other screens. Their shapes are typed in [`ui/src/api.ts`](../ui/src/api.ts)

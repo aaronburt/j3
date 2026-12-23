@@ -29,6 +29,7 @@ enum class Page(val title: String) {
     APPROVALS("Tool approvals"),
     BRAIN("Memory, soul and skills"),
     SOUL("SOUL.md"),
+    HEARTBEAT("HEARTBEAT.md"),
     MEMORY("MEMORY.md"),
     SKILL("Skill"),
     NETWORK("Network"),
@@ -42,7 +43,7 @@ enum class Page(val title: String) {
     STATUS("Server status"),
     ;
 
-    val parent: Page? get() = if (this == SOUL || this == MEMORY || this == SKILL) BRAIN else null
+    val parent: Page? get() = if (this == SOUL || this == HEARTBEAT || this == MEMORY || this == SKILL) BRAIN else null
 }
 
 /** Each server field is null until its page has loaded it. */
@@ -59,6 +60,7 @@ data class SettingsState(
     val models: Map<String, List<ModelInfo>> = emptyMap(),
     val loadingModels: Boolean = false,
     val soul: String? = null,
+    val heartbeat: String? = null,
     val memory: Memory? = null,
     val skills: List<Skill>? = null,
     /** The skill being edited. A new one has an empty name. */
@@ -206,6 +208,13 @@ class SettingsModel(
                     set { it.copy(soul = soul) }
                 }
             }
+            Page.HEARTBEAT -> {
+                set { it.copy(heartbeat = null) }
+                read { current ->
+                    val heartbeat = current.heartbeat().content
+                    set { it.copy(heartbeat = heartbeat) }
+                }
+            }
             Page.MEMORY -> {
                 set { it.copy(memory = null) }
                 read { current ->
@@ -313,6 +322,11 @@ class SettingsModel(
     fun saveSoul(content: String) = write { current ->
         current.putSoul(content)
         set { it.copy(soul = content, message = "Saved.") }
+    }
+
+    fun saveHeartbeat(content: String) = write { current ->
+        current.putHeartbeat(content)
+        set { it.copy(heartbeat = content, message = "Saved.") }
     }
 
     fun saveMemory(content: String) = write { current ->

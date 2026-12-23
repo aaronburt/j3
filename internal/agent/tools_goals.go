@@ -82,8 +82,10 @@ func init() {
 			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished", "items": map[string]any{"type": "integer"}}),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
 			schemas.KV("private_details", str(privateDesc)),
-			schemas.KV("question", str("Something you need the user to answer or do before you can go on; omit otherwise")),
-			schemas.KV("complete", map[string]any{"type": "boolean", "description": "True when the whole goal is achieved; stops check-ins"})),
+			schemas.KV("state", map[string]any{"type": "string", "enum": []string{store.StateContinue, store.StateNeedsUser, store.StateWaiting, store.GoalDone},
+				"description": "How this check-in ends; give it in your last call. continue: more can be done now, so wake again shortly. needs_user: no progress is possible until the user answers the question. waiting: something else blocks the open steps. done: the whole goal is achieved; stops check-ins."}),
+			schemas.KV("question", str("With needs_user: what the user must answer or do")),
+			schemas.KV("wait_hours", map[string]any{"type": "number", "description": "With waiting: how long until looking again is worth it. 0.5 is 30 minutes, 24 a day, 168 a week. Leave out to wait for the next scheduled check-in."})),
 		run: goalProgress,
 	}
 	toolOrder = append(toolOrder, "goal_list", "goal_create", "goal_update", "goal_progress")
@@ -177,16 +179,24 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	}
 	zone := a.userZone(ctx)
 	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: ZonedSchedule(in.Schedule, zone), Status: store.GoalActive, PrivateDetails: in.Private, Instructions: in.Instructions}
-	if err := NormalizeGoal(&g, time.Now()); err != nil {
+	now := time.Now().UTC()
+	if err := NormalizeGoal(&g, now); err != nil {
 		return "", err
 	}
+	ReviveGoal(store.Goal{}, &g, now)
 	if g.SessionID, err = NewGoalSession(ctx, a.Store, g.Title, parent.Provider, parent.Model); err != nil {
 		return "", err
 	}
 	if err := a.Store.CreateGoal(ctx, g); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, describeNext(g, zone), goalSessionPrefix+g.Title), nil
+	next := describeNext(g, zone)
+	if a.Config != nil && g.ContinuesAt() != nil {
+		if every := a.Config.Load().Heartbeat(); every > 0 {
+			next = fmt.Sprintf("work starts within %d minutes, %s", every, next)
+		}
+	}
+	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, next, goalSessionPrefix+g.Title), nil
 }
 
 func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -210,6 +220,7 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	}
 	zone := a.userZone(ctx)
 	g, err := a.Store.MutateGoal(ctx, in.GoalID, func(g *store.Goal) (string, error) {
+		before, now := *g, time.Now().UTC()
 		if in.Title != nil {
 			g.Title = *in.Title
 		}
@@ -250,7 +261,11 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		if err := privateLeak(g.PrivateDetails, written...); err != nil {
 			return "", err
 		}
-		return "", NormalizeGoal(g, time.Now())
+		if err := NormalizeGoal(g, now); err != nil {
+			return "", err
+		}
+		ReviveGoal(before, g, now)
+		return "", nil
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return "", errors.New("no goal with that id")
@@ -267,7 +282,8 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		CompletedSteps []int    `json:"completed_steps"`
 		Plan           []string `json:"plan"`
 		Question       string   `json:"question"`
-		Complete       bool     `json:"complete"`
+		WaitHours      float64  `json:"wait_hours"`
+		State          string   `json:"state"`
 		Private        *string  `json:"private_details"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -276,6 +292,19 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	note := strings.TrimSpace(in.Note)
 	if note == "" || utf8.RuneCountInString(note) > maxGoalNoteRunes {
 		return "", fmt.Errorf("note must be between 1 and %d characters", maxGoalNoteRunes)
+	}
+	question := clipText(strings.TrimSpace(in.Question), maxGoalQuestion)
+	if in.State == "" && question != "" {
+		in.State = store.StateNeedsUser
+	}
+	switch in.State {
+	case "", store.StateContinue, store.StateWaiting, store.GoalDone:
+	case store.StateNeedsUser:
+		if question == "" {
+			return "", errors.New("not recorded: needs_user needs a question for the user")
+		}
+	default:
+		return "", errors.New("state must be continue, needs_user, waiting or done")
 	}
 	// Only the goal tracked by this chat can be written without approval.
 	bound, err := a.Store.GoalBySession(ctx, sessionIDFromContext(ctx))
@@ -300,11 +329,25 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		if err := privateLeak(g.PrivateDetails, append([]string{note, in.Question}, in.Plan...)...); err != nil {
 			return "", err
 		}
-		if in.Complete {
+		now := time.Now().UTC()
+		switch in.State {
+		case "":
+			// A note part way through leaves the state and any question alone.
+		case store.GoalDone:
 			g.Status = store.GoalDone
+		default:
+			g.State, g.Question, g.ResumeAt = in.State, "", nil
+			if in.State == store.StateNeedsUser {
+				g.Question = question
+			}
+			if in.State == store.StateContinue {
+				g.ResumeAt = &now
+			} else if in.WaitHours > 0 {
+				at := now.Add(time.Duration(min(in.WaitHours, maxGoalWaitHours) * float64(time.Hour)))
+				g.ResumeAt = &at
+			}
 		}
-		g.Question = clipText(strings.TrimSpace(in.Question), maxGoalQuestion)
-		if err := NormalizeGoal(g, time.Now()); err != nil {
+		if err := NormalizeGoal(g, now); err != nil {
 			return "", err
 		}
 		// Recording progress must not push back a check-in that is already due.
@@ -329,7 +372,11 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 			done++
 		}
 	}
-	return fmt.Sprintf("recorded; %d of %d steps done, goal %s", done, len(g.Plan), g.Status), nil
+	out := fmt.Sprintf("recorded; %d of %d steps done, goal %s", done, len(g.Plan), g.Status)
+	if g.Status == store.GoalActive && g.Schedule == "" && (in.State == store.StateContinue || in.WaitHours > 0) {
+		out += "; this goal is worked on only when the user asks, so you will not be woken: do now what can be done"
+	}
+	return out, nil
 }
 
 // goalPreview is what the approval card shows for a goal write.

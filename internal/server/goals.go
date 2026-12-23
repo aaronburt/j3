@@ -38,6 +38,7 @@ type goalJSON struct {
 	Question        string           `json:"question"`
 	SessionID       string           `json:"session_id"`
 	NextCheckAt     *time.Time       `json:"next_check_at"`
+	ResumeAt        *time.Time       `json:"resume_at"`
 	LastCheckAt     *time.Time       `json:"last_check_at"`
 	LastCheckStatus string           `json:"last_check_status"`
 	Notes           []goalNoteJSON   `json:"notes"`
@@ -87,7 +88,7 @@ func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error)
 	out := goalJSON{
 		ID: g.ID, Title: g.Title, Objective: g.Objective, Instructions: g.Instructions, Plan: g.Plan, Schedule: g.Schedule,
 		Status: g.Status, Question: g.Question, SessionID: g.SessionID,
-		NextCheckAt: g.NextCheckAt, LastCheckAt: g.LastCheckAt, LastCheckStatus: g.LastCheckStatus,
+		NextCheckAt: g.NextCheckAt, ResumeAt: g.ContinuesAt(), LastCheckAt: g.LastCheckAt, LastCheckStatus: g.LastCheckStatus,
 		Notes: make([]goalNoteJSON, len(notes)),
 	}
 	if out.Plan == nil {
@@ -141,10 +142,12 @@ func (s *Server) createGoal(w http.ResponseWriter, r *http.Request) {
 	g := store.Goal{ID: newID(), Status: store.GoalActive}
 	req.apply(&g)
 	g.Schedule = agent.ZonedSchedule(g.Schedule, s.userZone(r))
-	if err := agent.NormalizeGoal(&g, time.Now()); err != nil {
+	now := time.Now().UTC()
+	if err := agent.NormalizeGoal(&g, now); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	agent.ReviveGoal(store.Goal{}, &g, now)
 	rc := s.Config.Load()
 	if rc.DefaultProvider == "" || rc.DefaultModel == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no default provider or model configured"})
@@ -171,18 +174,19 @@ func (s *Server) updateGoal(w http.ResponseWriter, r *http.Request) {
 	var invalid error
 	zone := s.userZone(r)
 	g, err := s.Store.MutateGoal(r.Context(), r.PathValue("id"), func(g *store.Goal) (string, error) {
-		next, schedule, status := g.NextCheckAt, g.Schedule, g.Status
+		before, now := *g, time.Now().UTC()
 		req.apply(g)
-		if strings.TrimSpace(g.Schedule) != schedule {
+		if strings.TrimSpace(g.Schedule) != before.Schedule {
 			g.Schedule = agent.ZonedSchedule(g.Schedule, zone)
 		}
-		if invalid = agent.NormalizeGoal(g, time.Now()); invalid != nil {
+		if invalid = agent.NormalizeGoal(g, now); invalid != nil {
 			return "", invalid
 		}
 		// Only a new schedule or status moves a pending check-in.
-		if g.Schedule == strings.TrimSpace(schedule) && g.Status == status {
-			g.NextCheckAt = next
+		if g.Schedule == strings.TrimSpace(before.Schedule) && g.Status == before.Status {
+			g.NextCheckAt = before.NextCheckAt
 		}
+		agent.ReviveGoal(before, g, now)
 		return "", nil
 	})
 	switch {
@@ -234,7 +238,7 @@ func (s *Server) DeliverCheckin(res cron.Checkin) {
 	switch {
 	case strings.HasPrefix(res.Status, "error: "):
 		title, kind = "Jammy check-in failed", "goal_failed"
-	case res.Goal.Question != "":
+	case res.Goal.Question != "" && !res.AlreadyAsked:
 		title, kind = "Jammy needs your answer", store.NoticeQuestion
 	case res.Report != "":
 		title, kind = "Jammy checked in on a goal", "goal_report"

@@ -156,6 +156,10 @@ function subtitle(goal: GoalJSON): string {
   return goal.schedule ? `Checks in: ${describeSchedule(goal.schedule)}` : "Checks in only when you ask";
 }
 
+function resumes(at: string): string {
+  return Date.parse(at) > Date.now() ? `Looks again ${clockTime(at)}` : "Carries on at the next heartbeat";
+}
+
 function GoalCard({ goal, refresh, onOpen }: { goal: GoalJSON; refresh: () => void; onOpen: (sessionId: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
@@ -250,6 +254,7 @@ function GoalCard({ goal, refresh, onOpen }: { goal: GoalJSON; refresh: () => vo
                   <b>{clockTime(n.created_at)}</b> {n.note}
                 </li>
               ))}
+              {goal.resume_at && <li>{resumes(goal.resume_at)}</li>}
               {goal.next_check_at && <li>Next check-in {clockTime(goal.next_check_at)}</li>}
               {goal.last_check_at && <li>Checked {relativeTime(goal.last_check_at)}</li>}
             </ul>

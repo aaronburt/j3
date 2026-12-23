@@ -33,6 +33,7 @@ type settingsJSON struct {
 	GoalSteps           int                `json:"goal_steps"`
 	GoalExtendSteps     int                `json:"goal_extend_steps"`
 	GoalMaxExtensions   int                `json:"goal_max_extensions"`
+	HeartbeatMinutes    int                `json:"heartbeat_minutes"`
 	CustomIntroductions bool               `json:"custom_introductions"`
 	ReasoningEffort     string             `json:"reasoning_effort"`
 	CompactLimit        int                `json:"compact_limit"`
@@ -50,6 +51,7 @@ type settingsUpdate struct {
 	GoalSteps           *int                `json:"goal_steps"`
 	GoalExtendSteps     *int                `json:"goal_extend_steps"`
 	GoalMaxExtensions   *int                `json:"goal_max_extensions"`
+	HeartbeatMinutes    *int                `json:"heartbeat_minutes"`
 	CustomIntroductions *bool               `json:"custom_introductions"`
 	ReasoningEffort     *string             `json:"reasoning_effort"`
 	CompactLimit        *int                `json:"compact_limit"`
@@ -176,6 +178,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		GoalSteps:           goalSteps,
 		GoalExtendSteps:     goalExtend,
 		GoalMaxExtensions:   goalMaxExt,
+		HeartbeatMinutes:    rc.Heartbeat(),
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     reasoningEffort,
 		CompactLimit:        rc.CompactLimit,
@@ -196,6 +199,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		GoalSteps:           rc.GoalSteps,
 		GoalExtendSteps:     rc.GoalExtendSteps,
 		GoalMaxExtensions:   rc.GoalMaxExtensions,
+		HeartbeatMinutes:    rc.HeartbeatMinutes,
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     rc.ReasoningEffort,
 		CompactLimit:        rc.CompactLimit,
@@ -274,6 +278,13 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			return fmt.Errorf("%s must be between 1 and %d", g.name, g.max)
 		}
 		*g.out = *g.in
+	}
+	if req.HeartbeatMinutes != nil {
+		v := *req.HeartbeatMinutes
+		if v < 0 || v > 1440 {
+			return errors.New("heartbeat_minutes must be 0 (off) or between 1 and 1440")
+		}
+		rc.HeartbeatMinutes = &v
 	}
 	if req.CustomIntroductions != nil {
 		rc.CustomIntroductions = *req.CustomIntroductions

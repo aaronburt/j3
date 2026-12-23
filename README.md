@@ -82,9 +82,15 @@ public topic can read it, so the messages name only the job and tool.
 
 The **Goals** page keeps longer aims: each has a plan, a progress log, its own
 chat and an optional check-in schedule. You can also ask in any chat, for
-example "save this as a goal and check in weekly". A check-in does the next
-piece of work, asks you when it is stuck, and waits for your approval like a
-scheduled job does. Changing a goal's plan or schedule needs your approval.
+example "save this as a goal and check in weekly". A check-in does every step it
+can and ends by saying what comes next: carry on, a question for you, waiting
+for something else, or done. It waits for your approval like a scheduled job
+does. Changing a goal's plan or schedule needs your approval.
+
+Between check-ins a heartbeat (every 15 minutes; set in Settings, 0 for off)
+looks for goals that can go on now. It reads only the database, and calls the
+model only when it finds one. `HEARTBEAT.md`, under Settings > Memory, is what
+the model is told each time it wakes to work on a goal.
 
 ### Time zone
 

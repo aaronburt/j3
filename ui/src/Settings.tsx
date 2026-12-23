@@ -351,6 +351,16 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
     void mutate(() => putSettings({ [key]: value }));
   };
 
+  const saveHeartbeat = (raw: string) => {
+    const value = raw.trim() === "" ? NaN : Number(raw);
+    if (!Number.isInteger(value) || value < 0 || value > 1440) {
+      setError("The heartbeat must be 0 (off) or between 1 and 1440 minutes.");
+      return;
+    }
+    if (value === settings.heartbeat_minutes) return;
+    void mutate(() => putSettings({ heartbeat_minutes: value }));
+  };
+
   const saveClassifier = () => {
     const value = classifierDraft.trim();
     if (value === (settings.classifier_model ?? "")) return;
@@ -728,6 +738,23 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           ))}
           <div className="text-xs text-muted">
             A /goal run keeps working until the job is done. When it hits the step cap, the classifier decides whether to add more steps, up to the maximum number of extensions.
+          </div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-muted">Goal heartbeat</div>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Minutes between heartbeats
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              defaultValue={settings.heartbeat_minutes}
+              key={`heartbeat-${settings.heartbeat_minutes}`}
+              onBlur={(e) => saveHeartbeat(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              className={cx(inputClass, "w-28 font-mono")}
+            />
+          </label>
+          <div className="text-xs text-muted">
+            How often Jammy looks for goals it can carry on with before their next check-in. The model runs only when there is one. 0 turns it off. What it is told each time is in HEARTBEAT.md, under Memory.
           </div>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order

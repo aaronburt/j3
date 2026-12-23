@@ -110,6 +110,10 @@ class LiveServerTest {
         val soul = shown().soul!!
         settings.saveSoul(soul)
         idle("the soul saved") { shown().message == "Saved." }
+        settings.open(Page.HEARTBEAT)
+        idle("the heartbeat") { shown().heartbeat != null }
+        settings.saveHeartbeat(shown().heartbeat!!)
+        idle("the heartbeat saved") { shown().message == "Saved." }
         settings.open(Page.MEMORY)
         idle("the memory") { shown().memory != null }
         settings.saveMemory(shown().memory!!.content)
