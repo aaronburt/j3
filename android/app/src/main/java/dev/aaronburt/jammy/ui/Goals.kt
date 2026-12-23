@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -68,7 +71,7 @@ fun Goals(state: AppState, actions: Actions, onEdit: (Job) -> Unit, modifier: Mo
 private fun GoalCard(goal: Goal, actions: Actions) {
     Panel(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(goal.title, style = MaterialTheme.typography.titleMedium)
+            Text(goal.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
             val state = when (goal.status) {
                 "paused" -> "Paused"
@@ -76,22 +79,25 @@ private fun GoalCard(goal: Goal, actions: Actions) {
                 else -> if (goal.schedule.isEmpty()) "" else "Checks in: " + describeSchedule(goal.schedule)
             }
             if (state.isNotEmpty()) Text(state, style = MaterialTheme.typography.labelMedium, color = muted)
-            if (goal.objective.isNotEmpty()) {
-                Text(goal.objective, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            }
-            Progress(goal)
-            for (step in goal.plan) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(18.dp), Alignment.Center) {
-                        if (step.done) Icon(JammyIcons.Done, "Done", Modifier.size(16.dp), tint = jammy.ok)
-                        else Text("○", color = muted)
+            // The middle of the card scrolls, so long text never makes it taller.
+            Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (goal.objective.isNotEmpty()) {
+                    Text(goal.objective, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Progress(goal)
+                for (step in goal.plan) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(18.dp), Alignment.Center) {
+                            if (step.done) Icon(JammyIcons.Done, "Done", Modifier.size(16.dp), tint = jammy.ok)
+                            else Text("○", color = muted)
+                        }
+                        Text(step.text, style = MaterialTheme.typography.bodyMedium, color = if (step.done) muted else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(step.text, style = MaterialTheme.typography.bodyMedium, color = if (step.done) muted else MaterialTheme.colorScheme.onSurface)
                 }
             }
             if (goal.question.isNotEmpty()) {
                 Text("Jammy needs your answer", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                Text(goal.question)
+                Text(goal.question, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (goal.sessionId.isNotEmpty()) {

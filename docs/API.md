@@ -152,6 +152,8 @@ returns to the foreground: `PUT /api/timezone` `{"detected": "Europe/London"}`.
 ## Goals, apps and activity
 
 `/api/goals`, `/api/apps` and `GET /api/activity` back those three screens.
+A goal's `objective` is the short text its card shows. `instructions` is how its
+check-ins should work: clients offer it when editing and leave it off the card.
 
 ## Settings and administration
 

@@ -322,6 +322,7 @@ func main() {
 	defer scheduler.Stop()
 	goals := cron.NewGoals(db, srv, runtimeCfg, srv.Hub.Publish)
 	goals.Deliver = srv.DeliverCheckin
+	goals.Tidy = ag.TidyGoals
 	srv.Goals = goals
 	goals.Start(ctx)
 	defer goals.Stop()
