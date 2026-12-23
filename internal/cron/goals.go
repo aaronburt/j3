@@ -53,11 +53,13 @@ type Goals struct {
 
 func NewGoals(st *store.Store, r CheckinRunner, cfg *config.Holder, onDone func(agent.Event)) *Goals {
 	return &Goals{
-		st:       st,
-		runner:   r,
-		cfg:      cfg,
-		onDone:   onDone,
-		timeout:  10 * time.Minute,
+		st:     st,
+		runner: r,
+		cfg:    cfg,
+		onDone: onDone,
+		// A check-in runs until it is finished or the user stops it; this only
+		// ends one that nobody is watching, like a detached chat turn.
+		timeout:  24 * time.Hour,
 		interval: 30 * time.Second,
 		stopWait: 5 * time.Second,
 		now:      time.Now,

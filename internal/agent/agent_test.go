@@ -104,7 +104,7 @@ func setup(t *testing.T, l LLM) (*Agent, *fakeWorkspace) {
 	ws := &fakeWorkspace{files: map[string]string{}}
 	return &Agent{
 		Store: st, LLM: l, Workspace: ws,
-		Config:    config.NewHolder(&config.RuntimeConfig{MaxSteps: 5}),
+		Config:    config.NewHolder(&config.RuntimeConfig{}),
 		Approvals: NewApprovals(),
 	}, ws
 }
@@ -191,7 +191,7 @@ func (r *reasoningScriptedLLM) StreamTurnWithReasoning(ctx context.Context, prov
 func TestRunUsesReasoningEffort(t *testing.T) {
 	script := &reasoningScriptedLLM{scriptedLLM: &scriptedLLM{turns: []llm.Turn{{Text: "ok"}}}}
 	a, _ := setup(t, script)
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "high"})
+	a.Config = config.NewHolder(&config.RuntimeConfig{ReasoningEffort: "high"})
 	if err := a.Run(context.Background(), "s", "hi", func(Event) {}); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestRunUsesReasoningEffort(t *testing.T) {
 func TestRunAutoReasoningUsesProviderDefault(t *testing.T) {
 	script := &reasoningScriptedLLM{scriptedLLM: &scriptedLLM{turns: []llm.Turn{{Text: "ok"}}}}
 	a, _ := setup(t, script)
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "auto"})
+	a.Config = config.NewHolder(&config.RuntimeConfig{ReasoningEffort: "auto"})
 	if err := a.Run(context.Background(), "s", "hi", func(Event) {}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,18 +222,37 @@ func TestRunAutoReasoningUsesProviderDefault(t *testing.T) {
 	}
 }
 
-func TestMaxSteps(t *testing.T) {
+func toolTurns(n int) []llm.Turn {
 	var turns []llm.Turn
-	for i := 0; i < 10; i++ {
+	for range n {
 		turns = append(turns, toolTurn("", "shell_exec", `{"command":"true"}`))
 	}
-	a, ws := setup(t, &scriptedLLM{turns: turns})
+	return turns
+}
+
+func TestMaxSteps(t *testing.T) {
+	a, ws := setup(t, &scriptedLLM{turns: toolTurns(10)})
 	var last Event
-	if err := a.Run(context.Background(), "s", "loop", func(e Event) { last = e }); err != nil {
+	if err := a.RunHeadless(context.Background(), "s", "loop", 5, func(e Event) { last = e }); err != nil {
 		t.Fatal(err)
 	}
 	if len(ws.ran) != 5 || last.Type != "turn_done" {
 		t.Fatalf("ran %d, last %+v", len(ws.ran), last)
+	}
+}
+
+func TestChatTurnRunsUntilFinished(t *testing.T) {
+	a, ws := setup(t, &scriptedLLM{turns: append(toolTurns(60), llm.Turn{Text: "done"})})
+	var errs []string
+	if err := a.Run(context.Background(), "s", "research it", func(e Event) {
+		if e.Type == "error" {
+			errs = append(errs, e.Text)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.ran) != 60 || len(errs) != 0 {
+		t.Fatalf("ran %d, errors %q", len(ws.ran), errs)
 	}
 }
 
@@ -300,12 +319,12 @@ func TestContextInfoUsesProviderLimitAndCompactionSetting(t *testing.T) {
 	if limit != 1000000 || compact != 750000 {
 		t.Fatalf("default info = %d %d", limit, compact)
 	}
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 400000})
+	a.Config = config.NewHolder(&config.RuntimeConfig{CompactLimit: 400000})
 	limit, compact = a.ContextInfo(context.Background(), "p", "m")
 	if limit != 1000000 || compact != 400000 {
 		t.Fatalf("configured info = %d %d", limit, compact)
 	}
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 2000000})
+	a.Config = config.NewHolder(&config.RuntimeConfig{CompactLimit: 2000000})
 	limit, compact = a.ContextInfo(context.Background(), "p", "m")
 	if limit != 1000000 || compact != 1000000 {
 		t.Fatalf("capped info = %d %d", limit, compact)
@@ -330,7 +349,7 @@ func TestCompactionUsesConfiguredLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, CompactLimit: 3000})
+	a.Config = config.NewHolder(&config.RuntimeConfig{CompactLimit: 3000})
 	script.mu.Lock()
 	script.turns = []llm.Turn{{Text: "SUMMARY"}, {Text: "final"}}
 	script.mu.Unlock()

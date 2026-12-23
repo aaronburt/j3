@@ -373,7 +373,7 @@ func TestDefaultSystemPromptKeepsInternalContextQuiet(t *testing.T) {
 
 func TestSystemPromptIncludesModelAndReasoning(t *testing.T) {
 	a, _ := setup(t, &scriptedLLM{})
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, ReasoningEffort: "high"})
+	a.Config = config.NewHolder(&config.RuntimeConfig{ReasoningEffort: "high"})
 	sess := store.Session{Provider: "opencode-go", Model: "deepseek-v4.1-flash", WorkingDir: "/workspace"}
 	got := a.system(context.Background(), sess)
 	for _, want := range []string{
@@ -386,7 +386,7 @@ func TestSystemPromptIncludesModelAndReasoning(t *testing.T) {
 			t.Fatalf("prompt missing %q: %s", want, got)
 		}
 	}
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5})
+	a.Config = config.NewHolder(&config.RuntimeConfig{})
 	got = a.system(context.Background(), sess)
 	if !strings.Contains(got, "Reasoning effort: auto (provider default)") {
 		t.Fatalf("auto reasoning label missing: %s", got)

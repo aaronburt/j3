@@ -30,7 +30,6 @@ type settingsJSON struct {
 	DefaultProvider     string             `json:"default_provider"`
 	DefaultModel        string             `json:"default_model"`
 	Fallbacks           []string           `json:"fallbacks"`
-	MaxSteps            int                `json:"max_steps"`
 	GoalSteps           int                `json:"goal_steps"`
 	GoalExtendSteps     int                `json:"goal_extend_steps"`
 	GoalMaxExtensions   int                `json:"goal_max_extensions"`
@@ -48,7 +47,6 @@ type settingsUpdate struct {
 	DefaultProvider     *string             `json:"default_provider"`
 	DefaultModel        *string             `json:"default_model"`
 	Fallbacks           *[]string           `json:"fallbacks"`
-	MaxSteps            *int                `json:"max_steps"`
 	GoalSteps           *int                `json:"goal_steps"`
 	GoalExtendSteps     *int                `json:"goal_extend_steps"`
 	GoalMaxExtensions   *int                `json:"goal_max_extensions"`
@@ -175,7 +173,6 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		DefaultProvider:     rc.DefaultProvider,
 		DefaultModel:        rc.DefaultModel,
 		Fallbacks:           fallbacks,
-		MaxSteps:            rc.MaxSteps,
 		GoalSteps:           goalSteps,
 		GoalExtendSteps:     goalExtend,
 		GoalMaxExtensions:   goalMaxExt,
@@ -196,7 +193,6 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		DefaultProvider:     rc.DefaultProvider,
 		DefaultModel:        rc.DefaultModel,
 		Fallbacks:           append([]string(nil), rc.Fallbacks...),
-		MaxSteps:            rc.MaxSteps,
 		GoalSteps:           rc.GoalSteps,
 		GoalExtendSteps:     rc.GoalExtendSteps,
 		GoalMaxExtensions:   rc.GoalMaxExtensions,
@@ -260,12 +256,6 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 			out = append(out, provider+"/"+model)
 		}
 		rc.Fallbacks = out
-	}
-	if req.MaxSteps != nil {
-		if *req.MaxSteps < 1 || *req.MaxSteps > 100 {
-			return errors.New("max_steps must be between 1 and 100")
-		}
-		rc.MaxSteps = *req.MaxSteps
 	}
 	for _, g := range []struct {
 		name string

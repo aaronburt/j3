@@ -55,7 +55,6 @@ func TestMCPToolsIncludedAndRouted(t *testing.T) {
 	m := &mcpLLM{scriptedLLM: script, tools: []schemas.ChatTool{testMCPDef("mcp_alpha_echo_tool")}, result: "echo: hi"}
 	a, _ := setup(t, m)
 	a.Config = config.NewHolder(&config.RuntimeConfig{
-		MaxSteps:   5,
 		MCPServers: []config.MCPServer{{Name: "alpha", URL: "http://example.com/mcp"}},
 		Approvals:  map[string]string{"mcp_alpha_echo_tool": "auto"},
 	})
@@ -96,7 +95,6 @@ func TestMCPToolTruncatedAndPrefixed(t *testing.T) {
 	m := &mcpLLM{scriptedLLM: &scriptedLLM{}, tools: []schemas.ChatTool{testMCPDef("mcp_a_b_echo_tool")}, result: long}
 	a, _ := setup(t, m)
 	a.Config = config.NewHolder(&config.RuntimeConfig{
-		MaxSteps:   5,
 		MCPServers: []config.MCPServer{{Name: "a", URL: "http://example.com/mcp"}, {Name: "a_b", URL: "http://example.com/mcp"}},
 	})
 	got := a.RunTool(context.Background(), "mcp_a_b_echo_tool", `{"text":"hi"}`, "/workspace")
@@ -127,7 +125,6 @@ func TestMCPToolServerResolvedFromLLM(t *testing.T) {
 	}
 	a, _ := setup(t, m)
 	a.Config = config.NewHolder(&config.RuntimeConfig{
-		MaxSteps:   5,
 		MCPServers: []config.MCPServer{{Name: "a", URL: "http://example.com/mcp"}, {Name: "a_b", URL: "http://example.com/mcp"}},
 	})
 	if got := a.RunTool(context.Background(), "mcp_a_b_echo_tool", `{}`, "/workspace"); got != "[mcp:a]\nok" {

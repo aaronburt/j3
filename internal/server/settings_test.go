@@ -102,7 +102,6 @@ func settingsFixture() *config.RuntimeConfig {
 		DefaultProvider: "openai",
 		DefaultModel:    "gpt-4o",
 		Fallbacks:       []string{"anthropic/claude"},
-		MaxSteps:        10,
 		Approvals:       map[string]string{"shell_exec": "ask"},
 	}
 }
@@ -143,7 +142,6 @@ func TestGetSettingsHidesAPIKey(t *testing.T) {
 		DefaultProvider: "openai",
 		DefaultModel:    "gpt-4o",
 		Fallbacks:       []string{"ollama/llama3"},
-		MaxSteps:        25,
 		Approvals:       map[string]string{"shell_exec": "ask", "file_write": "deny"},
 	}
 	ts, _ := newSettingsServer(t, rc)
@@ -159,7 +157,7 @@ func TestGetSettingsHidesAPIKey(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.DefaultProvider != "openai" || got.DefaultModel != "gpt-4o" || got.MaxSteps != 25 ||
+	if got.DefaultProvider != "openai" || got.DefaultModel != "gpt-4o" ||
 		!reflect.DeepEqual(got.Fallbacks, []string{"ollama/llama3"}) || !reflect.DeepEqual(got.Approvals, map[string]string{"shell_exec": "ask", "file_write": "deny"}) {
 		t.Fatalf("settings %+v", got)
 	}
@@ -217,16 +215,6 @@ func TestPutSettingsValidation(t *testing.T) {
 		{
 			name:   "fallback unknown provider",
 			body:   `{"fallbacks":["nope/m"]}`,
-			status: http.StatusBadRequest,
-		},
-		{
-			name:   "max steps zero",
-			body:   `{"max_steps":0}`,
-			status: http.StatusBadRequest,
-		},
-		{
-			name:   "max steps too large",
-			body:   `{"max_steps":101}`,
 			status: http.StatusBadRequest,
 		},
 		{
@@ -295,26 +283,6 @@ func TestPutSettingsValidation(t *testing.T) {
 			},
 		},
 		{
-			name:   "max steps lower bound",
-			body:   `{"max_steps":1}`,
-			status: http.StatusOK,
-			check: func(t *testing.T, got *config.RuntimeConfig) {
-				if got.MaxSteps != 1 {
-					t.Fatalf("max steps %d", got.MaxSteps)
-				}
-			},
-		},
-		{
-			name:   "max steps upper bound",
-			body:   `{"max_steps":100}`,
-			status: http.StatusOK,
-			check: func(t *testing.T, got *config.RuntimeConfig) {
-				if got.MaxSteps != 100 {
-					t.Fatalf("max steps %d", got.MaxSteps)
-				}
-			},
-		},
-		{
 			name:   "valid approvals",
 			body:   `{"approvals":{"shell_exec":"smart","file_write":"deny","web_fetch":"auto"}}`,
 			status: http.StatusOK,
@@ -337,10 +305,10 @@ func TestPutSettingsValidation(t *testing.T) {
 		},
 		{
 			name:   "partial update keeps other fields",
-			body:   `{"default_model":"gpt-4o-mini","max_steps":5}`,
+			body:   `{"default_model":"gpt-4o-mini","goal_steps":5}`,
 			status: http.StatusOK,
 			check: func(t *testing.T, got *config.RuntimeConfig) {
-				if got.DefaultModel != "gpt-4o-mini" || got.MaxSteps != 5 || got.DefaultProvider != "openai" ||
+				if got.DefaultModel != "gpt-4o-mini" || got.GoalSteps != 5 || got.DefaultProvider != "openai" ||
 					!reflect.DeepEqual(got.Fallbacks, []string{"anthropic/claude"}) || got.Providers["openai"].APIKey != "sk-live-secret-1234563f9a" {
 					t.Fatalf("config %+v", got)
 				}
@@ -618,14 +586,14 @@ func TestSettingsSyncHookAndRollback(t *testing.T) {
 
 	old := srv.Config.Load()
 	failNext = true
-	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"max_steps":20}`)
+	status, body = doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"goal_steps":20}`)
 	if status != http.StatusInternalServerError || !strings.Contains(string(body), "sync failed") {
 		t.Fatalf("failed sync status %d %s", status, body)
 	}
 	if srv.Config.Load() != old {
 		t.Fatal("holder not restored after sync failure")
 	}
-	if len(calls) != 4 || calls[2].MaxSteps != 20 || calls[3] != old {
+	if len(calls) != 4 || calls[2].GoalSteps != 20 || calls[3] != old {
 		t.Fatalf("rollback calls %d", len(calls))
 	}
 	persisted, err := config.Load(ctx, srv.Store, srv.Cipher)
@@ -780,7 +748,7 @@ func TestSettingsPreservesPricesAndMCP(t *testing.T) {
 	}}
 	ts, srv := newSettingsServer(t, rc)
 	client := loginClient(t, ts)
-	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"max_steps":12}`)
+	status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"goal_steps":12}`)
 	if status != http.StatusOK {
 		t.Fatalf("status %d body %s", status, body)
 	}
@@ -969,7 +937,7 @@ func TestClassifierModelSetting(t *testing.T) {
 	}
 
 	// Other updates leave it alone; an empty string clears it.
-	if status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"max_steps":10}`); status != http.StatusOK {
+	if status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"goal_steps":10}`); status != http.StatusOK {
 		t.Fatalf("status %d body %s", status, body)
 	}
 	if srv.Config.Load().ClassifierModel != "openai/gpt-4o-mini" {

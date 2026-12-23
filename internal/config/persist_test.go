@@ -58,7 +58,6 @@ func testRuntime() *RuntimeConfig {
 		DefaultProvider: "openai",
 		DefaultModel:    "gpt-4o",
 		Fallbacks:       []string{"anthropic/claude"},
-		MaxSteps:        25,
 		Approvals:       map[string]string{"shell_exec": "ask"},
 		Prices:          map[string]Price{"openai/gpt-4o": {InUSDPerMTok: 1.5, OutUSDPerMTok: 3}},
 	}

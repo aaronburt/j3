@@ -108,7 +108,7 @@ func newPTYCoreServer(t *testing.T, pty func(context.Context, string) (*websocke
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 3})
+	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m"})
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,

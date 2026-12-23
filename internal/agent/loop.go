@@ -29,7 +29,7 @@ const (
 	autoTitleRunes       = 60
 	// maxSteerRestarts caps how many times steering may restart a step
 	// without counting it against maxSteps. Past the cap, restarts use up
-	// steps, so a stream of steers cannot keep a turn running forever.
+	// steps, so a stream of steers cannot keep a capped turn running forever.
 	maxSteerRestarts    = 20
 	defaultSessionTitle = "New session"
 	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
@@ -335,7 +335,33 @@ func (a *Agent) load(ctx context.Context, sess store.Session) (loaded, error) {
 		l.ids = append(l.ids, r.ID)
 		l.msgs = append(l.msgs, m)
 	}
+	if sess.CompactedBeforeID > 0 && len(l.msgs) > 0 && l.msgs[0].Role != schemas.ChatMessageRoleUser {
+		if err := a.restoreRequest(ctx, sess, &l); err != nil {
+			return loaded{}, err
+		}
+	}
 	return l, nil
+}
+
+// restoreRequest puts the latest compacted user message back at the start of
+// the history. Compaction may cut inside a long turn, and both the model and
+// the approval classifier still need the request that turn is working on.
+func (a *Agent) restoreRequest(ctx context.Context, sess store.Session, l *loaded) error {
+	r, err := a.Store.LastUserMessage(ctx, sess.ID, sess.CompactedBeforeID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var m schemas.ChatMessage
+	if err := json.Unmarshal([]byte(r.PayloadJSON), &m); err != nil {
+		return fmt.Errorf("message %d: %w", r.ID, err)
+	}
+	stampMessage(&m, r.CreatedAt)
+	l.ids = append([]int64{r.ID}, l.ids...)
+	l.msgs = append([]schemas.ChatMessage{m}, l.msgs...)
+	return nil
 }
 
 // stampMessage prefixes the text of a user or assistant message with the time it
@@ -702,13 +728,9 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	if err != nil {
 		return err
 	}
+	// Zero means no cap: a chat turn or goal check-in runs until the model is
+	// finished or the user stops it. Scheduled jobs and subagents pass one.
 	maxSteps := opts.maxSteps
-	if maxSteps <= 0 {
-		maxSteps = a.Config.Load().MaxSteps
-	}
-	if maxSteps <= 0 {
-		maxSteps = 25
-	}
 	extensions, maxExtensions, extendBy := 0, 0, 0
 	if opts.goal {
 		maxSteps, extendBy, maxExtensions = a.Config.Load().GoalLimits()
@@ -745,7 +767,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 
 	steerRestarts := 0
 	for step := 0; ; step++ {
-		if step >= maxSteps {
+		if maxSteps > 0 && step >= maxSteps {
 			if !opts.goal || extensions >= maxExtensions {
 				break
 			}
@@ -774,7 +796,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			return err
 		}
 		if a.countTokens(ctx, sess, hist.msgs) > compactLimit {
-			if sess, err = a.compact(ctx, sess, hist); err != nil {
+			if sess, err = a.compact(ctx, sess, hist, compactLimit); err != nil {
 				return fmt.Errorf("compaction: %w", err)
 			}
 			if hist, err = a.load(ctx, sess); err != nil {
@@ -863,14 +885,31 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	return nil
 }
 
-func (a *Agent) compact(ctx context.Context, sess store.Session, hist loaded) (store.Session, error) {
+// compactionCut picks where the kept history starts: at a user message when
+// that shrinks it enough. A long turn has no later one, so it is then cut
+// between two of its steps, never between a tool call and its result.
+func compactionCut(msgs []schemas.ChatMessage, limit int) int {
 	cut := -1
-	for i := len(hist.msgs) - keepMessages; i > 0; i-- {
-		if hist.msgs[i].Role == schemas.ChatMessageRoleUser {
+	for i := len(msgs) - keepMessages; i > 0; i-- {
+		if msgs[i].Role == schemas.ChatMessageRoleUser {
 			cut = i
 			break
 		}
 	}
+	if cut > 0 && estimateTokens(msgs[cut:]) <= limit {
+		return cut
+	}
+	// Index 1 is skipped: it would summarise only the request itself.
+	for i := len(msgs) - keepMessages; i > 1 && i > cut; i-- {
+		if msgs[i].Role == schemas.ChatMessageRoleAssistant {
+			return i
+		}
+	}
+	return cut
+}
+
+func (a *Agent) compact(ctx context.Context, sess store.Session, hist loaded, limit int) (store.Session, error) {
+	cut := compactionCut(hist.msgs, limit)
 	if cut <= 0 {
 		return sess, nil
 	}

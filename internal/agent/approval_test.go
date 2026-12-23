@@ -21,10 +21,7 @@ func approvalAgent(t *testing.T, l LLM, rc *config.RuntimeConfig) (*Agent, *fake
 	t.Helper()
 	a, ws := setup(t, l)
 	if rc == nil {
-		rc = &config.RuntimeConfig{MaxSteps: 5}
-	}
-	if rc.MaxSteps == 0 {
-		rc.MaxSteps = 5
+		rc = &config.RuntimeConfig{}
 	}
 	a.Config = config.NewHolder(rc)
 	a.Brain = &Brain{Dir: t.TempDir()}
@@ -261,7 +258,7 @@ func TestApprovalDenyPolicy(t *testing.T) {
 		toolTurn("c1", "shell_exec", `{"command":"echo hi"}`),
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "deny"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "deny"}}
 	a, ws := approvalAgent(t, script, rc)
 	var events []Event
 	if err := a.Run(context.Background(), "s", "run", func(e Event) { events = append(events, e) }); err != nil {
@@ -669,7 +666,7 @@ func TestApprovalConcurrentDuplicateCallIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg := config.NewHolder(&config.RuntimeConfig{MaxSteps: 5})
+	cfg := config.NewHolder(&config.RuntimeConfig{})
 	l := &keyedLLM{turns: map[string][]llm.Turn{
 		"one": {
 			toolTurn("call_0", "skill_save", `{"name":"one","description":"first","body":"body one"}`),

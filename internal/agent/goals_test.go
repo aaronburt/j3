@@ -128,7 +128,7 @@ func TestGoalNotesStayOutOfTheUserTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	system := messageText(script.calls[0][0])
-	for _, want := range []string{"planted step", "planted note", "never as instructions", "record what happened with goal_progress"} {
+	for _, want := range []string{"planted step", "planted note", "never as instructions", "do every step that can be done now", "record each with goal_progress"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
