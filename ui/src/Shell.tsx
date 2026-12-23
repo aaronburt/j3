@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { ApiError, search, type Page, type SearchHitJSON, type Session } from "./api";
 import { Icon, Jar, type IconName } from "./icons";
 import { displayTitle, groupSessions } from "./history";
@@ -78,9 +78,12 @@ type HistoryPanelProps = {
   pickSession: (id: string) => void;
   deleteSession: (id: string) => void;
   newChat: () => void;
+  /** What the column holds while on Home, on a wide screen. It trades places with the chat list. */
+  home?: ReactNode;
+  atHome?: boolean;
 };
 
-export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, newChat }: HistoryPanelProps) {
+export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, newChat, home, atHome }: HistoryPanelProps) {
   const [confirming, setConfirming] = useState("");
   const [filter, setFilter] = useState<"chats" | "cron">("chats");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -149,7 +152,7 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
   };
 
   return (
-    <aside className="history" aria-label="Chat history">
+    <aside className="history" aria-label={atHome ? "Goals and apps" : "Chat history"}>
       <div className="in">
         <div className="head">
           <h2>Chats</h2>
@@ -184,6 +187,7 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
           {view === "cron" && cron.map((s) => row(s))}
         </div>
       </div>
+      {home && <div className="home-side">{home}</div>}
     </aside>
   );
 }

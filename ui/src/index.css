@@ -844,25 +844,6 @@ button {
   animation: blink-caret 0.9s steps(1) infinite;
 }
 
-.hello > * {
-  min-width: 0;
-}
-
-.hello h2 {
-  overflow-wrap: anywhere;
-}
-
-.resume .list,
-.resume button {
-  min-width: 0;
-}
-
-@media (max-width: 1180px) {
-  .hello {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .model-usage {
   margin-top: 6px;
   padding: 10px 10px 8px;

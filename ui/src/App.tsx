@@ -33,7 +33,7 @@ import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { reportTimeZone } from "./timeZone";
 import { Goals } from "./Goals";
-import { Home } from "./Home";
+import { Home, HomeLists } from "./Home";
 import { Login } from "./Login";
 import { dropPendingApprovals } from "./messages";
 import { Network } from "./Network";
@@ -43,6 +43,7 @@ import { SettingsFrame, settingsPages } from "./SettingsFrame";
 import { Dock, HistoryPanel, Topbar } from "./Shell";
 import { noticeCards } from "./notices";
 import { relativeTime } from "./time";
+import { useWide } from "./wide";
 import { cx } from "./ui";
 import { Socket } from "./ws";
 
@@ -128,6 +129,7 @@ function useToolVisibility() {
 
 export function App() {
   const theme = useTheme();
+  const wide = useWide();
   const toolPrefs = useToolVisibility();
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<AppState>({ sessions: [] });
@@ -653,6 +655,8 @@ export function App() {
           pickSession={pickSession}
           deleteSession={(id) => void removeSession(id)}
           newChat={() => void newChat()}
+          atHome={wide && page === "home"}
+          home={wide && <HomeLists goals={goals} apps={apps} onOpenGoals={() => navigate("goals")} onOpenApp={openApp} onOpenApps={() => navigate("apps")} />}
         />
         <div className="stage">
           <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
@@ -682,6 +686,7 @@ export function App() {
           )}
           {page === "home" && (
             <Home
+              wide={wide}
               approvals={waiting}
               onDecide={decideApproval}
               refreshApprovals={refreshApprovals}
