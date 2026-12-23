@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -394,12 +393,6 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			msg.Attachments = attachments
-			// Writing in a goal's chat answers what its last check-in asked.
-			if s.Store != nil {
-				if err := s.Store.ClearGoalQuestion(ctx, msg.SessionID); err != nil {
-					log.Printf("clear goal question: %v", err)
-				}
-			}
 			if s.Agent == nil {
 				send(agent.Event{Type: "error", SessionID: msg.SessionID, Text: "agent is not available"})
 				send(agent.Event{Type: "turn_done", SessionID: msg.SessionID})

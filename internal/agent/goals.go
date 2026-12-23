@@ -262,6 +262,7 @@ func (a *Agent) goalContext(ctx context.Context, sessionID string) string {
 		"\"needs_user\" with a question if you cannot make progress without the user, once everything that does not depend on the answer is finished; " +
 		"\"waiting\" if something else blocks the open steps, with wait_hours when it is worth looking again before the next scheduled check-in; " +
 		"\"done\" if the whole goal is achieved. " +
+		"The user is told only of a question given with needs_user, not of one that is only in your reply or in a step, so never end with \"waiting\" or with nothing to report while a step needs something from them. " +
 		"Give a summary in that same call: it is shown under the check-in for the user to open, and you read it back at the next one, so say what you did and found, what you now understand and what comes next. " +
 		"Then finish with a short report of what changed. " +
 		goalPrivacy + " Your report is shown too, so write no such figures or details in it either. (Goal id " + g.ID + ".)"

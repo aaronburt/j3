@@ -321,7 +321,8 @@ func (g *Goals) record(id, status string) {
 // without finishing a step asks the user instead, so a goal that is stuck does
 // not call the model on every beat. Without a state, the heartbeat goes on only
 // after a check-in that got somewhere, was cut off, or failed for the first
-// time in a row.
+// time in a row. Any other check-in without one keeps a wait that was already
+// agreed, or else asks the user, so that no goal stops without a word.
 func (g *Goals) settle(before store.Goal, status string) {
 	_, err := g.st.MutateGoal(context.Background(), before.ID, func(x *store.Goal) (string, error) {
 		x.LastCheckStatus = status
@@ -344,9 +345,19 @@ func (g *Goals) settle(before store.Goal, status string) {
 		case isError(status):
 			again = !isError(before.LastCheckStatus)
 		}
-		if again {
-			now := g.now().UTC()
+		switch now := g.now().UTC(); {
+		case again:
 			x.ResumeAt = &now
+		case before.State == store.StateWaiting && x.Question == "":
+			x.State = store.StateWaiting
+			if before.ResumeAt != nil && before.ResumeAt.After(now) {
+				x.ResumeAt = before.ResumeAt
+			}
+		case !isError(status) && x.OpenSteps():
+			x.State = store.StateNeedsUser
+			if x.Question == "" {
+				x.Question = stuckQuestion
+			}
 		}
 		return "", nil
 	})

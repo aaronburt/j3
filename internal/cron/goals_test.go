@@ -411,3 +411,33 @@ func TestCheckinAlwaysLeavesASummary(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckinWithoutAStateDoesNotStopInSilence(t *testing.T) {
+	past, soon := time.Now().Add(-time.Minute).UTC(), time.Now().Add(time.Hour).UTC()
+	for name, tc := range map[string]struct {
+		before   func(*store.Goal)
+		state    string
+		question string
+		resumes  bool
+	}{
+		"nothing agreed before":  {func(*store.Goal) {}, store.StateNeedsUser, stuckQuestion, false},
+		"a question still open":  {func(g *store.Goal) { g.State, g.Question = store.StateNeedsUser, "Which?" }, store.StateNeedsUser, "Which?", false},
+		"waiting until later":    {func(g *store.Goal) { g.State, g.ResumeAt = store.StateWaiting, &soon }, store.StateWaiting, "", true},
+		"waiting, time now past": {func(g *store.Goal) { g.State, g.ResumeAt = store.StateWaiting, &past }, store.StateWaiting, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, _, st, delivered := goalHarness(t, agent.NothingToReport)
+			beatGoal(t, g, st, nil)
+			if _, err := st.MutateGoal(context.Background(), "g", func(x *store.Goal) (string, error) { tc.before(x); return "", nil }); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.CheckNow("g"); err != nil {
+				t.Fatal(err)
+			}
+			got := wait(t, delivered).Goal
+			if got.State != tc.state || got.Question != tc.question || (got.ResumeAt != nil) != tc.resumes {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}

@@ -470,6 +470,11 @@ func (a *Agent) RunHeadless(ctx context.Context, sessionID, prompt string, maxSt
 // need to hear from it.
 const NothingToReport = "NOTHING_TO_REPORT"
 
+// IsNothingToReport allows for the punctuation models put around it.
+func IsNothingToReport(reply string) bool {
+	return strings.Trim(reply, " \n.*`\"'") == NothingToReport
+}
+
 const scheduledNote = "\n\n(This is a scheduled run. Your final reply is sent to the user as a report. If there is nothing new or worth telling them, reply with exactly " + NothingToReport + ".)"
 
 // approvalTTL bounds how long an unattended run waits in the approval inbox.
@@ -765,6 +770,12 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	}
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
+	// Whether this chat tracks a goal is looked up when it matters: a goal can be
+	// deleted while its chat goes on.
+	unattended, _ := ctx.Value(unattendedKey{}).(bool)
+	goal := &goalTurn{unattended: unattended}
+	goal.newInput(ctx, a, sessionID)
+
 	steerRestarts := 0
 	for step := 0; ; step++ {
 		if maxSteps > 0 && step >= maxSteps {
@@ -788,8 +799,11 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			maxSteps += extendBy
 			emit(Event{Type: "goal_extended", SessionID: sessionID, Text: fmt.Sprintf("Goal extended by %d steps (%d/%d): %s", extendBy, extensions, maxExtensions, reason)})
 		}
-		if err := a.applySteer(ctx, sessionID, run, emit); err != nil {
-			return err
+		if run.hasPending() {
+			if err := a.applySteer(ctx, sessionID, run, emit); err != nil {
+				return err
+			}
+			goal.newInput(ctx, a, sessionID)
 		}
 		hist, err := a.load(ctx, sess)
 		if err != nil {
@@ -844,6 +858,11 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 		emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: turn.TokensIn, TokensOut: turn.TokensOut, CostUSD: turn.CostUSD})
 
 		if len(turn.ToolCalls) == 0 {
+			if !opts.subagent && !run.hasPending() {
+				if err := a.closeGoalTurn(ctx, sess, goal, turn.Text, emit); err != nil {
+					return err
+				}
+			}
 			if !a.finishRun(sessionID, run) {
 				if steerRestarts < maxSteerRestarts {
 					steerRestarts++
@@ -869,6 +888,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 					emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: tokensIn, TokensOut: tokensOut, CostUSD: costUSD})
 				})
 				result = a.RunTool(toolCtx, tc.Name, tc.Arguments, sess.WorkingDir)
+				goal.saw(tc, result)
 			}
 			if err := ctx.Err(); err != nil {
 				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)

@@ -328,7 +328,7 @@ func finalReply(ctx context.Context, st *store.Store, sessionID, status string) 
 		return ""
 	}
 	text := strings.TrimSpace(msgs[len(msgs)-1].Text)
-	if strings.Trim(text, " .*`\"'") == agent.NothingToReport {
+	if agent.IsNothingToReport(text) {
 		return ""
 	}
 	return text
