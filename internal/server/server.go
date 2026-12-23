@@ -71,6 +71,12 @@ type clientMessage struct {
 	Data        string             `json:"data"`
 	Cols        int                `json:"cols"`
 	Rows        int                `json:"rows"`
+	// Answer and Change are for card_answer.
+	Answer agent.CardAnswer `json:"answer"`
+	Change bool             `json:"change"`
+
+	// input is the checked answer that a card_answer stands for.
+	input *agent.SteerInput
 }
 
 func (s *Server) Handler() http.Handler {
@@ -191,7 +197,7 @@ func newID() string {
 // call or open the terminal.
 func scopeAllowsMessage(scope, kind string) bool {
 	switch kind {
-	case "prompt_send", "turn_cancel", "session_watch":
+	case "prompt_send", "card_answer", "turn_cancel", "session_watch":
 		return true
 	}
 	return scope == scopeFull
@@ -347,7 +353,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				turnsMu.Unlock()
 			}()
 			var err error
-			if m.Goal {
+			if m.input != nil {
+				err = s.Agent.RunReply(turnCtx, handle, *m.input, emit)
+			} else if m.Goal {
 				err = s.Agent.RunGoal(turnCtx, handle, m.Prompt, m.Attachments, emit)
 			} else {
 				err = s.Agent.RunTurn(turnCtx, handle, m.Prompt, m.Attachments, emit)
@@ -380,8 +388,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch msg.Type {
-		case "prompt_send":
+		case "prompt_send", "card_answer":
 			attachments, err := validateAttachments(msg.Attachments)
+			if msg.Type == "card_answer" && s.Agent != nil {
+				var in agent.SteerInput
+				if in, err = s.Agent.CardReply(ctx, msg.SessionID, msg.Answer, msg.Change); err == nil {
+					msg.input = &in
+				}
+			}
 			if err != nil {
 				turnsMu.Lock()
 				active := turns[msg.SessionID] != nil
@@ -399,7 +413,11 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// A turn started from another device is steered the same way.
-			if s.Agent.Steer(msg.SessionID, agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}) {
+			input := agent.SteerInput{Prompt: msg.Prompt, Attachments: attachments}
+			if msg.input != nil {
+				input = *msg.input
+			}
+			if s.Agent.Steer(msg.SessionID, input) {
 				continue
 			}
 			wait := tryStartTurn(msg)

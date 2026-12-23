@@ -13,6 +13,8 @@ import dev.aaronburt.jammy.chat.parsePrompt
 import dev.aaronburt.jammy.net.ApiException
 import dev.aaronburt.jammy.net.ApiJson
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.net.CardAnswer
+import dev.aaronburt.jammy.chat.answeredWith
 import dev.aaronburt.jammy.net.ClientMessage
 import dev.aaronburt.jammy.net.JammyClient
 import dev.aaronburt.jammy.net.JobInput
@@ -319,7 +321,7 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private fun onEvent(e: ServerEvent) {
-        if (e.type == "turn_done" || e.type == "goal_checkin") loadGoals()
+        if (e.type == "turn_done" || e.type == "goal_checkin" || e.cardAnswer != null) loadGoals()
         if ((e.type == "turn_done" || e.type == "cron_completed") && state.value.tab == Tab.ACTIVITY) loadActivity()
         when (e.type) {
             "session_updated", "turn_done" -> loadSessions()
@@ -634,6 +636,23 @@ class AppViewModel @JvmOverloads constructor(
         val sent = ws != null && client?.send(ws, ClientMessage("approval_reply", toolCallId = item.id, approve = approve)) == true
         if (!sent) return notice("Not connected yet. Try again in a moment.")
         updateChat(id) { it.copy(transcript = it.transcript.decide(item.id, if (approve) Decision.APPROVED else Decision.DENIED)) }
+    }
+
+    override fun answerCard(sessionId: String, answer: CardAnswer, change: Boolean): Boolean {
+        val current = client
+        val ws = socket
+        val open = state.value.chat?.takeIf { it.id == sessionId }
+        if (current == null || ws == null || open?.syncing == true) return refused("Not connected yet. Try again in a moment.")
+        val message = ClientMessage("card_answer", sessionId = sessionId, answer = answer, change = change.takeIf { it })
+        if (!current.send(ws, message)) return refused("That answer could not be sent.")
+        updateChat(sessionId) { it.copy(transcript = it.transcript.answered(answer), fresh = false) }
+        _state.update { s ->
+            s.copy(goals = s.goals.map { g ->
+                val card = g.card
+                if (g.sessionId == sessionId && card != null && card.id == answer.card) g.copy(question = "", card = card.answeredWith(answer)) else g
+            })
+        }
+        return true
     }
 
     override fun answerInbox(id: String, approve: Boolean) = act {

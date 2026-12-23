@@ -35,6 +35,7 @@ const toolLabels: Record<string, [string, IconName, string, string]> = {
   app_list: ["Listed pinned apps", "apps", "Listing pinned apps", "List pinned apps"],
   app_read: ["Read a pinned app", "apps", "Reading a pinned app", "Read a pinned app"],
   app_save: ["Updated a pinned app", "apps", "Updating a pinned app", "Update a pinned app"],
+  show_card: ["Showed a card", "chat", "Making a card", "Show a card"],
   attach_file: ["Attached a file", "attach", "Attaching a file", "Attach a file"],
   vision_analyze: ["Looked at an image", "open", "Looking at an image", "Look at an image"],
   ocr_extract: ["Read text from a file", "open", "Reading text from a file", "Read text from a file"],

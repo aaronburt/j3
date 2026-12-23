@@ -196,6 +196,7 @@ private fun Transcript(chat: ChatState, actions: Actions, modifier: Modifier) {
                     is ChatRow.Said -> when (val item = row.item) {
                         is ChatItem.User -> UserBubble(item, actions)
                         is ChatItem.Reply -> MarkdownText(item.text)
+                        is ChatItem.Shown -> ReplyCard(item.card, { answer, change -> actions.answerCard(chat.id, answer, change) })
                         else -> {}
                     }
                     is ChatRow.Steps -> Steps(row, chat.transcript.running, actions)

@@ -31,12 +31,14 @@ type goalTurn struct {
 	asked string
 	// state is what goal_progress recorded since then.
 	state string
+	// card is set once a card has asked the user something since then.
+	card bool
 }
 
 // newInput notes the open question at the start of a turn, and again when the
 // user writes during it: what was recorded before does not cover the new message.
 func (t *goalTurn) newInput(ctx context.Context, a *Agent, sessionID string) {
-	t.state = ""
+	t.state, t.card = "", false
 	if g, err := a.Store.GoalBySession(ctx, sessionID); err == nil && g.Question != "" {
 		t.asked = g.Question
 	}
@@ -61,6 +63,9 @@ func (t *goalTurn) saw(tc llm.ToolCall, result string) {
 
 // unsettled reports whether the goal may be blocked on the user without saying so.
 func (t *goalTurn) unsettled(reply string) bool {
+	if t.card && t.state != store.StateNeedsUser && t.state != store.GoalDone {
+		return true
+	}
 	switch t.state {
 	case "":
 		return t.unattended || t.asked != ""

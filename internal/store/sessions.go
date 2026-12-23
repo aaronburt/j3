@@ -195,6 +195,14 @@ func (s *Store) Messages(ctx context.Context, sessionID string, afterID int64) (
 	return out, rows.Err()
 }
 
+// HasToolResult reports whether the session holds the result of a call with
+// this id. Some providers use the same id again in later turns.
+func (s *Store) HasToolResult(ctx context.Context, sessionID, toolCallID string) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ? AND role = 'tool' AND tool_call_id = ?)`, sessionID, toolCallID).Scan(&found)
+	return found, err
+}
+
 // LastUserMessage returns the newest user message with an id up to maxID.
 func (s *Store) LastUserMessage(ctx context.Context, sessionID string, maxID int64) (Message, error) {
 	var m Message

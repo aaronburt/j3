@@ -33,6 +33,7 @@ import { Brain } from "./Brain";
 import { Chat, type FirstMessage } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
 import { reportTimeZone } from "./timeZone";
+import { answerCard } from "./cards";
 import { GoalForm, GoalView } from "./Goals";
 import { GoalsSide, type GoalPick } from "./GoalsSide";
 import { Approvals, Home, PinnedApps } from "./Home";
@@ -385,7 +386,7 @@ export function App() {
   useEffect(() => {
     if (!socket) return;
     return socket.onEvent((event) => {
-      if (event.type === "turn_done" || event.type === "turn_started") refreshGoals();
+      if (event.type === "turn_done" || event.type === "turn_started" || event.card_answer) refreshGoals();
     });
   }, [socket, refreshGoals]);
 
@@ -671,6 +672,12 @@ export function App() {
       <GoalView
         key={goal.id}
         goal={goal}
+        onAnswer={(answer, change) => {
+          if (!socket || !connected) return false;
+          socket.send({ type: "card_answer", session_id: goal.session_id, answer, change });
+          setGoals((all) => all.map((g) => (g.id === goal.id && g.card ? { ...g, question: "", card: answerCard(g.card, answer) } : g)));
+          return true;
+        }}
         refresh={() => void refreshGoals()}
         onEdit={() => setPick({ kind: "goal-form", id: goal.id })}
         onDeleted={() => {

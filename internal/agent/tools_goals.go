@@ -331,6 +331,14 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if err != nil {
 		return "", err
 	}
+	card := ""
+	if in.State == store.StateNeedsUser {
+		rows, err := a.Store.Messages(ctx, bound.SessionID, 0)
+		if err != nil {
+			return "", err
+		}
+		card = openQuestionCard(rows)
+	}
 	g, err := a.Store.RecordGoal(ctx, bound.ID, func(g *store.Goal) (store.GoalNote, error) {
 		entry := store.GoalNote{Note: note, Summary: summary}
 		if g.LastCheckStatus == store.CheckRunning {
@@ -360,7 +368,7 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		case store.GoalDone:
 			g.Status = store.GoalDone
 		default:
-			g.State, g.Question, g.ResumeAt = in.State, "", nil
+			g.State, g.Question, g.CardID, g.ResumeAt = in.State, "", card, nil
 			if in.State == store.StateNeedsUser {
 				g.Question = question
 			}

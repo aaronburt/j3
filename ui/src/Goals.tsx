@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { ApiError, checkGoal, createGoal, deleteGoal, updateGoal, type GoalJSON, type GoalStatus, type GoalStep } from "./api";
+import { ApiError, checkGoal, createGoal, deleteGoal, updateGoal, type CardAnswer, type GoalJSON, type GoalStatus, type GoalStep } from "./api";
+import { ReplyCard } from "./ReplyCard";
 import { buildSchedule, defaultSchedule, parseSchedule, WEEKDAYS, type Frequency, type ScheduleForm } from "./goalSchedule";
 import { goalWhen, groupCheckins, type Checkin } from "./goalCheckins";
 import { Icon } from "./icons";
@@ -145,13 +146,15 @@ export function GoalProgress({ plan }: { plan: GoalStep[] }) {
 
 type ViewProps = {
   goal: GoalJSON;
+  /** Sends an answer to the card behind the goal's question. */
+  onAnswer: (answer: CardAnswer, change: boolean) => boolean;
   refresh: () => void;
   onEdit: () => void;
   onDeleted: () => void;
 };
 
 /** One goal in the main window: what it is for, its steps and what each check-in came to. */
-export function GoalView({ goal, refresh, onEdit, onDeleted }: ViewProps) {
+export function GoalView({ goal, onAnswer, refresh, onEdit, onDeleted }: ViewProps) {
   const [error, setError] = useState("");
   const running = goal.last_check_status === "running";
   const failed = !running && goal.last_check_status !== "" && goal.last_check_status !== "ok";
@@ -201,7 +204,8 @@ export function GoalView({ goal, refresh, onEdit, onDeleted }: ViewProps) {
         </div>
       )}
       <p className="detail-text">{goal.objective}</p>
-      {goal.question && (
+      {goal.card && <ReplyCard key={goal.card.id} card={goal.card} onAnswer={onAnswer} goal />}
+      {goal.question && !goal.card && (
         <div className="goal-ask">
           <b>Jammy needs your answer</b>
           <div>{goal.question}</div>

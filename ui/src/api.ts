@@ -21,8 +21,40 @@ export type MediaConfig = {
   audio_out_voice?: string;
 };
 
+/** One line of a form card. value is Jammy's guess, in the form an answer takes. */
+export type CardField = {
+  label: string;
+  type: "date" | "number" | "slider" | "pick";
+  value: string;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  choices?: string[];
+};
+
+/** Holds one of option (from 1), text the user typed, or a form's values in order. */
+export type CardAnswer = { card: string; option?: number; text?: string; values?: string[] };
+
+export type CardJSON = {
+  id: string;
+  kind: "question" | "form" | "summary";
+  title: string;
+  detail?: string;
+  options?: { label: string; detail?: string }[];
+  fields?: CardField[];
+  warning?: string;
+  sections?: { heading: string; text: string }[];
+  /** Left out for a summary. chat: answered by a message. closed: replaced by a newer card. */
+  state?: "open" | "answered" | "chat" | "closed";
+  answer?: CardAnswer;
+  can_change?: boolean;
+};
+
 export type ChatItem =
-  | { type: "user"; id?: number; at?: string; text: string; attachments?: AttachmentJSON[]; steering?: boolean }
+  // answer is set when this answered a card, which then shows it in place of a bubble.
+  | { type: "user"; id?: number; at?: string; text: string; attachments?: AttachmentJSON[]; steering?: boolean; answer?: CardAnswer }
+  | { type: "card"; id?: number; card: CardJSON }
   | { type: "assistant"; id?: number; at?: string; text: string; tokensIn?: number; tokensOut?: number; costUsd?: number }
   | {
       type: "tool";
@@ -99,6 +131,8 @@ export type MessageJSON = {
   text: string;
   payload: unknown;
   tool_call_id?: string;
+  card?: CardJSON;
+  card_answer?: CardAnswer;
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
@@ -770,6 +804,8 @@ export type GoalJSON = {
   status: GoalStatus;
   /** What the last check-in needs from the user. */
   question: string;
+  /** The card that asks question, if there is one. */
+  card?: CardJSON;
   session_id: string;
   next_check_at: string | null;
   /** When the heartbeat may carry on with the open steps, if it will. */
