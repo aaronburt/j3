@@ -2,8 +2,6 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import {
   ApiError,
   getContextInfo,
-  getIntro,
-  type Starter,
   getSettings,
   isAudioAttachment,
   isHTMLAttachment,
@@ -26,7 +24,8 @@ import {
   type UploadJSON,
 } from "./api";
 import { stepsSummary, toolWords } from "./activity";
-import { useGreeting } from "./greeting";
+import { Hello } from "./Hello";
+import { useIntro } from "./intro";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { approvalSummary } from "./approvalSummary";
@@ -59,7 +58,6 @@ type Props = {
 };
 
 type Totals = { tokensIn: number; tokensOut: number; cost: number };
-type IntroCopy = { title: string; highlight?: string };
 
 const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
 const noModels: ProviderModelJSON[] = [];
@@ -142,8 +140,6 @@ export function Chat({
   const localPrompts = useRef(0);
   const remoteTurn = useRef(false);
   const [loadedSession, setLoadedSession] = useState("");
-  const [customIntro, setCustomIntro] = useState<IntroCopy | null>(null);
-  const [aiStarters, setAiStarters] = useState<Starter[] | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsJSON | null>(null);
   const [pickModel, setPickModel] = useState("");
@@ -323,23 +319,7 @@ export function Chat({
   }, [sessionId, setItems, reloadKey]);
 
   const introReady = Boolean(sessionId) && loadedSession === sessionId && items.length === 0;
-
-  useEffect(() => {
-    if (!introReady) return;
-    let cancel = false;
-    getIntro().then(
-      (intro) => {
-        if (cancel) return;
-        if (intro.enabled && intro.title) setCustomIntro({ title: intro.title, highlight: intro.highlight });
-        else setCustomIntro(null);
-        setAiStarters(intro.enabled && intro.starters && intro.starters.length > 0 ? intro.starters : null);
-      },
-      () => {},
-    );
-    return () => {
-      cancel = true;
-    };
-  }, [introReady, sessionId]);
+  const intro = useIntro(introReady, sessionId);
 
   // Ask the server to replay a turn that is already streaming, e.g. one
   // started from another device, whenever this session or the link changes.
@@ -674,13 +654,6 @@ export function Chat({
         return id.toLowerCase().includes(q) || name.includes(q);
       })
     : modelOptions;
-  const greeting = useGreeting();
-  const intro: IntroCopy = customIntro ?? greeting;
-  const introHighlight = intro.highlight && intro.highlight.length > 0 ? intro.title.indexOf(intro.highlight) : -1;
-  const starters: Starter[] = aiStarters ?? [
-    { icon: "💻", title: "Check my system", prompt: "What's using the most disk space in this workspace?" },
-    { icon: "😴", title: "Quiet tidy-up", prompt: "Help me pick one small thing to finish tonight, and leave the rest for tomorrow." },
-  ];
   const audioOutEnabled = Boolean(settings?.media?.audio_out);
   const missingVision = attachments.some(isImageAttachment) && !settings?.media?.vision;
   const missingOCR = attachments.some(isPDFAttachment) && !settings?.media?.ocr;
@@ -727,39 +700,14 @@ export function Chat({
         <div className={cx("column", items.length === 0 && "is-empty")}>
           {items.length === 0 && (
             <section className="hello">
-              <div className="intro">
-                <h2>
-                  {introHighlight >= 0 && intro.highlight ? (
-                    <>
-                      {intro.title.slice(0, introHighlight)}
-                      <span className="grad-text">{intro.highlight}</span>
-                      {intro.title.slice(introHighlight + intro.highlight.length)}
-                    </>
-                  ) : (
-                    intro.title
-                  )}
-                </h2>
-              </div>
-              <div className="pedestal">
-                <Jar />
-              </div>
-              <div className="starters">
-                {starters.map((s) => (
-                  <button
-                    key={s.title}
-                    type="button"
-                    className="starter"
-                    onClick={() => {
-                      setDraft(s.prompt);
-                      window.requestAnimationFrame(() => inputRef.current?.focus());
-                    }}
-                  >
-                    <span className="ico">{s.icon}</span>
-                    <b>{s.title}</b>
-                    <span>{s.prompt}</span>
-                  </button>
-                ))}
-              </div>
+              <Hello
+                intro={intro}
+                level="h2"
+                onStarter={(prompt) => {
+                  setDraft(prompt);
+                  window.requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+              />
               {recentSessions.length > 0 && (
                 <div className="resume">
                   <span className="eyebrow">Pick up where you left off</span>
