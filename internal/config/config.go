@@ -130,7 +130,6 @@ type RuntimeConfig struct {
 	DefaultProvider string              `json:"default_provider"`
 	DefaultModel    string              `json:"default_model"`
 	Fallbacks       []string            `json:"fallbacks,omitempty"`
-	MaxSteps        int                 `json:"max_steps"`
 	// Goal mode (/goal): GoalSteps is the initial step cap, GoalExtendSteps how
 	// many steps the classifier may add each time the cap is hit, and
 	// GoalMaxExtensions how many times it may do so. Zero means the default.
@@ -252,7 +251,7 @@ var envProviders = []struct{ name, env string }{
 }
 
 func SeedRuntime() (*RuntimeConfig, error) {
-	rc := &RuntimeConfig{Providers: map[string]Provider{}, MaxSteps: 25}
+	rc := &RuntimeConfig{Providers: map[string]Provider{}}
 	for _, p := range envProviders {
 		if key := os.Getenv(p.env); key != "" {
 			rc.Providers[p.name] = Provider{Name: p.name, APIKey: key}

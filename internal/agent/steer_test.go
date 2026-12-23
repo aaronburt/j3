@@ -235,7 +235,8 @@ func TestSteerRestartsAreCapped(t *testing.T) {
 	a, _ := setup(t, l)
 	l.a = a
 	done := make(chan error, 1)
-	go func() { done <- a.Run(context.Background(), "s", "start", func(Event) {}) }()
+	const maxSteps = 5
+	go func() { done <- a.RunHeadless(context.Background(), "s", "start", maxSteps, func(Event) {}) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -244,7 +245,6 @@ func TestSteerRestartsAreCapped(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("turn never ended under continuous steering")
 	}
-	maxSteps := a.Config.Load().MaxSteps
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if want := maxSteps + maxSteerRestarts; l.calls != want {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -192,6 +193,18 @@ func (s *Store) Messages(ctx context.Context, sessionID string, afterID int64) (
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// LastUserMessage returns the newest user message with an id up to maxID.
+func (s *Store) LastUserMessage(ctx context.Context, sessionID string, maxID int64) (Message, error) {
+	var m Message
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, payload_json, created_at FROM messages WHERE session_id = ? AND role = 'user' AND id <= ? ORDER BY id DESC LIMIT 1`,
+		sessionID, maxID).Scan(&m.ID, &m.PayloadJSON, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	return m, err
 }
 
 func (s *Store) SessionCost(ctx context.Context, sessionID string) (tokensIn, tokensOut int, costUSD float64, err error) {

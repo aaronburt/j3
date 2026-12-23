@@ -94,7 +94,6 @@ func newTestServerConfigured(t *testing.T, l agent.LLM, configure func(*Server))
 		Providers:       map[string]config.Provider{"p": {Name: "p"}, "q": {Name: "q"}},
 		DefaultProvider: "p",
 		DefaultModel:    "m",
-		MaxSteps:        3,
 	})
 	brain := &agent.Brain{Dir: t.TempDir()}
 	srv := &Server{

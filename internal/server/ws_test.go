@@ -169,7 +169,7 @@ func approvalServer(t *testing.T, l agent.LLM, configure ...func(*Server)) (*htt
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 5})
+	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m"})
 	ag := &agent.Agent{
 		Store: st, LLM: l, Workspace: noWorkspace{}, Config: cfg,
 		Brain: &agent.Brain{Dir: t.TempDir()}, Approvals: agent.NewApprovals(),
@@ -386,7 +386,7 @@ func newOriginsServer(t *testing.T, l agent.LLM, origins []string) *httptest.Ser
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m", MaxSteps: 3})
+	cfg := config.NewHolder(&config.RuntimeConfig{DefaultProvider: "p", DefaultModel: "m"})
 	srv := &Server{
 		Store:       st,
 		Config:      cfg,

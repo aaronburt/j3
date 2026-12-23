@@ -79,7 +79,6 @@ func newCronServer(t *testing.T) (*httptest.Server, *http.Client, *Server, *fake
 	srv.Config.Store(&config.RuntimeConfig{
 		DefaultProvider: "p",
 		DefaultModel:    "m",
-		MaxSteps:        3,
 		Providers:       map[string]config.Provider{"p": {Name: "p"}},
 	})
 	return ts, loginClient(t, ts), srv, fc

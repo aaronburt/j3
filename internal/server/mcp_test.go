@@ -27,7 +27,6 @@ func newMCPSettingsServer(t *testing.T) (*httptest.Server, *config.Holder, *stor
 	}
 	cfg := config.NewHolder(&config.RuntimeConfig{
 		Providers:  map[string]config.Provider{},
-		MaxSteps:   3,
 		MCPServers: []config.MCPServer{{Name: "keep", URL: "http://keep.example/mcp"}},
 	})
 	srv := &Server{

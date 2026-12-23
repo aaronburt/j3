@@ -68,7 +68,7 @@ func countType(events []Event, typ string) int {
 
 func TestGoalExtendsPastConfiguredCap(t *testing.T) {
 	l := &goalLLM{finishAfter: 6, verdicts: []string{`{"decision":"continue","reason":"progressing"}`, `{"decision":"continue","reason":"still going"}`}}
-	events := runGoal(t, l, config.RuntimeConfig{MaxSteps: 2, GoalSteps: 3, GoalExtendSteps: 2, GoalMaxExtensions: 5})
+	events := runGoal(t, l, config.RuntimeConfig{GoalSteps: 3, GoalExtendSteps: 2, GoalMaxExtensions: 5})
 	if got := countType(events, "goal_extended"); got != 2 {
 		t.Fatalf("extensions = %d, want 2", got)
 	}

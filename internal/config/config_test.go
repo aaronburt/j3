@@ -167,11 +167,11 @@ func TestSeedAndHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rc.DefaultProvider != "opencode-go" || rc.Providers["opencode-go"].APIKey != "oc-key" || rc.MaxSteps != 25 {
+	if rc.DefaultProvider != "opencode-go" || rc.Providers["opencode-go"].APIKey != "oc-key" {
 		t.Fatalf("%+v", rc)
 	}
 	h := NewHolder(rc)
-	next := &RuntimeConfig{MaxSteps: 3}
+	next := &RuntimeConfig{}
 	h.Store(next)
 	if h.Load() != next {
 		t.Error("holder did not swap")

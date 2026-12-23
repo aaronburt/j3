@@ -299,7 +299,7 @@ func TestWebFetchHeadlessExplicitAskSourcedDenied(t *testing.T) {
 		{Text: "done"},
 	}}
 	a, f := webTestAgent(t, script, url)
-	a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "ask"}})
+	a.Config = config.NewHolder(&config.RuntimeConfig{Approvals: map[string]string{"web_fetch": "ask"}})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	got := a.RunTool(withSession(ctx, "s"), "web_search", `{"query":"golang"}`, "/workspace")
@@ -411,7 +411,7 @@ func TestWebFetchAskPolicyStaysAsk(t *testing.T) {
 				{Text: "done"},
 			}}
 			a, f := webTestAgent(t, script, url)
-			a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "ask"}})
+			a.Config = config.NewHolder(&config.RuntimeConfig{Approvals: map[string]string{"web_fetch": "ask"}})
 			if sourced {
 				got := a.RunTool(withSession(context.Background(), "s"), "web_search", `{"query":"golang"}`, "/workspace")
 				if strings.HasPrefix(got, "error:") {
@@ -502,7 +502,7 @@ func TestWebFetchDenyPolicyWins(t *testing.T) {
 				{Text: "done"},
 			}}
 			a, f := webTestAgent(t, script, "https://example.com/a")
-			a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "deny"}})
+			a.Config = config.NewHolder(&config.RuntimeConfig{Approvals: map[string]string{"web_fetch": "deny"}})
 			if sourced {
 				a.RunTool(withSession(context.Background(), "s"), "web_search", `{"query":"golang"}`, "/workspace")
 			}
@@ -539,7 +539,7 @@ func TestWebFetchExplicitAutoPolicy(t *testing.T) {
 				{Text: "done"},
 			}}
 			a, f := webTestAgent(t, script, url)
-			a.Config = config.NewHolder(&config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"web_fetch": "auto"}})
+			a.Config = config.NewHolder(&config.RuntimeConfig{Approvals: map[string]string{"web_fetch": "auto"}})
 			if sourced {
 				got := a.RunTool(withSession(context.Background(), "s"), "web_search", `{"query":"golang"}`, "/workspace")
 				if strings.HasPrefix(got, "error:") {

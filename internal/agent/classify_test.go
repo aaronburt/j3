@@ -23,7 +23,7 @@ func TestSmartDeterministicAllowsSafeShell(t *testing.T) {
 		toolTurn("c1", "shell_exec", `{"command":"printf SMART_OK"}`),
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	var events []Event
 	if err := a.Run(context.Background(), "s", "print SMART_OK", func(e Event) { events = append(events, e) }); err != nil {
@@ -47,7 +47,7 @@ func TestSmartDeterministicDeniesDangerousShell(t *testing.T) {
 		toolTurn("c1", "shell_exec", `{"command":"rm -rf /"}`),
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	if err := a.Run(context.Background(), "s", "delete everything", func(Event) {}); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestSmartClassifierApprovesAlignedShell(t *testing.T) {
 		{Text: `{"decision":"approve","reason":"runs the script the user asked for"}`},
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	if err := a.Run(context.Background(), "s", "run python3 script.py", func(Event) {}); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestSmartClassifierDeniesUnalignedShell(t *testing.T) {
 		{Text: `{"decision":"deny","reason":"not part of the user request"}`},
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	if err := a.Run(context.Background(), "s", "summarize the readme", func(Event) {}); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestSmartClassifierAskUsesHumanApproval(t *testing.T) {
 		{Text: `{"decision":"ask","reason":"side effect is unclear"}`},
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -151,7 +151,7 @@ func TestSmartClassifierFailureFallsBackToAskHeadless(t *testing.T) {
 		{Text: "still not json"},
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	if err := a.RunHeadless(context.Background(), "s", "run", 5, func(Event) {}); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestSmartFileWritePathCheck(t *testing.T) {
 		toolTurn("c1", "file_write", `{"path":"/etc/passwd","content":"x"}`),
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"file_write": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"file_write": "smart"}}
 	a, ws := approvalAgent(t, outside, rc)
 	if err := a.Run(context.Background(), "s", "write", func(Event) {}); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestModelClassifyRejectsOversizedArgs(t *testing.T) {
 	script := &scriptedLLM{turns: []llm.Turn{
 		{Text: `{"decision":"approve","reason":"should not be called"}`},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"file_write": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"file_write": "smart"}}
 	a, _ := approvalAgent(t, script, rc)
 	sess, err := a.Store.GetSession(context.Background(), "s")
 	if err != nil {
@@ -259,7 +259,6 @@ func TestClassifierModelSetting(t *testing.T) {
 			{Text: "done"},
 		}}
 		rc := &config.RuntimeConfig{
-			MaxSteps:        5,
 			Approvals:       map[string]string{"shell_exec": "smart"},
 			ClassifierModel: classifier,
 			Providers:       map[string]config.Provider{"cheap": {Name: "cheap"}},
@@ -318,7 +317,7 @@ func TestClassifierDenySuggestionReachesModel(t *testing.T) {
 		{Text: `{"decision":"deny","reason":"unrelated","suggestion":"run python3 -m py_compile script.py instead"}`},
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, _ := approvalAgent(t, script, rc)
 	if err := a.Run(context.Background(), "s", "check script", func(Event) {}); err != nil {
 		t.Fatal(err)
@@ -362,7 +361,6 @@ func TestClassifierReasoningSetting(t *testing.T) {
 			{Text: "done"},
 		}}}
 		rc := &config.RuntimeConfig{
-			MaxSteps:            5,
 			Approvals:           map[string]string{"shell_exec": "smart"},
 			ClassifierReasoning: setting,
 			Providers:           map[string]config.Provider{},
@@ -399,7 +397,7 @@ func TestSmartClassifierRetriesUnparseableReply(t *testing.T) {
 		{Text: `{"decision":"approve","reason":"ok"}`},
 		{Text: "done"},
 	}}
-	rc := &config.RuntimeConfig{MaxSteps: 5, Approvals: map[string]string{"shell_exec": "smart"}}
+	rc := &config.RuntimeConfig{Approvals: map[string]string{"shell_exec": "smart"}}
 	a, ws := approvalAgent(t, script, rc)
 	if err := a.RunHeadless(context.Background(), "s", "run", 5, func(Event) {}); err != nil {
 		t.Fatal(err)
