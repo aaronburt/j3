@@ -107,6 +107,13 @@ export class Socket {
   private attempts = 0;
   private closed = true;
   private current: SocketStatus = "closed";
+  private sent = new Set<string>();
+
+  // Whether this connection sent the session a message, so the events of its
+  // turn, approvals included, arrive here.
+  owns(sessionId: string): boolean {
+    return this.sent.has(sessionId);
+  }
 
   // Connects. May be called again after close().
   open(): void {
@@ -124,6 +131,7 @@ export class Socket {
   send(msg: ClientMessage): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify(msg));
+    if (msg.type === "prompt_send") this.sent.add(msg.session_id);
   }
 
   onEvent(handler: (event: ServerEvent) => void): () => void {
@@ -176,6 +184,7 @@ export class Socket {
       return;
     }
     this.ws = ws;
+    this.sent.clear();
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.attempts = 0;

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
-import { ApiError, search, type AppJSON, type Page, type SearchHitJSON, type Session } from "./api";
+import { ApiError, search, type Page, type SearchHitJSON, type Session } from "./api";
 import { Icon, Jar, type IconName } from "./icons";
 import { displayTitle, groupSessions } from "./history";
 import { cx } from "./ui";
@@ -18,28 +18,20 @@ type DockProps = {
 };
 
 export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, blocked, approvals, questions, dark, toggleDark }: DockProps) {
-  const item = (id: string, icon: IconName, tip: string, target: Page) => (
-    <button
-      id={id}
-      type="button"
-      className="dock-btn"
-      aria-label={tip}
-      title={tip}
-      aria-pressed={page === target}
-      onClick={() => setPage(target)}
-    >
+  const item = (id: string, icon: IconName, label: string, target: Page, badge = 0) => (
+    <button id={id} type="button" className="dock-btn" title={label} aria-current={page === target ? "page" : undefined} onClick={() => setPage(target)}>
       <Icon name={icon} size={20} />
-      <span className="tip">{tip}</span>
-      {target === "network" && blocked > 0 && <span className="dock-badge">{blocked}</span>}
-      {target === "crons" && approvals > 0 && <span className="dock-badge">{approvals}</span>}
-      {target === "goals" && questions > 0 && <span className="dock-badge">{questions}</span>}
+      <span className="lbl">{label}</span>
+      {badge > 0 && <span className="dock-badge">{badge}</span>}
     </button>
   );
+  const theme = `Theme: ${dark ? "dark" : "light"}`;
 
   return (
     <nav className="dock" aria-label="Jammy">
-      <button className="home" id="homeBtn" type="button" aria-label="New chat" title="New chat" onClick={newChat}>
+      <button className="home" id="homeBtn" type="button" aria-label="Jammy home" title="Home" onClick={() => setPage("home")}>
         <Jar />
+        <span className="brand">Jammy</span>
       </button>
       <button
         id="histBtn"
@@ -51,25 +43,22 @@ export function Dock({ page, setPage, historyOpen, toggleHistory, newChat, block
         onClick={toggleHistory}
       >
         <Icon name="history" size={20} />
-        <span className="tip">History</span>
       </button>
-      {item("appsTab", "apps", "Apps", "apps")}
-      {item("memoryTab", "brain", "Brain and memory", "brain")}
-      {item("mcpTab", "network", "Network and security", "network")}
-      {item("goalsTab", "target", "Goals", "goals")}
-      {item("jobsTab", "clock", "Scheduled jobs", "crons")}
+      <button id="newBtn" type="button" className="dock-btn" aria-label="New chat" title="New chat" onClick={newChat}>
+        <Icon name="plus" size={20} />
+      </button>
+      {item("homeTab", "home", "Home", "home", approvals)}
+      {item("chatsTab", "chat", "Chats", "chat")}
+      {item("goalsTab", "target", "Goals", "goals", questions)}
       {item("activityTab", "activity", "Activity", "activity")}
+      <hr className="dock-rule" />
+      {item("appsTab", "apps", "Apps", "apps")}
+      {item("memoryTab", "brain", "Memory", "brain")}
+      {item("mcpTab", "network", "Network", "network", blocked)}
       <div className="spacer" />
-      <button
-        id="themeBtn"
-        type="button"
-        className="dock-btn"
-        aria-label={`Theme: ${dark ? "dark" : "light"}`}
-        title={`Theme: ${dark ? "dark" : "light"}`}
-        onClick={toggleDark}
-      >
+      <button id="themeBtn" type="button" className="dock-btn" aria-label={theme} title={theme} onClick={toggleDark}>
         <Icon name="moon" size={20} />
-        <span className="tip">{`Theme: ${dark ? "dark" : "light"}`}</span>
+        <span className="lbl">Theme</span>
       </button>
       {item("openSettings", "settings", "Settings", "settings")}
     </nav>
@@ -81,12 +70,10 @@ type HistoryPanelProps = {
   sessionId: string;
   pickSession: (id: string) => void;
   deleteSession: (id: string) => void;
-  apps: AppJSON[];
-  appId: string;
-  openApp: (id: string) => void;
+  newChat: () => void;
 };
 
-export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, apps, appId, openApp }: HistoryPanelProps) {
+export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, newChat }: HistoryPanelProps) {
   const [confirming, setConfirming] = useState("");
   const [filter, setFilter] = useState<"chats" | "cron">("chats");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -127,6 +114,7 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
         >
           <span className="conv-label">
             <span className="t">{label}</span>
+            <span className="when">{s.meta.split(" · ")[0]}</span>
           </span>
         </button>
         {confirming === s.id ? (
@@ -157,8 +145,10 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
     <aside className="history" aria-label="Chat history">
       <div className="in">
         <div className="head">
-          <h2>Your chats</h2>
-          <span className="eyebrow">{chats.length} chats</span>
+          <h2>Chats</h2>
+          <button type="button" className="pbtn primary" onClick={newChat}>
+            + New chat
+          </button>
         </div>
         <SessionSearch sessions={sessions} pickSession={pickSession} />
         {cron.length > 0 && (
@@ -172,28 +162,7 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
           </div>
         )}
         <div className="convs">
-          {apps.length > 0 && (
-            <div className="pinned-apps">
-              <div className="eyebrow">Pinned apps</div>
-              {apps.map((a) => (
-                <div key={a.id} className="history-entry">
-                  <button
-                    type="button"
-                    onClick={() => openApp(a.id)}
-                    aria-current={a.id === appId ? "true" : undefined}
-                    className={cx("conv", a.id === appId && "active")}
-                  >
-                    <Icon name="apps" size={14} />
-                    <span className="conv-label">
-                      <span className="t">{a.name}</span>
-                    </span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
           {view === "chats" && chats.length === 0 && <div className="px-2 py-3 text-[13px] text-muted">No chats yet.</div>}
-          {view === "chats" && chats.length > 0 && <div className="eyebrow">Recent</div>}
           {view === "chats" &&
             chats.map((s) => {
               const kids = subagents.get(s.id) ?? [];
@@ -205,7 +174,6 @@ export function HistoryPanel({ sessions, sessionId, pickSession, deleteSession, 
                 </div>
               );
             })}
-          {view === "cron" && <div className="eyebrow">Cron runs</div>}
           {view === "cron" && cron.map((s) => row(s))}
         </div>
       </div>
@@ -244,14 +212,14 @@ export function SessionSearch({ sessions, pickSession }: { sessions: Session[]; 
   return (
     <div className="relative">
       <label htmlFor={inputId} className="sr-only">
-        Search chats
+        Search messages
       </label>
       <input
         id={inputId}
         type="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search chats"
+        placeholder="Search messages"
         autoComplete="off"
         className="search"
       />
@@ -321,6 +289,46 @@ export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarP
             type="button"
             onClick={(e) => {
               close(e);
+              onNavigate("home");
+            }}
+          >
+            Home
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("chat");
+            }}
+          >
+            Chats
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("goals");
+            }}
+          >
+            Goals
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
+              onNavigate("activity");
+            }}
+          >
+            Activity
+          </button>
+          <button
+            className="menu-nav"
+            type="button"
+            onClick={(e) => {
+              close(e);
               onNavigate("apps");
             }}
           >
@@ -345,36 +353,6 @@ export function Topbar({ title, chat, onNavigate, onLogout, onPalette }: TopbarP
             }}
           >
             Network and security
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("goals");
-            }}
-          >
-            Goals
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("crons");
-            }}
-          >
-            Scheduled jobs
-          </button>
-          <button
-            className="menu-nav"
-            type="button"
-            onClick={(e) => {
-              close(e);
-              onNavigate("activity");
-            }}
-          >
-            Activity
           </button>
           <button
             className="menu-nav"

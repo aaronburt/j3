@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 
 export const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -98,3 +98,73 @@ export function Heading({ children }: { children: ReactNode }) {
 }
 
 export const inputClass = "w-full rounded-[12px] border border-line bg-bg px-3 py-2 text-fg";
+
+export type MenuItem = { label: string; onPick: () => void; danger?: boolean; disabled?: boolean; confirm?: string };
+
+/** A ⋮ button with a short list of actions. One with `confirm` must be pressed twice. */
+export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => {
+      setOpen(false);
+      setConfirming("");
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !root.current?.contains(e.target)) close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="kebab" ref={root}>
+      <button
+        type="button"
+        className="round-btn"
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((v) => !v);
+          setConfirming("");
+        }}
+      >
+        <Icon name="more" className="rotate-90" />
+      </button>
+      {open && (
+        <div className="kebab-list">
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className={cx(item.danger && "danger")}
+              disabled={item.disabled}
+              onClick={() => {
+                if (item.confirm && confirming !== item.label) {
+                  setConfirming(item.label);
+                  return;
+                }
+                setOpen(false);
+                setConfirming("");
+                item.onPick();
+              }}
+            >
+              {confirming === item.label ? item.confirm : item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

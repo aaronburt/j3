@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
   getContextInfo,
@@ -25,6 +25,8 @@ import {
   type SettingsJSON,
   type UploadJSON,
 } from "./api";
+import { stepsSummary, toolWords } from "./activity";
+import { useGreeting } from "./greeting";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { approvalSummary } from "./approvalSummary";
@@ -51,6 +53,9 @@ type Props = {
   recentSessions: { id: string; title: string }[];
   onPickSession: (id: string) => void;
   toolVisibility: ToolVisibility;
+  /** A prompt asked for from another screen, sent once its chat is ready. */
+  queued: { sessionId: string; text: string } | null;
+  onQueuedSent: () => void;
 };
 
 type Totals = { tokensIn: number; tokensOut: number; cost: number };
@@ -58,14 +63,6 @@ type IntroCopy = { title: string; highlight?: string };
 
 const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
 const noModels: ProviderModelJSON[] = [];
-
-// The greeting follows the time of day, so a chat left open has to notice the hour change.
-function subscribeClock(onTick: () => void): () => void {
-  const timer = window.setInterval(onTick, 60_000);
-  return () => window.clearInterval(timer);
-}
-
-const currentHour = () => new Date().getHours();
 
 function approvalNote(tool: string): string {
   if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
@@ -127,6 +124,8 @@ export function Chat({
   recentSessions,
   onPickSession,
   toolVisibility,
+  queued,
+  onQueuedSent,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
@@ -508,21 +507,17 @@ export function Chat({
     inputRef.current?.focus();
   };
 
-  const send = () => {
-    const text = draft.trim();
-    if ((!text && attachments.length === 0) || !sessionId || uploading > 0 || !socket || !connected) return;
+  const sendPrompt = (text: string, files: UploadJSON[]) => {
+    if ((!text && files.length === 0) || !sessionId || !socket || !connected) return false;
     setSecretNote("");
     const steering = running;
-    const sentAttachments: AttachmentJSON[] = attachments.map((f) => ({
+    const sentAttachments: AttachmentJSON[] = files.map((f) => ({
       name: f.name,
       path: f.path,
       content_type: f.content_type,
     }));
-    const goalTask = attachments.length === 0 ? parseGoalCommand(text) : null;
+    const goalTask = files.length === 0 ? parseGoalCommand(text) : null;
     const prompt = goalTask ?? (text || "Review only the file(s) attached to this message. Do not inspect or modify other workspace files unless I ask.");
-    setDraft("");
-    setAttachments([]);
-    setUploadError("");
     setError("");
     setRunning(true);
     localPrompts.current += 1;
@@ -543,7 +538,26 @@ export function Chat({
       ...(goalTask && !steering ? { goal: true } : {}),
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
     });
+    return true;
   };
+
+  const send = () => {
+    if (uploading > 0 || !sendPrompt(draft.trim(), attachments)) return;
+    setDraft("");
+    setAttachments([]);
+    setUploadError("");
+  };
+
+  const sendQueued = useEffectEvent((text: string) => {
+    if (sendPrompt(text, [])) onQueuedSent();
+  });
+  const queuedText = queued && queued.sessionId === sessionId && loadedSession === sessionId && connected ? queued.text : "";
+  useEffect(() => {
+    if (!queuedText) return;
+    // After the render, so the chat's history is on screen before the message joins it.
+    const timer = window.setTimeout(() => sendQueued(queuedText));
+    return () => window.clearTimeout(timer);
+  }, [queuedText]);
 
   const uploadFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -583,7 +597,8 @@ export function Chat({
     socket.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved" });
   };
 
-  const pendingApproval = items.find((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
+  const pendingApprovals = items.filter((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
+  const pendingApproval = pendingApprovals.at(0);
   const hasPendingApproval = Boolean(pendingApproval);
   const approveOnShortcut = useEffectEvent((e: KeyboardEvent) => {
     if (!pendingApproval) return;
@@ -659,19 +674,8 @@ export function Chat({
         return id.toLowerCase().includes(q) || name.includes(q);
       })
     : modelOptions;
-  const hour = useSyncExternalStore(subscribeClock, currentHour);
-  const greeting =
-    hour >= 23 || hour < 5
-      ? { head: "Night shift, ", accent: "Jammy", tail: " reporting." }
-      : hour < 12
-        ? { head: "Good morning, what's ", accent: "next", tail: "?" }
-        : hour < 18
-          ? { head: "What are we ", accent: "building", tail: "?" }
-          : { head: "Evening — let's ", accent: "finish", tail: " up." };
-  const intro: IntroCopy = customIntro ?? {
-    title: greeting.head + greeting.accent + greeting.tail,
-    highlight: greeting.accent,
-  };
+  const greeting = useGreeting();
+  const intro: IntroCopy = customIntro ?? greeting;
   const introHighlight = intro.highlight && intro.highlight.length > 0 ? intro.title.indexOf(intro.highlight) : -1;
   const starters: Starter[] = aiStarters ?? [
     { icon: "💻", title: "Check my system", prompt: "What's using the most disk space in this workspace?" },
@@ -795,6 +799,12 @@ export function Chat({
       {terminalOpen && <Terminal socket={socket} onClose={closeTerminal} />}
 
       <div className="composer-shell">
+        {pendingApproval && (
+          <div className="approval-dock">
+            <ApprovalCard key={pendingApproval.toolCallId} item={pendingApproval} onDecide={(s) => decide(pendingApproval, s)} />
+            {pendingApprovals.length > 1 && <div className="approval-count">1 of {pendingApprovals.length} waiting</div>}
+          </div>
+        )}
         {secretBar && (
           <div className="slash-menu p-3" role="dialog" aria-label="Add secret">
             <SecretForm
@@ -1204,10 +1214,10 @@ function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { type: "app
         {pending && (
           <div className="approval-actions">
             <button type="button" className="btn danger" onClick={() => onDecide("denied")}>
-              Deny
+              Don't allow
             </button>
-            <button type="button" className="btn primary" title="Approve (Ctrl/⌘+Enter)" onClick={() => onDecide("approved")}>
-              Approve
+            <button type="button" className="btn primary" title="Allow once (Ctrl/⌘+Enter)" onClick={() => onDecide("approved")}>
+              Allow once
             </button>
           </div>
         )}
@@ -1268,9 +1278,16 @@ function ToolGroup({
     else if (seen.active && !active && visibility === "auto" && !toggled) setOpen(false);
   }
   const toolItems = items.filter((x): x is Extract<ChatItem, { type: "tool" }> => x.type === "tool");
-  const names = Array.from(new Set(toolItems.map((x) => x.name)));
-  const what = names.length === 0 ? "" : names.length <= 2 ? names.join(", ") : `${toolItems.length} ${toolItems.length === 1 ? "tool" : "tools"}`;
-  const label = pending ? "Waiting for approval" : active ? `Running ${what || "tool"}…` : `Used ${what || "tools"}`;
+  const failed = toolItems.filter((x) => x.ok === false).length;
+  const current = toolItems.at(-1);
+  const summary = stepsSummary(toolItems.map((x) => x.name));
+  const label = pending
+    ? "Waiting for you"
+    : active
+      ? `${current ? toolWords(current.name).doing : "Working"}…`
+      : failed > 0
+        ? `${summary} (${failed} didn't work)`
+        : summary;
   const lastToolIndex = items.reduce((last, item, idx) => (item.type === "tool" ? idx : last), -1);
   return (
     <>
@@ -1279,7 +1296,7 @@ function ToolGroup({
         type="button"
         className={cx("tools", open && "open", active && "running")}
         aria-expanded={open}
-        title={names.length > 2 ? names.join(", ") : undefined}
+        title={toolItems.length > 2 ? toolItems.map((x) => toolWords(x.name).done).join(", ") : undefined}
         onClick={() => {
           const next = !open;
           setToggled(true);
@@ -1287,15 +1304,19 @@ function ToolGroup({
           if (next) window.requestAnimationFrame(() => buttonRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
         }}
       >
-        <Icon name="chevronRight" size={14} className="chev" />
-        {active && !pending && <span className="ring" aria-hidden="true" />}
+        {active && !pending ? (
+          <span className="ring" aria-hidden="true" />
+        ) : !pending ? (
+          <Icon name={failed > 0 ? "x" : "check"} size={14} className={failed > 0 ? "step-failed" : "step-done"} />
+        ) : null}
         <span className="sum">{label}</span>
         {!active && elapsed !== null && <span className="dur">{elapsed < 100 ? "<0.1s" : `${(elapsed / 1000).toFixed(1)}s`}</span>}
+        <Icon name="chevron" size={14} className="chev" />
       </button>
       <div className="calls">
         {items.map((item, idx) => {
-          if (item.type === "approval") return <ApprovalCard key={idx} item={item} onDecide={(s) => onDecide(item, s)} />;
-          if (item.type === "tool") return <ToolCard key={idx} item={item} running={active && !pending && idx === lastToolIndex} />;
+          if (item.type === "approval") return item.state === "pending" ? null : <ApprovalCard key={idx} item={item} onDecide={(s) => onDecide(item, s)} />;
+          if (item.type === "tool") return <ToolCard key={idx} item={item} running={active && !pending && idx === lastToolIndex} unfinished={active && idx === lastToolIndex && item.ok === undefined} />;
           return null;
         })}
       </div>
@@ -1754,19 +1775,7 @@ function BotTurn({
         group.push(items[j]);
         j++;
       }
-      if (toolVisibility === "hidden") {
-        for (let k = 0; k < group.length; k++) {
-          const entry = group[k];
-          if (entry.type !== "approval" || entry.state !== "pending") continue;
-          body.push(
-            <ApprovalCard
-              key={`approval-${i + k}`}
-              item={entry}
-              onDecide={(s) => onDecide(entry, s)}
-            />,
-          );
-        }
-      } else {
+      if (toolVisibility !== "hidden") {
         body.push(
           <ToolGroup
             key={`tools-${i}`}
@@ -1870,7 +1879,7 @@ function toolBrief(item: ToolItem): string {
   return text.split("\n")[0];
 }
 
-function ToolCard({ item, running }: { item: ToolItem; running?: boolean }) {
+function ToolCard({ item, running, unfinished }: { item: ToolItem; running?: boolean; unfinished?: boolean }) {
   const [open, setOpen] = useState(false);
   const { label, copy } = useCopyFeedback();
   const command = toolCommand(item);
@@ -1884,7 +1893,7 @@ function ToolCard({ item, running }: { item: ToolItem; running?: boolean }) {
     <div>
       <button type="button" className="tool-row" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Icon name="chevronRight" size={12} className="chev" />
-        <b>{item.name}</b>
+        <b title={item.name}>{toolWords(item.name)[unfinished ? "doing" : "done"]}</b>
         <span className="brief">{toolBrief(item)}</span>
         {running && <span className="ring" aria-hidden="true" />}
         {item.ok === false && <span className="failed">{status || "failed"}</span>}

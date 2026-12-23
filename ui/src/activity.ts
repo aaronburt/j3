@@ -1,45 +1,69 @@
 import type { ActivityEntry } from "./api";
 import type { IconName } from "./icons";
 
-const toolLabels: Record<string, [string, IconName]> = {
-  shell_exec: ["Ran a command", "terminal"],
-  ssh_exec: ["Ran a command over SSH", "terminal"],
-  file_read: ["Read a file", "open"],
-  file_write: ["Wrote a file", "edit"],
-  file_patch: ["Edited a file", "edit"],
-  file_search: ["Searched files", "search"],
-  web_search: ["Searched the web", "search"],
-  web_fetch: ["Read a web page", "network"],
-  web_screenshot: ["Took a screenshot", "network"],
-  browser_open: ["Opened a web page", "network"],
-  browser_read: ["Looked at the browser page", "network"],
-  browser_click: ["Clicked on a web page", "network"],
-  browser_fill: ["Filled in a web form", "edit"],
-  http_request: ["Called an API", "network"],
-  memory_read: ["Read memory", "brain"],
-  memory_append: ["Added to memory", "brain"],
-  memory_replace: ["Changed memory", "brain"],
-  skill_load: ["Loaded a skill", "brain"],
-  skill_save: ["Saved a skill", "brain"],
-  session_search: ["Searched past chats", "history"],
-  subagent_run: ["Started subagents", "smart"],
-  goal_list: ["Checked saved goals", "target"],
-  goal_create: ["Saved a goal", "target"],
-  goal_update: ["Changed a goal", "target"],
-  goal_progress: ["Recorded goal progress", "target"],
-  schedule_list: ["Checked scheduled jobs", "clock"],
-  schedule_create: ["Scheduled a job", "clock"],
-  schedule_delete: ["Deleted a scheduled job", "clock"],
-  previous_report: ["Read the last report", "history"],
-  app_list: ["Listed pinned apps", "apps"],
-  app_read: ["Read a pinned app", "apps"],
-  app_save: ["Updated a pinned app", "apps"],
-  attach_file: ["Attached a file", "attach"],
-  vision_analyze: ["Looked at an image", "open"],
-  ocr_extract: ["Read text from a file", "open"],
-  audio_transcribe: ["Transcribed audio", "play"],
-  audio_speak: ["Spoke a reply", "play"],
+// Plain English for each tool: done, icon, doing, ask. Matches android Words.kt.
+const toolLabels: Record<string, [string, IconName, string, string]> = {
+  shell_exec: ["Ran a command", "terminal", "Running a command", "Run a command"],
+  ssh_exec: ["Ran a command over SSH", "terminal", "Running a command over SSH", "Run a command over SSH"],
+  file_read: ["Read a file", "open", "Reading a file", "Read a file"],
+  file_write: ["Wrote a file", "edit", "Writing a file", "Write a file"],
+  file_patch: ["Edited a file", "edit", "Editing a file", "Edit a file"],
+  file_search: ["Searched files", "search", "Searching files", "Search files"],
+  web_search: ["Searched the web", "search", "Searching the web", "Search the web"],
+  web_fetch: ["Read a web page", "network", "Reading a web page", "Read a web page"],
+  web_screenshot: ["Took a screenshot", "network", "Taking a screenshot", "Take a screenshot"],
+  browser_open: ["Opened a web page", "network", "Opening a web page", "Open a web page"],
+  browser_read: ["Looked at the browser page", "network", "Looking at the browser page", "Look at the browser page"],
+  browser_click: ["Clicked on a web page", "network", "Clicking on a web page", "Click on a web page"],
+  browser_fill: ["Filled in a web form", "edit", "Filling in a web form", "Fill in a web form"],
+  http_request: ["Called an API", "network", "Calling an API", "Call an API"],
+  memory_read: ["Read memory", "brain", "Reading memory", "Read memory"],
+  memory_append: ["Added to memory", "brain", "Adding to memory", "Add to memory"],
+  memory_replace: ["Changed memory", "brain", "Changing memory", "Change memory"],
+  skill_load: ["Loaded a skill", "brain", "Loading a skill", "Load a skill"],
+  skill_save: ["Saved a skill", "brain", "Saving a skill", "Save a skill"],
+  session_search: ["Searched past chats", "history", "Searching past chats", "Search past chats"],
+  subagent_run: ["Started subagents", "smart", "Running subagents", "Start subagents"],
+  goal_list: ["Checked saved goals", "target", "Checking saved goals", "Check saved goals"],
+  goal_create: ["Saved a goal", "target", "Saving a goal", "Save a goal"],
+  goal_update: ["Changed a goal", "target", "Changing a goal", "Change a goal"],
+  goal_progress: ["Recorded goal progress", "target", "Recording goal progress", "Record goal progress"],
+  schedule_list: ["Checked scheduled jobs", "clock", "Checking scheduled jobs", "Check scheduled jobs"],
+  schedule_create: ["Scheduled a job", "clock", "Scheduling a job", "Schedule a job"],
+  schedule_delete: ["Deleted a scheduled job", "clock", "Deleting a scheduled job", "Delete a scheduled job"],
+  previous_report: ["Read the last report", "history", "Reading the last report", "Read the last report"],
+  app_list: ["Listed pinned apps", "apps", "Listing pinned apps", "List pinned apps"],
+  app_read: ["Read a pinned app", "apps", "Reading a pinned app", "Read a pinned app"],
+  app_save: ["Updated a pinned app", "apps", "Updating a pinned app", "Update a pinned app"],
+  attach_file: ["Attached a file", "attach", "Attaching a file", "Attach a file"],
+  vision_analyze: ["Looked at an image", "open", "Looking at an image", "Look at an image"],
+  ocr_extract: ["Read text from a file", "open", "Reading text from a file", "Read text from a file"],
+  audio_transcribe: ["Transcribed audio", "play", "Transcribing audio", "Transcribe audio"],
+  audio_speak: ["Spoke a reply", "play", "Speaking a reply", "Speak a reply"],
 };
+
+export type ToolWords = { done: string; doing: string; ask: string };
+
+export function toolWords(tool: string): ToolWords {
+  const known = Object.hasOwn(toolLabels, tool) ? toolLabels[tool] : undefined;
+  if (known) return { done: known[0], doing: known[2], ask: known[3] };
+  const name = tool || "a tool";
+  return { done: `Used ${name}`, doing: `Using ${name}`, ask: `Use ${name}` };
+}
+
+/** One line for a run of finished steps: "Ran a command and read a file". */
+export function stepsSummary(names: string[]): string {
+  const kinds = new Map<string, number>();
+  for (const name of names) {
+    const { done } = toolWords(name);
+    kinds.set(done, (kinds.get(done) ?? 0) + 1);
+  }
+  const labels = [...kinds].map(([done, n]) => (n > 1 ? `${done} ${n} times` : done));
+  if (labels.length === 0) return "Used tools";
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]} and ${labels[1][0].toLowerCase()}${labels[1].slice(1)}`;
+  return `Did ${names.length} steps`;
+}
 
 export function describe(entry: ActivityEntry): { title: string; icon: IconName } {
   if (entry.type === "run") return { title: "Started a scheduled run", icon: "clock" };

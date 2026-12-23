@@ -11,7 +11,6 @@ type Props = {
   onPickSession: (id: string) => void;
   onNewChat: () => void;
   onNavigate: (p: Page) => void;
-  onToggleHistory: () => void;
   onToggleTheme: () => void;
   onLogout: () => void;
 };
@@ -26,7 +25,7 @@ type Entry = {
   action: () => void;
 };
 
-export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, onNavigate, onToggleHistory, onToggleTheme, onLogout }: Props) {
+export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, onNavigate, onToggleTheme, onLogout }: Props) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -42,13 +41,13 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
   const entries = useMemo<Entry[]>(() => {
     const commands: Entry[] = [
       { key: "cmd-new", section: "Actions", label: "New chat", hint: "Start a fresh chat", icon: "plus", action: onNewChat },
-      { key: "cmd-history", section: "Actions", label: "Toggle chat history", hint: "Show or hide the history panel", icon: "history", action: onToggleHistory },
       { key: "cmd-theme", section: "Actions", label: "Toggle theme", hint: "Switch between dark and light", icon: "moon", action: onToggleTheme },
+      { key: "cmd-home", section: "Pages", label: "Home", hint: "What needs you, goals and pinned apps", icon: "home", action: () => onNavigate("home") },
+      { key: "cmd-chats", section: "Pages", label: "Chats", hint: "Your conversations", icon: "chat", action: () => onNavigate("chat") },
       { key: "cmd-apps", section: "Pages", label: "Apps", hint: "Pinned trackers, planners and dashboards", icon: "apps", action: () => onNavigate("apps") },
       { key: "cmd-brain", section: "Pages", label: "Brain and memory", hint: "SOUL, memory and skills", icon: "brain", action: () => onNavigate("brain") },
       { key: "cmd-network", section: "Pages", label: "Network and security", hint: "Egress allowlist and audit", icon: "network", action: () => onNavigate("network") },
-      { key: "cmd-goals", section: "Pages", label: "Goals", hint: "Saved goals, plans and check-ins", icon: "target", action: () => onNavigate("goals") },
-      { key: "cmd-crons", section: "Pages", label: "Scheduled jobs", hint: "Cron jobs and runs", icon: "clock", action: () => onNavigate("crons") },
+      { key: "cmd-goals", section: "Pages", label: "Goals", hint: "Saved goals, check-ins and scheduled jobs", icon: "target", action: () => onNavigate("goals") },
       { key: "cmd-activity", section: "Pages", label: "Activity", hint: "Everything Jammy did", icon: "activity", action: () => onNavigate("activity") },
       { key: "cmd-settings", section: "Pages", label: "Settings", hint: "Providers, models and approvals", icon: "settings", action: () => onNavigate("settings") },
       { key: "cmd-logout", section: "Account", label: "Log out", icon: "logout", danger: true, action: onLogout },
@@ -65,7 +64,7 @@ export function CommandPalette({ sessions, onClose, onPickSession, onNewChat, on
     if (!q) return [...commands, ...chats.slice(0, 12)];
     const matches = (entry: Entry) => `${entry.label} ${entry.hint ?? ""}`.toLowerCase().includes(q);
     return [...commands.filter(matches), ...chats.filter(matches).slice(0, 30)];
-  }, [query, sessions, onNewChat, onToggleHistory, onToggleTheme, onNavigate, onPickSession, onLogout]);
+  }, [query, sessions, onNewChat, onToggleTheme, onNavigate, onPickSession, onLogout]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(".palette-item.active");
