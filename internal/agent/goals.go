@@ -26,6 +26,7 @@ const (
 	maxGoalStepRunes = 300
 	maxGoalNoteRunes = 2000
 	maxGoalQuestion  = 500
+	maxGoalPrivate   = 2000
 	goalPromptNotes  = 10
 
 	goalSessionPrefix = "Goal: "
@@ -57,6 +58,10 @@ func NormalizeGoal(g *store.Goal, now time.Time) error {
 	g.Title = strings.Join(strings.Fields(g.Title), " ")
 	g.Objective = strings.TrimSpace(g.Objective)
 	g.Schedule = strings.TrimSpace(g.Schedule)
+	g.PrivateDetails = strings.TrimSpace(g.PrivateDetails)
+	if utf8.RuneCountInString(g.PrivateDetails) > maxGoalPrivate {
+		return fmt.Errorf("private details must be at most %d characters", maxGoalPrivate)
+	}
 	if g.Title == "" || utf8.RuneCountInString(g.Title) > maxGoalTitle {
 		return fmt.Errorf("title must be between 1 and %d characters", maxGoalTitle)
 	}
@@ -119,6 +124,9 @@ func GoalCheckinPrompt(g store.Goal) string {
 func goalRecord(g store.Goal, notes []store.GoalNote) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Title: %s\nStatus: %s\nObjective: %s\n", g.Title, g.Status, g.Objective)
+	if g.PrivateDetails != "" {
+		fmt.Fprintf(&b, "Private details (shown on no screen; use them for the work, and repeat them only if the user asks): %s\n", g.PrivateDetails)
+	}
 	if g.Schedule != "" {
 		fmt.Fprintf(&b, "Check-in schedule: %s\n", g.Schedule)
 	}
@@ -165,7 +173,8 @@ func (a *Agent) goalContext(ctx context.Context, sessionID string) string {
 		"On a check-in, work through the plan, not just its next step: do every step that can be done now, researching each one until you are satisfied with the answer, and record each with goal_progress as you finish it. " +
 		"Do not hold a finished result back for later: if the goal names a date for reporting, report what you have now as well. Your final reply is sent to the user, so a step that reports or recommends something is done by putting it in that reply. " +
 		"Leave a step open only when it cannot be done yet, such as watching for something that has not happened or waiting on the user. " +
-		"If you need something from the user, first finish what does not depend on the answer, then put the question in your last goal_progress call. Finish with a short report of what changed. (Goal id " + g.ID + ".)"
+		"If you need something from the user, first finish what does not depend on the answer, then put the question in your last goal_progress call. Finish with a short report of what changed. " +
+		goalPrivacy + " Your report is shown too, so write no such figures or details in it either. (Goal id " + g.ID + ".)"
 }
 
 // preview is approvalPreview, naming the goal a goal_update is about and

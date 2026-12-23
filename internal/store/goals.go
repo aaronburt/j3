@@ -37,6 +37,8 @@ type Goal struct {
 	LastCheckStatus string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	// PrivateDetails is for the assistant's check-ins only; no screen shows it.
+	PrivateDetails string
 }
 
 type GoalNote struct {
@@ -45,13 +47,13 @@ type GoalNote struct {
 	CreatedAt time.Time
 }
 
-const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at`
+const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details`
 
 func scanGoal(r scanner) (Goal, error) {
 	var g Goal
 	var plan string
 	err := r.Scan(&g.ID, &g.Title, &g.Objective, &plan, &g.Schedule, &g.Status, &g.Question, &g.SessionID,
-		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt)
+		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt, &g.PrivateDetails)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
@@ -78,8 +80,8 @@ func (s *Store) CreateGoal(ctx context.Context, g Goal) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt)
+		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails)
 	return err
 }
 
@@ -132,9 +134,9 @@ func (s *Store) MutateGoal(ctx context.Context, id string, change func(g *Goal) 
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE goals SET title = ?, objective = ?, plan_json = ?, schedule = ?, status = ?, question = ?, session_id = ?,
-		   next_check_at = ?, last_check_at = ?, last_check_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		g.Title, g.Objective, plan, g.Schedule, g.Status, g.Question, g.SessionID,
-		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, id); err != nil {
+		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, g.PrivateDetails, id); err != nil {
 		return Goal{}, err
 	}
 	if note != "" {
