@@ -41,7 +41,8 @@ func init() {
 			"that job reads the page, edits it and saves it under the same id. Show on such a page when it was last updated.", []string{"name", "path"},
 			schemas.KV("name", str("Short app name shown on Home, up to 60 characters")),
 			schemas.KV("path", str("Workspace path of the .html file")),
-			schemas.KV("id", str("Id of the app to update; omit for a new app (an app with the same name is updated)"))),
+			schemas.KV("id", str("Id of the app to update; omit for a new app (an app with the same name is updated)")),
+			schemas.KV("card", map[string]any{"type": "boolean", "description": "True only for a very simple app: a few ticks, buttons or a counter that work without scrolling in a card 220 px wide and 400 px tall. The user can then use it right on its card. False for anything bigger. When updating, omit to keep it as it is."})),
 		run: appSave,
 	}
 	toolOrder = append(toolOrder, "app_list", "app_read", "app_save")
@@ -120,6 +121,7 @@ func appSave(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (stri
 		Name string `json:"name"`
 		Path string `json:"path"`
 		ID   string `json:"id"`
+		Card *bool  `json:"card"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -140,6 +142,11 @@ func appSave(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (stri
 	}
 	if err != nil {
 		return "", err
+	}
+	if in.Card != nil {
+		if err := a.Store.SetAppCard(ctx, app.ID, *in.Card); err != nil {
+			return "", err
+		}
 	}
 	verb := "pinned"
 	if app.Rev > 1 {

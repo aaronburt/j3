@@ -19,6 +19,7 @@ import {
   type ChatItem,
   type MessageJSON,
   type ProviderModelJSON,
+  type AppJSON,
   type SessionJSON,
   type SettingsJSON,
   type UploadJSON,
@@ -51,6 +52,9 @@ type Props = {
   toggleTerminal: () => void;
   closeTerminal: () => void;
   recentSessions: { id: string; title: string }[];
+  /** Pinned apps, which a suggestion on the greeting may show. */
+  apps: AppJSON[];
+  onOpenApp: (id: string) => void;
   onPickSession: (id: string) => void;
   toolVisibility: ToolVisibility;
   /** A prompt asked for from another screen, sent once its chat is ready. */
@@ -134,6 +138,8 @@ export function Chat({
   toggleTerminal,
   closeTerminal,
   recentSessions,
+  apps,
+  onOpenApp,
   onPickSession,
   toolVisibility,
   queued,
@@ -759,12 +765,15 @@ export function Chat({
               <Hello
                 intro={intro}
                 level={sessionId ? "h2" : "h1"}
-                onStarter={(prompt) => {
+                apps={apps}
+                onOpenApp={onOpenApp}
+                onOpenChat={onPickSession}
+                onIdea={(prompt) => {
                   setDraft(prompt);
                   window.requestAnimationFrame(() => inputRef.current?.focus());
                 }}
               />
-              {recentSessions.length > 0 && (
+              {recentSessions.length > 0 && !intro.suggestions.some((s) => s.kind === "chat") && (
                 <div className="resume">
                   <span className="eyebrow">Pick up where you left off</span>
                   <div className="list">

@@ -1,6 +1,6 @@
 export type Page = "home" | "chat" | "sessions" | "apps" | "brain" | "network" | "goals" | "activity" | "settings";
 
-export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
+export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string; goal?: boolean };
 
 export type ToolKind = "search" | "fetch" | "shell";
 
@@ -87,6 +87,8 @@ export type SessionJSON = {
   provider: string;
   model: string;
   parent_id?: string;
+  /** A goal's own chat, which is listed with the goal and not among the chats. */
+  goal?: boolean;
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
@@ -162,13 +164,17 @@ export type ContextInfoJSON = {
   compact_limit: number;
 };
 
-export type Starter = { icon: string; title: string; prompt: string };
+/** A card on the first screen: a chat to go back to, a request for the message box, or a pinned app. */
+export type Suggestion =
+  | { kind: "chat"; title: string; why?: string; session_id: string }
+  | { kind: "idea"; title: string; why?: string; prompt: string }
+  | { kind: "app"; title: string; why?: string; app_id: string };
 
 export type IntroJSON = {
   enabled: boolean;
   title?: string;
   highlight?: string;
-  starters?: Starter[];
+  suggestions?: Suggestion[];
 };
 
 export type ProviderUpdate = {
@@ -318,6 +324,11 @@ export async function getSettings(): Promise<SettingsJSON> {
 
 export async function getIntro(): Promise<IntroJSON> {
   return request<IntroJSON>("GET", "/api/intro");
+}
+
+/** Has other suggestions written now. */
+export async function refreshIntro(): Promise<IntroJSON> {
+  return request<IntroJSON>("POST", "/api/intro");
 }
 
 export async function getContextInfo(provider: string, model: string): Promise<ContextInfoJSON> {
@@ -484,6 +495,8 @@ export type AppJSON = {
   id: string;
   name: string;
   rev: number;
+  /** Simple enough to be used on its card. */
+  card: boolean;
   updated_at: string;
   schedule: string;
   instructions: string;
@@ -505,8 +518,10 @@ export async function deleteApp(id: string): Promise<void> {
   await request<void>("DELETE", `/api/apps/${encodeURIComponent(id)}`);
 }
 
-export async function saveAppState(id: string, state: unknown): Promise<void> {
-  await request<void>("PUT", `/api/apps/${encodeURIComponent(id)}/state`, { state });
+/** `base` is the revision of the data the page last saw; a newer one on the server refuses the save. Returns the new revision. */
+export async function saveAppState(id: string, state: unknown, base?: number): Promise<number> {
+  const saved = await request<{ state_rev: number }>("PUT", `/api/apps/${encodeURIComponent(id)}/state`, { state, base });
+  return saved.state_rev;
 }
 
 export async function setAppSchedule(id: string, schedule: string, instructions: string): Promise<AppJSON> {

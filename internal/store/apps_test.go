@@ -21,7 +21,7 @@ func TestApps(t *testing.T) {
 	if err != nil || a.ID != "a1" || a.Name != "Habits" || a.Rev != 1 {
 		t.Fatalf("%+v %v", a, err)
 	}
-	if err := s.SetAppState(ctx, "a1", `{"done":[1]}`); err != nil {
+	if _, err := s.SetAppState(ctx, "a1", `{"done":[1]}`, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The same name updates the app and keeps what the user saved.
@@ -36,8 +36,8 @@ func TestApps(t *testing.T) {
 		"newline":    saveErr(s, "", "a\nb", "<p>"),
 		"empty page": saveErr(s, "", "x", " "),
 		"huge page":  saveErr(s, "", "x", strings.Repeat("x", MaxAppBytes+1)),
-		"bad state":  s.SetAppState(ctx, "a1", "{"),
-		"huge state": s.SetAppState(ctx, "a1", `"`+strings.Repeat("x", MaxAppStateBytes)+`"`),
+		"bad state":  stateErr(s.SetAppState(ctx, "a1", "{", nil)),
+		"huge state": stateErr(s.SetAppState(ctx, "a1", `"`+strings.Repeat("x", MaxAppStateBytes)+`"`, nil)),
 	} {
 		if !errors.Is(err, ErrAppInput) {
 			t.Errorf("%s: %v", name, err)
@@ -46,7 +46,7 @@ func TestApps(t *testing.T) {
 	if err := saveErr(s, "nope", "x", "<p>"); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := s.SetAppState(ctx, "nope", "1"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.SetAppState(ctx, "nope", "1", nil); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 
@@ -95,4 +95,35 @@ func TestApps(t *testing.T) {
 func saveErr(s *Store, id, name, html string) error {
 	_, err := s.SaveApp(context.Background(), id, "new", name, html)
 	return err
+}
+
+func stateErr(_ int64, err error) error { return err }
+
+func TestAppStateRefusesStaleSaves(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "jammy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.SaveApp(ctx, "", "a1", "List", "<p>x</p>"); err != nil {
+		t.Fatal(err)
+	}
+	seen := int64(0)
+	rev, err := s.SetAppState(ctx, "a1", `1`, &seen)
+	if err != nil || rev != 1 {
+		t.Fatalf("first save: %d %v", rev, err)
+	}
+	if _, err := s.SetAppState(ctx, "a1", `2`, &seen); !errors.Is(err, ErrAppStale) {
+		t.Fatalf("a save over unseen data: %v", err)
+	}
+	if rev, err = s.SetAppState(ctx, "a1", `3`, &rev); err != nil || rev != 2 {
+		t.Fatalf("a save over seen data: %d %v", rev, err)
+	}
+	if app, err := s.GetApp(ctx, "a1"); err != nil || app.State != "3" || app.StateRev != 2 {
+		t.Fatalf("%+v %v", app, err)
+	}
+	if _, err := s.SetAppState(ctx, "nope", `1`, &seen); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing app: %v", err)
+	}
 }

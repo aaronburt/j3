@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent, type IframeHTMLAttributes, type RefObject } from "react";
-import { ApiError, appPageURL, deleteApp, runCron, saveAppState, setAppSchedule, type AppJSON } from "./api";
+import { useRef, useState, type FormEvent } from "react";
+import { ApiError, deleteApp, runCron, setAppSchedule, type AppJSON } from "./api";
 import { localSchedule, userZone } from "./goalSchedule";
-import { appBridgeValue, createSaver } from "./appBridge";
-import { useAppTheme } from "./appTheme";
+import { AppBody, AppFrame, useAppSaving } from "./AppFrame";
 import { scheduleWords } from "./approvalSummary";
 import { relativeTime } from "./time";
 import { Card, IconButton, cx, inputClass } from "./ui";
@@ -48,16 +47,17 @@ export function Apps({ apps, activeId, onOpen, refresh }: Props) {
           <div className="px-4 py-6 text-center text-sm text-muted">No pinned apps yet.</div>
         </Card>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {apps.map((a) => (
-            <div key={a.id} className="glass-card relative flex flex-col overflow-hidden">
-              <AppPreview app={a} />
-              <div className="flex flex-col gap-1 p-4">
-                <span className="truncate font-semibold">{a.name}</span>
-                <span className="text-xs text-muted">{subtitle(a)}</span>
-              </div>
-              {/* Covers the card, so the preview under it takes no clicks. */}
-              <button type="button" aria-label={`Open ${a.name}`} onClick={() => onOpen(a.id)} className="absolute inset-0 rounded-[inherit] -outline-offset-2" />
+            <div key={a.id} className="glass-card app-card">
+              <button type="button" className="app-card-head" aria-label={`Open ${a.name}`} onClick={() => onOpen(a.id)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">{a.name}</span>
+                  <span className="block truncate text-xs text-muted">{subtitle(a)}</span>
+                </span>
+                <span className="app-card-open">Open</span>
+              </button>
+              <AppBody app={a} onOpen={() => onOpen(a.id)} />
             </div>
           ))}
         </div>
@@ -66,73 +66,14 @@ export function Apps({ apps, activeId, onOpen, refresh }: Props) {
   );
 }
 
-// An app's page in its sandbox. The theme goes in the frame's name so the
-// first paint has it, and by message when it changes afterwards.
-function AppFrame({ app, frameRef, ...rest }: { app: AppJSON; frameRef?: RefObject<HTMLIFrameElement | null> } & IframeHTMLAttributes<HTMLIFrameElement>) {
-  const theme = useAppTheme();
-  const [first] = useState(theme);
-  const own = useRef<HTMLIFrameElement>(null);
-  const ref = frameRef ?? own;
-  const send = () => ref.current?.contentWindow?.postMessage(JSON.parse(theme), "*");
-  useEffect(() => {
-    ref.current?.contentWindow?.postMessage(JSON.parse(theme), "*");
-  }, [theme, ref]);
-  return (
-    <iframe
-      {...rest}
-      ref={ref}
-      name={first}
-      onLoad={send}
-      src={appPageURL(app.id, app.rev)}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-    />
-  );
-}
-
-// The app's own page at half size. It runs like the open app, but nothing
-// listens to its messages here, so a preview can never save over its data.
-function AppPreview({ app }: { app: AppJSON }) {
-  return (
-    <div className="h-[180px] overflow-hidden border-b border-line" aria-hidden="true">
-      <AppFrame
-        key={app.rev}
-        app={app}
-        title={`Preview of ${app.name}`}
-        loading="lazy"
-        scrolling="no"
-        tabIndex={-1}
-        className="pointer-events-none h-[200%] w-[200%] origin-top-left scale-50 border-0"
-      />
-    </div>
-  );
-}
-
 function AppView({ app, onBack, refresh }: { app: AppJSON; onBack: () => void; refresh: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [error, setError] = useState("");
+  const { error, setError, load } = useAppSaving(app.id, frame);
   const [notice, setNotice] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
   const fail = (err: unknown, fallback: string) => setError(err instanceof ApiError ? err.message : fallback);
-
-  useEffect(() => {
-    const save = createSaver(
-      (state) => saveAppState(app.id, state),
-      (err) => setError(err instanceof ApiError ? err.message : "Could not save what you changed."),
-    );
-    const onMessage = (e: MessageEvent) => {
-      // The frame has an opaque origin, so identify it by its window.
-      if (!frame.current || e.source !== frame.current.contentWindow) return;
-      const value = appBridgeValue(e.data);
-      if (value === null) return;
-      if (value.error) setError(value.error);
-      else save(value.state);
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [app.id]);
 
   const runNow = () => {
     setError("");
@@ -193,7 +134,7 @@ function AppView({ app, onBack, refresh }: { app: AppJSON; onBack: () => void; r
           }}
         />
       )}
-      <AppFrame key={app.rev} app={app} frameRef={frame} title={app.name} className="min-h-0 w-full flex-1 rounded-xl border-0" />
+      <AppFrame key={`${app.rev}-${load}`} app={app} frameRef={frame} title={app.name} className="min-h-0 w-full flex-1 rounded-xl border-0" />
     </div>
   );
 }

@@ -138,7 +138,7 @@ func TestIntroDisabledDoesNotGenerate(t *testing.T) {
 	}
 }
 
-func TestIntroGeneratesOncePerDayFromMemory(t *testing.T) {
+func TestIntroGeneratesFromMemoryAndKeepsItAWhile(t *testing.T) {
 	l := &introLLM{replies: []string{
 		`{"title":"Back to shipping Jammy, Aaron?","highlight":"shipping"}`,
 		`{"title":"Fresh day, fresh build","highlight":"fresh"}`,
@@ -224,7 +224,11 @@ func TestIntroGeneratesOncePerDayFromMemory(t *testing.T) {
 		t.Fatalf("toggle caused calls %d", l.count())
 	}
 
-	day = day.AddDate(0, 0, 1)
+	day = day.Add(introMaxAge - time.Minute)
+	if _, body = doJSON(t, client, http.MethodGet, ts.URL+"/api/intro", ""); l.count() != 1 {
+		t.Fatalf("still fresh: %s", body)
+	}
+	day = day.Add(time.Minute)
 	status, body = doJSON(t, client, http.MethodGet, ts.URL+"/api/intro", "")
 	if status != http.StatusOK {
 		t.Fatalf("next day status %d %s", status, body)
@@ -237,30 +241,25 @@ func TestIntroGeneratesOncePerDayFromMemory(t *testing.T) {
 	}
 }
 
-func TestIntroFailureCachedForDay(t *testing.T) {
-	l := &introLLM{replies: []string{"not json", `{"title":"Fresh day, fresh build","highlight":"fresh"}`}}
+func TestIntroFailureIsRetriedSoon(t *testing.T) {
+	l := &introLLM{replies: []string{`{"title":"Old words","highlight":"Old"}`, "not json", `{"title":"Fresh day, fresh build","highlight":"fresh"}`}}
 	ts, srv := newIntroServer(t, true, l)
-	day := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
-	srv.introNow = func() time.Time { return day }
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	srv.introNow = func() time.Time { return now }
 	client := loginClient(t, ts)
-	for i := 0; i < 2; i++ {
+	get := func(want string, calls int) {
+		t.Helper()
 		status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/intro", "")
-		if status != http.StatusOK {
-			t.Fatalf("status %d %s", status, body)
-		}
-		var got introJSON
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatal(err)
-		}
-		if !got.Enabled || got.Title != "" || l.count() != 1 {
-			t.Fatalf("attempt %d got %+v calls %d", i, got, l.count())
+		if status != http.StatusOK || !strings.Contains(string(body), want) || l.count() != calls {
+			t.Fatalf("status %d body %s calls %d, want %q and %d", status, body, l.count(), want, calls)
 		}
 	}
-	day = day.AddDate(0, 0, 1)
-	status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/intro", "")
-	if status != http.StatusOK || !strings.Contains(string(body), "Fresh day, fresh build") || l.count() != 2 {
-		t.Fatalf("next day status %d body %s calls %d", status, body, l.count())
-	}
+	get("Old words", 1)
+	now = now.Add(introMaxAge)
+	get("Old words", 2) // the failure keeps what was there
+	get("Old words", 2) // and is not repeated at once
+	now = now.Add(introRetryAfter)
+	get("Fresh day, fresh build", 3)
 }
 
 func TestIntroConcurrentRequestsGenerateOnce(t *testing.T) {
@@ -309,49 +308,99 @@ func TestIntroConcurrentRequestsGenerateOnce(t *testing.T) {
 	}
 }
 
-func TestParseIntroStarters(t *testing.T) {
-	good := `{"title":"Hi","starters":[{"icon":"🚀","title":"Ship it","prompt":"Help me finish the release."},{"icon":"🧹","title":"Tidy up","prompt":"Pick one small cleanup."},{"icon":"x","title":"Third","prompt":"ignored"}]}`
-	got := parseIntroStarters(good)
-	if len(got) != 2 || got[0].Title != "Ship it" || got[1].Icon != "🧹" {
+func TestParseIntroSuggestions(t *testing.T) {
+	in := introContext{
+		RecentChats: []introListed{{N: 1, Title: "Fix the login bug", id: "s1"}},
+		Apps:        []introListed{{N: 1, Title: "Packing list", id: "a1"}},
+	}
+	good := `{"suggestions":[{"kind":"chat","n":1,"title":"Finish the login fix","why":"The test was still failing."},
+		{"kind":"idea","title":"Plan a week","why":"You like lists.","prompt":"Plan my week."},
+		{"kind":"app","n":1,"title":"ignored","why":"Before you go."}]}`
+	got := parseIntroSuggestions(good, in)
+	if len(got) != 3 || got[0].SessionID != "s1" || got[1].Prompt != "Plan my week." || got[2].AppID != "a1" || got[2].Title != "Packing list" {
 		t.Fatalf("got %+v", got)
 	}
 	for name, raw := range map[string]string{
-		"none":      `{"title":"Hi"}`,
-		"one":       `{"starters":[{"icon":"a","title":"A","prompt":"p"}]}`,
-		"empty":     `{"starters":[{"icon":"","title":"A","prompt":"p"},{"icon":"b","title":"B","prompt":""}]}`,
-		"duplicate": `{"starters":[{"icon":"a","title":"A","prompt":"p"},{"icon":"b","title":"A","prompt":"q"}]}`,
-		"too long":  `{"starters":[{"icon":"a","title":"A","prompt":"` + strings.Repeat("x", introMaxStarterText+1) + `"},{"icon":"b","title":"B","prompt":"q"}]}`,
-		"invalid":   `nope`,
+		"unknown chat":  `{"suggestions":[{"kind":"chat","n":2,"title":"A"}]}`,
+		"made-up id":    `{"suggestions":[{"kind":"chat","session_id":"s9","title":"A"}]}`,
+		"unknown app":   `{"suggestions":[{"kind":"app","n":0,"app_id":"a9","title":"A"}]}`,
+		"idea no words": `{"suggestions":[{"kind":"idea","title":"A"}]}`,
+		"unknown kind":  `{"suggestions":[{"kind":"link","title":"A","prompt":"p"}]}`,
+		"too long":      `{"suggestions":[{"kind":"idea","title":"A","prompt":"` + strings.Repeat("x", introMaxCardPrompt+1) + `"}]}`,
+		"invalid":       `nope`,
 	} {
-		if got := parseIntroStarters(raw); got != nil {
+		if got := parseIntroSuggestions(raw, in); len(got) != 0 {
 			t.Fatalf("%s: got %+v", name, got)
 		}
 	}
 }
 
-func TestIntroReturnsStartersWithRecentChats(t *testing.T) {
-	l := &introLLM{replies: []string{`{"title":"Back to shipping, Aaron?","highlight":"shipping","starters":[{"icon":"🚀","title":"Ship it","prompt":"Help me finish the release."},{"icon":"🧹","title":"Tidy up","prompt":"Pick one small cleanup."}]}`}}
+func TestIntroSuggestionsFromChatsAndAppsAndAskedAgain(t *testing.T) {
+	l := &introLLM{replies: []string{
+		`{"title":"Back to shipping, Aaron?","highlight":"shipping","suggestions":[{"kind":"chat","n":1,"title":"Finish the login fix","why":"w"},{"kind":"app","n":1,"title":"x","why":"w"}]}`,
+		`{"title":"Another title","suggestions":[{"kind":"idea","title":"Tidy up","why":"w","prompt":"Pick one small cleanup."}]}`,
+		"not json",
+	}}
 	ts, srv := newIntroServer(t, true, l)
-	srv.introNow = func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) }
-	if err := srv.Store.CreateSession(context.Background(), store.Session{ID: "s1", Title: "Fix the login bug", Provider: "openai", Model: "gpt-4o"}); err != nil {
+	ctx := context.Background()
+	for _, sess := range []store.Session{
+		{ID: "s1", Title: "Fix the login bug"}, {ID: "g1", Title: "Goal: Sleep", Goal: true}, {ID: "c1", Title: "[cron] Nightly"},
+	} {
+		if err := srv.Store.CreateSession(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+		for role, text := range map[string]string{"user": "the test still fails in " + sess.ID, "assistant": "web text in " + sess.ID} {
+			if _, err := srv.Store.AddMessage(ctx, store.Message{SessionID: sess.ID, Role: role, Text: text, PayloadJSON: "{}"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := srv.Store.SaveApp(ctx, "", "a1", "Packing list", "<p>x</p>"); err != nil {
 		t.Fatal(err)
 	}
 	client := loginClient(t, ts)
-	for i := 0; i < 2; i++ {
-		status, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/intro", "")
-		if status != http.StatusOK {
+	read := func(method string) (got introJSON) {
+		t.Helper()
+		status, body := doJSON(t, client, method, ts.URL+"/api/intro", "")
+		if status != http.StatusOK || json.Unmarshal(body, &got) != nil {
 			t.Fatalf("status %d %s", status, body)
 		}
-		var got introJSON
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatal(err)
-		}
-		if len(got.Starters) != 2 || got.Starters[0].Title != "Ship it" || l.count() != 1 {
-			t.Fatalf("got %+v calls %d", got, l.count())
+		return got
+	}
+	got := read(http.MethodGet)
+	if len(got.Suggestions) != 2 || got.Suggestions[0].SessionID != "s1" || got.Suggestions[1].AppID != "a1" {
+		t.Fatalf("got %+v", got)
+	}
+	prompt := *l.call(0).msgs[1].Content.ContentStr
+	if !strings.Contains(prompt, "the test still fails in s1") || !strings.Contains(prompt, "Packing list") {
+		t.Fatalf("prompt: %s", prompt)
+	}
+	// Replies, goal chats and scheduled runs stay out.
+	for _, not := range []string{"web text", "g1", "c1"} {
+		if strings.Contains(prompt, not) {
+			t.Fatalf("prompt holds %q: %s", not, prompt)
 		}
 	}
-	prompt := l.call(0).msgs[1].Content.ContentStr
-	if prompt == nil || !strings.Contains(*prompt, "Fix the login bug") {
-		t.Fatalf("prompt missing recent chat: %v", prompt)
+
+	// A card goes with its app.
+	if err := srv.Store.DeleteApp(ctx, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if got = read(http.MethodGet); len(got.Suggestions) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+
+	got = read(http.MethodPost)
+	if len(got.Suggestions) != 1 || got.Suggestions[0].Title != "Tidy up" || got.Title != "Back to shipping, Aaron?" {
+		t.Fatalf("asked again %+v", got)
+	}
+	if again := *l.call(1).msgs[1].Content.ContentStr; !strings.Contains(again, `"avoid":["Finish the login fix"`) {
+		t.Fatalf("prompt: %s", again)
+	}
+	if status, body := doJSON(t, client, http.MethodPost, ts.URL+"/api/intro", ""); status != http.StatusBadGateway {
+		t.Fatalf("status %d %s", status, body)
+	}
+	if got = read(http.MethodGet); len(got.Suggestions) != 1 || got.Suggestions[0].Title != "Tidy up" {
+		t.Fatalf("after a failure %+v", got)
 	}
 }

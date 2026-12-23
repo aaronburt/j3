@@ -212,7 +212,8 @@ private fun ChatList(state: AppState, actions: Actions, modifier: Modifier) {
                 }
                 if (state.hits.isEmpty()) item { Empty("No matches.") }
             } else {
-                items(state.sessions, key = { it.id }) { session ->
+                val chats = state.sessions.filterNot { it.goal }
+                items(chats, key = { it.id }) { session ->
                     Box {
                         ListItem(
                             headlineContent = { Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -237,7 +238,7 @@ private fun ChatList(state: AppState, actions: Actions, modifier: Modifier) {
                         }
                     }
                 }
-                if (state.sessions.isEmpty()) item { Empty("No chats yet.") }
+                if (chats.isEmpty()) item { Empty("No chats yet.") }
             }
         }
     }

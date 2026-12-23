@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -165,6 +166,7 @@ func TestAuditSourceMigrationOnExistingDB(t *testing.T) {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content_text TEXT NOT NULL);
 CREATE TABLE cron_jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 INSERT INTO egress_audit (domain, method, allowed) VALUES ('old.test', 'GET', 1);
 PRAGMA user_version = 1;`); err != nil {
@@ -182,7 +184,7 @@ PRAGMA user_version = 1;`); err != nil {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 13 {
+	if version != 14 {
 		t.Fatalf("user_version %d", version)
 	}
 	if err := s.LogEgress(ctx, "browser", "new.test", "GET", false); err != nil {
@@ -275,5 +277,46 @@ func TestSubagentSessionsFollowParent(t *testing.T) {
 	}
 	if _, err := s.GetSession(ctx, "c"); err == nil {
 		t.Error("subagent session survived its parent")
+	}
+}
+
+// Goal chats made before they were marked are found by the database update.
+func TestMarkingGoalChats(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "jammy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for id, title := range map[string]string{"live": "Renamed by me", "deleted": "Goal: Sleep", "own": "Goal: setting tips"} {
+		if err := s.CreateSession(ctx, Session{ID: id, Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, text := range map[string]string{"deleted": `Check in on my saved goal "Sleep".`, "own": "How do I set goals?"} {
+		if _, err := s.AddMessage(ctx, Message{SessionID: id, Role: "user", Text: text, PayloadJSON: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreateGoal(ctx, Goal{ID: "g", Title: "T", Objective: "O", Schedule: "0 9 * * *", Status: GoalActive, SessionID: "live"}); err != nil {
+		t.Fatal(err)
+	}
+	// The statement that marks them, run again over these rows.
+	sqlText, err := migrationFS.ReadFile("migrations/014_suggestions.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, update, ok := strings.Cut(string(sqlText), "\nUPDATE sessions")
+	if !ok {
+		t.Fatal("no update in the migration")
+	}
+	update, _, _ = strings.Cut(update, ";")
+	if _, err := s.db.Exec("UPDATE sessions" + update); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"live": true, "deleted": true, "own": false} {
+		if sess, err := s.GetSession(ctx, id); err != nil || sess.Goal != want {
+			t.Fatalf("%s: goal %v %v", id, sess.Goal, err)
+		}
 	}
 }

@@ -144,7 +144,7 @@ func ReviveGoal(before store.Goal, g *store.Goal, now time.Time) {
 
 // NewGoalSession creates the chat a goal's check-ins run in.
 func NewGoalSession(ctx context.Context, st *store.Store, title, provider, model string) (string, error) {
-	sess := store.Session{ID: newSubagentID(), Title: goalSessionPrefix + title, Provider: provider, Model: model}
+	sess := store.Session{ID: newSubagentID(), Title: goalSessionPrefix + title, Provider: provider, Model: model, Goal: true}
 	if err := st.CreateSession(ctx, sess); err != nil {
 		return "", err
 	}

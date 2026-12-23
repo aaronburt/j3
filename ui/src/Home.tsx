@@ -6,6 +6,7 @@ import { GoalProgress } from "./Goals";
 import { displayTitle } from "./history";
 import { Icon, Jar } from "./icons";
 import { useIntro } from "./intro";
+import { Suggestions } from "./Suggestions";
 
 type ListsProps = {
   goals: GoalJSON[];
@@ -119,13 +120,7 @@ export function Home({ approvals, onDecide, refreshApprovals, starting, onAsk, o
         <div className="home-columns">
           <HomeLists {...lists} />
         </div>
-        <div className="home-starters">
-          {intro.starters.map((s) => (
-            <button key={s.title} type="button" className="pbtn" onClick={() => setAsk(s.prompt)}>
-              {s.title}
-            </button>
-          ))}
-        </div>
+        <Suggestions intro={intro} apps={lists.apps} onIdea={setAsk} onOpenChat={onOpenChat} onOpenApp={lists.onOpenApp} />
       </div>
     </div>
   );

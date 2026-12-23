@@ -8,8 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,11 +66,13 @@ import dev.aaronburt.jammy.Tab
 import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Goal
 import dev.aaronburt.jammy.net.PinnedApp
+import dev.aaronburt.jammy.net.Suggestion
 import java.time.LocalTime
 
-private val starters = listOf(
-    "Check my system" to "What's using the most disk space in this workspace?",
-    "Quiet tidy-up" to "Help me pick one small thing to finish tonight, and leave the rest for tomorrow.",
+/** Shown when the server writes no suggestions of its own. */
+private val fallbackSuggestions = listOf(
+    Suggestion("idea", "Check my system", "See what is taking up the space.", "What's using the most disk space in this workspace?"),
+    Suggestion("idea", "Quiet tidy-up", "One small thing, and the rest tomorrow.", "Help me pick one small thing to finish tonight, and leave the rest for tomorrow."),
 )
 
 /** The web UI's greetings. */
@@ -84,7 +84,7 @@ private fun greeting(hour: Int) = when {
 }
 
 /** Home: what needs the person, what Jammy is working on, and a box to ask for more. */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Dashboard(state: AppState, actions: Actions, modifier: Modifier) {
     var reviewing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -114,14 +114,42 @@ fun Dashboard(state: AppState, actions: Actions, modifier: Modifier) {
                 }
             }
         }
-        item(key = "starters") {
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((label, prompt) in starters) OutlinedButton(onClick = { actions.setAsk(prompt) }) { Text(label) }
+        val suggestions = state.intro.suggestions.takeIf { state.intro.enabled && it.isNotEmpty() } ?: fallbackSuggestions
+        items(suggestions, key = { "suggestion-${it.kind}-${it.title}" }) { SuggestionCard(it, actions) }
+        if (state.intro.enabled) {
+            item(key = "more-suggestions") {
+                TextButton(onClick = actions::moreSuggestions, enabled = !state.suggesting, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text(if (state.suggesting) "Thinking…" else "Suggest something else")
+                }
             }
         }
     }
     val approval = state.approvals.firstOrNull { it.id == reviewing }
     if (approval != null) ReviewSheet(approval, actions) { reviewing = null }
+}
+
+@Composable
+private fun SuggestionCard(suggestion: Suggestion, actions: Actions) {
+    val (kind, pick) = when (suggestion.kind) {
+        "chat" -> "Pick up where you left off" to { actions.openChat(suggestion.sessionId) }
+        "app" -> "Your app" to { actions.openApp(suggestion.appId) }
+        else -> "New idea" to { actions.setAsk(suggestion.prompt) }
+    }
+    Surface(
+        onClick = pick,
+        color = jammy.card,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(kind, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            Text(suggestion.title, style = MaterialTheme.typography.titleMedium)
+            if (suggestion.why.isNotEmpty()) {
+                Text(suggestion.why, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
 }
 
 /** The status bar sits on the plum header, so its icons are light while Home shows. */

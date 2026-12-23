@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appBridgeValue, createSaver, maxAppStateBytes } from "./appBridge";
+import { appBridgeValue, appHeight, createSaver, maxAppStateBytes } from "./appBridge";
 
 describe("appBridgeValue", () => {
   it("ignores anything that is not a save request", () => {
@@ -32,5 +32,17 @@ describe("createSaver", () => {
     release[0]();
     await new Promise((r) => setTimeout(r, 0));
     expect(sent).toEqual([1, 3]);
+  });
+});
+
+describe("card apps", () => {
+  it("reads the revision a save is based on", () => {
+    expect(appBridgeValue({ jammyState: 1, jammyRev: 4 })).toEqual({ state: 1, rev: 4 });
+    expect(appBridgeValue({ jammyState: 1, jammyRev: "4" })).toEqual({ state: 1, rev: undefined });
+  });
+
+  it("takes only a sensible height from the page", () => {
+    expect(appHeight({ jammyHeight: 120.4 })).toBe(121);
+    for (const data of [null, "x", {}, { jammyHeight: -1 }, { jammyHeight: "300" }, { jammyHeight: Infinity }]) expect(appHeight(data)).toBeNull();
   });
 });
