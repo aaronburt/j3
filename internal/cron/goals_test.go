@@ -164,3 +164,201 @@ func TestDeletedGoalChatIsReplaced(t *testing.T) {
 		t.Fatalf("%v %+v", err, sess)
 	}
 }
+
+// countRuns makes check-ins count themselves and then change the goal the way
+// goal_progress would.
+func countRuns(f *fakeCheckins, st *store.Store, change func(g *store.Goal)) chan struct{} {
+	runs := make(chan struct{}, 8)
+	f.fn = func(ctx context.Context, _, _ string, _ func(agent.Event)) error {
+		runs <- struct{}{}
+		_, err := st.MutateGoal(ctx, "g", func(g *store.Goal) (string, error) {
+			change(g)
+			return "", nil
+		})
+		return err
+	}
+	return runs
+}
+
+// beatGoal saves an active goal with two open steps whose schedule is not due,
+// and starts the scheduler with the heartbeat off so that tests call Beat.
+func beatGoal(t *testing.T, g *Goals, st *store.Store, resume *time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, store.Session{ID: "s", Title: "Goal: T", Provider: "p", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(24 * time.Hour).UTC()
+	if err := st.CreateGoal(ctx, store.Goal{ID: "g", Title: "T", Objective: "O", Schedule: "0 9 * * *", Status: store.GoalActive, SessionID: "s",
+		NextCheckAt: &later, ResumeAt: resume, Plan: []store.GoalStep{{Text: "one"}, {Text: "two"}}}); err != nil {
+		t.Fatal(err)
+	}
+	off := 0
+	rc := *g.cfg.Load()
+	rc.HeartbeatMinutes = &off
+	g.cfg.Store(&rc)
+	startGoals(t, g)
+}
+
+// beat runs one heartbeat and reports whether it started a check-in, waiting
+// for that check-in to end.
+func beat(t *testing.T, g *Goals, runs chan struct{}, delivered chan Checkin) bool {
+	t.Helper()
+	g.Beat()
+	g.mu.Lock()
+	started := len(g.running) > 0
+	g.mu.Unlock()
+	if !started && len(runs) == 0 {
+		return false
+	}
+	<-runs
+	wait(t, delivered)
+	for {
+		g.mu.Lock()
+		n := len(g.running)
+		g.mu.Unlock()
+		if n == 0 {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestHeartbeatFollowsTheStateACheckinEndedIn(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	setState := func(state string, at *time.Time) func(*store.Goal) {
+		return func(g *store.Goal) { g.State, g.ResumeAt = state, at }
+	}
+	soon, past := now.Add(time.Hour), now.Add(-time.Minute)
+	for name, tc := range map[string]struct {
+		change func(*store.Goal)
+		again  bool
+	}{
+		"continue":            {setState(store.StateContinue, &past), true},
+		"waiting, time is up": {setState(store.StateWaiting, &past), true},
+		"waiting, not yet":    {setState(store.StateWaiting, &soon), false},
+		"waiting on schedule": {setState(store.StateWaiting, nil), false},
+		"needs the user":      {func(g *store.Goal) { g.State, g.Question = store.StateNeedsUser, "Which?" }, false},
+		"no state, step done": {func(g *store.Goal) { g.Plan[0].Done = true }, true},
+		"no state, no step":   {func(*store.Goal) {}, false},
+		"every step done": {func(g *store.Goal) {
+			g.State, g.ResumeAt = store.StateContinue, &past
+			g.Plan[0].Done, g.Plan[1].Done = true, true
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, f, st, delivered := goalHarness(t, "")
+			runs := countRuns(f, st, tc.change)
+			beatGoal(t, g, st, &past)
+			if !beat(t, g, runs, delivered) {
+				t.Fatal("the first beat did nothing")
+			}
+			if got := beat(t, g, runs, delivered); got != tc.again {
+				goal, _ := st.GetGoal(ctx, "g")
+				t.Fatalf("second beat ran: %v, want %v; %+v", got, tc.again, goal)
+			}
+		})
+	}
+}
+
+func TestHeartbeatCallsNothingWhenThereIsNothingToDo(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	for name, edit := range map[string]func(*store.Goal){
+		"paused":          func(g *store.Goal) { g.Status = store.GoalPaused },
+		"only when asked": func(g *store.Goal) { g.Schedule = "" },
+		"no resume time":  func(g *store.Goal) { g.ResumeAt = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, f, st, delivered := goalHarness(t, "")
+			runs := countRuns(f, st, func(*store.Goal) {})
+			beatGoal(t, g, st, &past)
+			if _, err := st.MutateGoal(context.Background(), "g", func(x *store.Goal) (string, error) { edit(x); return "", nil }); err != nil {
+				t.Fatal(err)
+			}
+			if beat(t, g, runs, delivered) {
+				t.Fatal("ran")
+			}
+		})
+	}
+}
+
+func TestAnsweringAQuestionLetsTheHeartbeatGoOn(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, f, st, delivered := goalHarness(t, "")
+	runs := countRuns(f, st, func(g *store.Goal) { g.State, g.Question = store.StateNeedsUser, "Which?" })
+	beatGoal(t, g, st, &past)
+	if !beat(t, g, runs, delivered) || beat(t, g, runs, delivered) {
+		t.Fatal("want one check-in, then none until the answer")
+	}
+	if err := st.ClearGoalQuestion(context.Background(), "s"); err != nil {
+		t.Fatal(err)
+	}
+	if !beat(t, g, runs, delivered) {
+		t.Fatal("the answer did not wake the goal")
+	}
+}
+
+func TestContinuingWithoutProgressAsksTheUser(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, f, st, delivered := goalHarness(t, "")
+	runs := countRuns(f, st, func(g *store.Goal) { g.State, g.ResumeAt = store.StateContinue, &past })
+	beatGoal(t, g, st, &past)
+	if !beat(t, g, runs, delivered) || !beat(t, g, runs, delivered) || beat(t, g, runs, delivered) {
+		t.Fatal("want two check-ins and then none")
+	}
+	goal, _ := st.GetGoal(context.Background(), "g")
+	if goal.State != store.StateNeedsUser || goal.Question == "" {
+		t.Fatalf("%+v", goal)
+	}
+}
+
+func TestFailedCheckinIsRetriedOnce(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, f, st, delivered := goalHarness(t, "")
+	runs := make(chan struct{}, 8)
+	f.fn = func(context.Context, string, string, func(agent.Event)) error {
+		runs <- struct{}{}
+		return errors.New("provider down")
+	}
+	beatGoal(t, g, st, &past)
+	if !beat(t, g, runs, delivered) || !beat(t, g, runs, delivered) || beat(t, g, runs, delivered) {
+		t.Fatal("want one retry and then none")
+	}
+}
+
+func TestStoppedCheckinIsNotResumedButAnInterruptedOneIs(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, _, st, _ := goalHarness(t, "")
+	beatGoal(t, g, st, &past)
+	ctx := context.Background()
+	before, _ := st.GetGoal(ctx, "g")
+	g.settle(before, statusCancelled)
+	if goal, _ := st.GetGoal(ctx, "g"); goal.ResumeAt != nil {
+		t.Fatalf("resumed after Stop: %+v", goal)
+	}
+	// A core that was killed leaves the status at running.
+	if _, err := st.MutateGoal(ctx, "g", func(x *store.Goal) (string, error) { x.LastCheckStatus = "running"; return "", nil }); err != nil {
+		t.Fatal(err)
+	}
+	g.recoverInterrupted(ctx)
+	if goal, _ := st.GetGoal(ctx, "g"); goal.ResumeAt == nil || goal.LastCheckStatus != statusInterrupted {
+		t.Fatalf("not resumed after a restart: %+v", goal)
+	}
+}
+
+func TestHeartbeatSettingStartsWork(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, f, st, delivered := goalHarness(t, "")
+	runs := countRuns(f, st, func(*store.Goal) {})
+	g.interval = 5 * time.Millisecond
+	beatGoal(t, g, st, &past)
+	time.Sleep(50 * time.Millisecond)
+	if len(runs) != 0 {
+		t.Fatal("ran while the heartbeat was off")
+	}
+	rc := *g.cfg.Load()
+	rc.HeartbeatMinutes = nil
+	g.cfg.Store(&rc)
+	wait(t, delivered)
+}

@@ -123,6 +123,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/activity", s.activity)
 	mux.HandleFunc("GET /api/soul", s.getSoul)
 	mux.HandleFunc("PUT /api/soul", s.putSoul)
+	mux.HandleFunc("GET /api/heartbeat", s.getHeartbeat)
+	mux.HandleFunc("PUT /api/heartbeat", s.putHeartbeat)
 	mux.HandleFunc("GET /api/memory", s.getMemory)
 	mux.HandleFunc("PUT /api/memory", s.putMemory)
 	mux.HandleFunc("GET /api/skills", s.listSkills)

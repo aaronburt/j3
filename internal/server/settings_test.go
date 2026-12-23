@@ -959,3 +959,32 @@ func TestClassifierModelSetting(t *testing.T) {
 		t.Fatalf("classifier_model survived provider delete: %q", srv.Config.Load().ClassifierModel)
 	}
 }
+
+func TestHeartbeatSettingAndFile(t *testing.T) {
+	ts, srv := newSettingsServer(t, &config.RuntimeConfig{Providers: map[string]config.Provider{}})
+	srv.Brain = &agent.Brain{Dir: t.TempDir()}
+	client := loginClient(t, ts)
+	if _, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/settings", ""); !strings.Contains(string(body), `"heartbeat_minutes":15`) {
+		t.Fatalf("default: %s", body)
+	}
+	for _, bad := range []string{"-1", "1441"} {
+		if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"heartbeat_minutes":`+bad+`}`); status != http.StatusBadRequest {
+			t.Fatalf("%s: status %d", bad, status)
+		}
+	}
+	// 0 is off, which a later save of another setting must not undo.
+	for _, body := range []string{`{"heartbeat_minutes":0}`, `{"goal_steps":20}`} {
+		if status, out := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", body); status != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, status, out)
+		}
+	}
+	if got := srv.Config.Load().Heartbeat(); got != 0 {
+		t.Fatalf("heartbeat %d", got)
+	}
+	if status, body := doJSON(t, client, http.MethodPut, ts.URL+"/api/heartbeat", `{"content":"Be brief."}`); status != http.StatusNoContent && status != http.StatusOK {
+		t.Fatalf("save file: %d %s", status, body)
+	}
+	if _, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/heartbeat", ""); !strings.Contains(string(body), "Be brief.") {
+		t.Fatalf("file: %s", body)
+	}
+}

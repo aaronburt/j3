@@ -64,7 +64,7 @@ func TestGoalProgressOnlyWritesTheChatsOwnGoal(t *testing.T) {
 	if out := goalCall(a, "s", "goal_progress", `{"note":"bad","completed_steps":[3]}`); !strings.Contains(out, "no plan step 3") {
 		t.Fatal(out)
 	}
-	if out := goalCall(a, "s", "goal_progress", `{"note":"did one","completed_steps":[1]}`); !strings.HasPrefix(out, "recorded; 1 of 2") {
+	if out := goalCall(a, "s", "goal_progress", `{"note":"did one","completed_steps":[1],"state":"continue"}`); !strings.HasPrefix(out, "recorded; 1 of 2") {
 		t.Fatal(out)
 	}
 	g, _ := a.Store.GetGoal(context.Background(), "g")
@@ -72,7 +72,7 @@ func TestGoalProgressOnlyWritesTheChatsOwnGoal(t *testing.T) {
 	if g.Question != "" || g.Plan[0].Text != "one" || !g.Plan[0].Done || len(notes) != 2 {
 		t.Fatalf("%+v %+v", g, notes)
 	}
-	if out := goalCall(a, "s", "goal_progress", `{"note":"all done","complete":true}`); !strings.HasSuffix(out, "goal done") {
+	if out := goalCall(a, "s", "goal_progress", `{"note":"all done","state":"done"}`); !strings.HasSuffix(out, "goal done") {
 		t.Fatal(out)
 	}
 	if g, _ = a.Store.GetGoal(context.Background(), "g"); g.NextCheckAt != nil {
@@ -198,5 +198,78 @@ func TestGoalTextCannotRepeatPrivateMeasurements(t *testing.T) {
 	notes, _ := a.Store.GoalNotes(context.Background(), g.ID, 5)
 	if after, _ := a.Store.GetGoal(context.Background(), g.ID); len(notes) != 0 || len(after.Plan) != 0 {
 		t.Errorf("a private weight was written: notes %+v, plan %+v", notes, after.Plan)
+	}
+}
+
+func TestGoalProgressRecordsHowTheCheckinEnded(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{})
+	saveGoal(t, a, store.Goal{ID: "g", Title: "T", Objective: "O", SessionID: "s", Schedule: "0 9 * * *", Plan: []store.GoalStep{{Text: "one"}, {Text: "two"}}})
+	get := func() store.Goal { g, _ := a.Store.GetGoal(context.Background(), "g"); return g }
+
+	goalCall(a, "s", "goal_progress", `{"note":"n","state":"waiting","wait_hours":2}`)
+	if g := get(); g.State != store.StateWaiting || g.ResumeAt == nil || time.Until(*g.ResumeAt).Round(time.Hour) != 2*time.Hour {
+		t.Fatalf("%+v", g)
+	}
+	goalCall(a, "s", "goal_progress", `{"note":"n","state":"waiting"}`)
+	if g := get(); g.State != store.StateWaiting || g.ResumeAt != nil {
+		t.Fatalf("%+v", g)
+	}
+	if out := goalCall(a, "s", "goal_progress", `{"note":"n","state":"needs_user"}`); !strings.Contains(out, "needs a question") {
+		t.Fatal(out)
+	}
+	goalCall(a, "s", "goal_progress", `{"note":"n","question":"Which one?"}`)
+	// A note part way through a later check-in does not drop the open question.
+	goalCall(a, "s", "goal_progress", `{"note":"n","completed_steps":[1]}`)
+	if g := get(); g.State != store.StateNeedsUser || g.Question != "Which one?" || g.ResumeAt != nil {
+		t.Fatalf("%+v", g)
+	}
+	goalCall(a, "s", "goal_progress", `{"note":"n","state":"continue"}`)
+	if g := get(); g.State != store.StateContinue || g.Question != "" || g.ContinuesAt() == nil {
+		t.Fatalf("%+v", g)
+	}
+	if out := goalCall(a, "s", "goal_progress", `{"note":"n","state":"asleep"}`); !strings.Contains(out, "state must be") {
+		t.Fatal(out)
+	}
+}
+
+func TestReviveGoalOnlyWhenThereIsSomethingNew(t *testing.T) {
+	now := time.Now()
+	base := store.Goal{Title: "T", Objective: "O", Status: store.GoalActive, Schedule: "0 9 * * *", Plan: []store.GoalStep{{Text: "one", Done: true}, {Text: "two"}}}
+	for name, tc := range map[string]struct {
+		edit func(*store.Goal)
+		want bool
+	}{
+		"ticked a step":   {func(g *store.Goal) { g.Plan = []store.GoalStep{{Text: "one", Done: true}, {Text: "two", Done: true}} }, false},
+		"renamed":         {func(g *store.Goal) { g.Title = "U" }, false},
+		"reopened a step": {func(g *store.Goal) { g.Plan = []store.GoalStep{{Text: "one"}, {Text: "two"}} }, true},
+		"added a step":    {func(g *store.Goal) { g.Plan = append(g.Plan[:2:2], store.GoalStep{Text: "three"}) }, true},
+		"new objective":   {func(g *store.Goal) { g.Objective = "P" }, true},
+		"paused":          {func(g *store.Goal) { g.Status, g.Objective = store.GoalPaused, "P" }, false},
+	} {
+		g := base
+		tc.edit(&g)
+		ReviveGoal(base, &g, now)
+		if got := g.ResumeAt != nil; got != tc.want {
+			t.Errorf("%s: revived %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestHeartbeatFileReachesCheckinsOnly(t *testing.T) {
+	a, _ := setup(t, &scriptedLLM{})
+	a.Brain = &Brain{Dir: t.TempDir()}
+	saveGoal(t, a, store.Goal{ID: "g", Title: "T", Objective: "O", SessionID: "s"})
+	checkin := context.WithValue(context.Background(), unattendedKey{}, true)
+	if got := a.goalContext(checkin, "s"); !strings.Contains(got, strings.TrimSpace(defaultHeartbeat)) {
+		t.Fatalf("no default instructions:\n%s", got)
+	}
+	if err := a.Brain.SetHeartbeat("Never wake me at night."); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.goalContext(checkin, "s"); !strings.Contains(got, "<heartbeat>\nNever wake me at night.\n</heartbeat>") {
+		t.Fatalf("the user's instructions are missing:\n%s", got)
+	}
+	if got := a.goalContext(context.Background(), "s"); strings.Contains(got, "<heartbeat>") {
+		t.Fatal("instructions for check-ins in an ordinary chat turn")
 	}
 }

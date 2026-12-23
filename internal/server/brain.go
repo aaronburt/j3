@@ -61,6 +61,36 @@ func (s *Server) putSoul(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) getHeartbeat(w http.ResponseWriter, r *http.Request) {
+	if s.Brain == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "brain not configured"})
+		return
+	}
+	content, err := s.Brain.Heartbeat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, contentJSON{Content: content})
+}
+
+func (s *Server) putHeartbeat(w http.ResponseWriter, r *http.Request) {
+	if s.Brain == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "brain not configured"})
+		return
+	}
+	var req contentJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBrainBody)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.Brain.SetHeartbeat(req.Content); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) getMemory(w http.ResponseWriter, r *http.Request) {
 	if s.Brain == nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "brain not configured"})

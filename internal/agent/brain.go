@@ -18,8 +18,16 @@ const (
 	skillsDirName    = "skills"
 	soulFileName     = "SOUL.md"
 	memoryFileName   = "MEMORY.md"
+	heartbeatName    = "HEARTBEAT.md"
 	invalidSkillName = "invalid skill name"
 )
+
+// defaultHeartbeat is HEARTBEAT.md until the user edits it.
+const defaultHeartbeat = `When you wake to work on one of my goals:
+- Do everything that can be done now, not just the next step.
+- Come to me only when you cannot go on without me, or have a result worth telling me.
+- If nothing can be done yet, wait as long as makes sense before looking again.
+`
 
 var (
 	ErrInvalidSkillName        = errors.New(invalidSkillName)
@@ -109,6 +117,22 @@ func (b *Brain) SetSoul(s string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return writeAtomic(b.soulPath(), []byte(s))
+}
+
+func (b *Brain) heartbeatPath() string { return filepath.Join(b.Dir, heartbeatName) }
+
+// Heartbeat returns HEARTBEAT.md, the user's instructions for goal check-ins.
+// Like SOUL.md, no tool writes it.
+func (b *Brain) Heartbeat() (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return readOr(b.heartbeatPath(), defaultHeartbeat)
+}
+
+func (b *Brain) SetHeartbeat(s string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return writeAtomic(b.heartbeatPath(), []byte(s))
 }
 
 func (b *Brain) Memory() (string, error) {

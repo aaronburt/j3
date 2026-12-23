@@ -40,6 +40,7 @@ data class ServerSettings(
     @SerialName("goal_steps") val goalSteps: Int = 0,
     @SerialName("goal_extend_steps") val goalExtendSteps: Int = 0,
     @SerialName("goal_max_extensions") val goalMaxExtensions: Int = 0,
+    @SerialName("heartbeat_minutes") val heartbeatMinutes: Int = 0,
     @SerialName("custom_introductions") val customIntroductions: Boolean = false,
     @SerialName("reasoning_effort") val reasoningEffort: String = "",
     @SerialName("compact_limit") val compactLimit: Int = 0,
@@ -263,6 +264,12 @@ internal suspend fun JammyClient.soul(): Soul = decode(call("GET", listOf("api",
 
 internal suspend fun JammyClient.putSoul(content: String) {
     call("PUT", listOf("api", "soul"), buildJsonObject { put("content", content) })
+}
+
+internal suspend fun JammyClient.heartbeat(): Soul = decode(call("GET", listOf("api", "heartbeat")))
+
+internal suspend fun JammyClient.putHeartbeat(content: String) {
+    call("PUT", listOf("api", "heartbeat"), buildJsonObject { put("content", content) })
 }
 
 internal suspend fun JammyClient.memory(): Memory = decode(call("GET", listOf("api", "memory")))

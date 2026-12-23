@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   deleteSkill,
+  getHeartbeat,
   getMemory,
   getSkill,
   getSoul,
   listSkills,
+  updateHeartbeat,
   updateMemory,
   updateSkill,
   updateSoul,
@@ -23,6 +25,7 @@ function errorText(err: unknown): string {
 
 export function Brain() {
   const [soul, setSoul] = useState("");
+  const [heartbeat, setHeartbeat] = useState("");
   const [mem, setMem] = useState("");
   const [cap, setCap] = useState(LIMIT);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -35,10 +38,11 @@ export function Brain() {
 
   useEffect(() => {
     let cancel = false;
-    Promise.all([getSoul(), getMemory(), listSkills()]).then(
-      ([soulDoc, memDoc, skillList]) => {
+    Promise.all([getSoul(), getHeartbeat(), getMemory(), listSkills()]).then(
+      ([soulDoc, heartbeatDoc, memDoc, skillList]) => {
         if (cancel) return;
         setSoul(soulDoc.content);
+        setHeartbeat(heartbeatDoc.content);
         setMem(memDoc.content);
         setCap(memDoc.cap || LIMIT);
         setSkills(skillList);
@@ -64,6 +68,14 @@ export function Brain() {
     setError("");
     void updateSoul(soul).then(
       () => flashSaved("soul"),
+      (err: unknown) => setError(errorText(err)),
+    );
+  };
+
+  const saveHeartbeat = () => {
+    setError("");
+    void updateHeartbeat(heartbeat).then(
+      () => flashSaved("heartbeat"),
       (err: unknown) => setError(errorText(err)),
     );
   };
@@ -225,6 +237,18 @@ export function Brain() {
         <div className="flex items-center gap-2.5">
           <IconButton icon="save" label="Save" tone="primary" onClick={saveSoul} />
           {saved === "soul" && <Pill>Saved</Pill>}
+        </div>
+      </Card>
+      <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[340px]">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="font-bold">HEARTBEAT.md</div>
+          <Pill>read-only to the agent</Pill>
+        </div>
+        <div className="text-[13px] text-muted">What Jammy is told each time it wakes to work on a goal. Only you can edit this.</div>
+        <textarea aria-label="HEARTBEAT.md" rows={10} value={heartbeat} onChange={(e) => setHeartbeat(e.target.value)} className={cx(inputClass, "font-mono")} />
+        <div className="flex items-center gap-2.5">
+          <IconButton icon="save" label="Save" tone="primary" onClick={saveHeartbeat} />
+          {saved === "heartbeat" && <Pill>Saved</Pill>}
         </div>
       </Card>
       <Card className="flex min-w-0 flex-1 basis-full flex-col gap-2.5 p-4 sm:basis-[340px]">

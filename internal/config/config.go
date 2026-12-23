@@ -133,9 +133,12 @@ type RuntimeConfig struct {
 	// Goal mode (/goal): GoalSteps is the initial step cap, GoalExtendSteps how
 	// many steps the classifier may add each time the cap is hit, and
 	// GoalMaxExtensions how many times it may do so. Zero means the default.
-	GoalSteps           int         `json:"goal_steps,omitempty"`
-	GoalExtendSteps     int         `json:"goal_extend_steps,omitempty"`
-	GoalMaxExtensions   int         `json:"goal_max_extensions,omitempty"`
+	GoalSteps         int `json:"goal_steps,omitempty"`
+	GoalExtendSteps   int `json:"goal_extend_steps,omitempty"`
+	GoalMaxExtensions int `json:"goal_max_extensions,omitempty"`
+	// HeartbeatMinutes is how often core looks for goals that can go on before
+	// their next scheduled check-in. Nil means the default and 0 turns it off.
+	HeartbeatMinutes    *int        `json:"heartbeat_minutes,omitempty"`
 	CustomIntroductions bool        `json:"custom_introductions,omitempty"`
 	ReasoningEffort     string      `json:"reasoning_effort,omitempty"`
 	CompactLimit        int         `json:"compact_limit,omitempty"`
@@ -317,7 +320,16 @@ const (
 	DefaultGoalSteps         = 50
 	DefaultGoalExtendSteps   = 10
 	DefaultGoalMaxExtensions = 10
+	DefaultHeartbeatMinutes  = 15
 )
+
+// Heartbeat returns the effective HeartbeatMinutes; 0 means it is off.
+func (rc *RuntimeConfig) Heartbeat() int {
+	if rc == nil || rc.HeartbeatMinutes == nil {
+		return DefaultHeartbeatMinutes
+	}
+	return *rc.HeartbeatMinutes
+}
 
 // GoalLimits returns the effective goal-mode step cap, extension size and
 // maximum number of extensions, applying defaults for unset values.

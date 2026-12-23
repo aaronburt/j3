@@ -58,6 +58,7 @@ fun SettingsScreen(state: SettingsState, model: SettingsModel) {
     key(page) {
         when (page) {
             Page.SOUL -> SoulPage(state, model)
+            Page.HEARTBEAT -> HeartbeatPage(state, model)
             Page.MEMORY -> MemoryPage(state, model)
             Page.SKILL -> SkillPage(state, model)
             Page.TIME_ZONE -> TimeZonePage(state, model)
