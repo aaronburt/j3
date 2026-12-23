@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collapseNetwork, describe, groupByDay, hostList } from "./activity";
-import { ApiError, listActivity, type ActivityEntry, type ActivityKind, type ActivityStats, type ActivityStatus, type Session } from "./api";
+import { ApiError, listActivity, type ActivityEntry, type ActivityKind, type ActivityStatus, type Session } from "./api";
 import { displayTitle } from "./history";
 import { Icon, type IconName } from "./icons";
 import { clockTime, fullTime } from "./time";
-import { Card, Pill, cx } from "./ui";
 import type { Socket } from "./ws";
 
 const filters: { value: ActivityKind; label: string }[] = [
@@ -15,15 +14,13 @@ const filters: { value: ActivityKind; label: string }[] = [
   { value: "network", label: "Network" },
 ];
 
-const statusTone: Partial<Record<ActivityStatus, string>> = {
-  failed: "bg-line text-err",
-  denied: "bg-line text-warn",
-  blocked: "bg-line text-err",
-  cancelled: "bg-line text-muted",
-  pending: "bg-line text-muted",
+// What the phone says under a title when a step did not simply work.
+const statusNote: Partial<Record<ActivityStatus, string>> = {
+  failed: "Didn't work",
+  denied: "Not allowed",
+  cancelled: "Cancelled",
+  pending: "No result yet",
 };
-
-const statusLabel: Partial<Record<ActivityStatus, string>> = { pending: "no result yet" };
 
 type Props = {
   socket: Socket | null;
@@ -35,7 +32,6 @@ export function Activity({ socket, sessions, onOpen }: Props) {
   const [kind, setKind] = useState<ActivityKind>("all");
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [next, setNext] = useState("");
-  const [stats, setStats] = useState<ActivityStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // Each load of the first page starts a new generation; late replies from older ones are dropped.
@@ -52,7 +48,6 @@ export function Activity({ socket, sessions, onOpen }: Props) {
           if (mine !== generation.current) return;
           setEntries((old) => (before ? [...old, ...page.entries] : page.entries));
           setNext(page.next ?? "");
-          if (page.last_24h) setStats(page.last_24h);
           setError("");
           setLoading(false);
         },
@@ -102,39 +97,30 @@ export function Activity({ socket, sessions, onOpen }: Props) {
   const known = new Set(sessions.map((s) => s.id));
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3 sm:p-4 md:p-6">
-      {stats && (
-        <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
-          <Stat label="Actions (24h)" value={String(stats.actions)} />
-          <Stat label="Scheduled runs (24h)" value={String(stats.scheduled_runs)} />
-          <Stat label="Failed or denied (24h)" value={String(stats.problems)} tone={stats.problems ? "text-err" : undefined} />
-          <Stat label="Blocked requests (24h)" value={String(stats.blocked)} tone={stats.blocked ? "text-err" : undefined} />
-          <Stat label="Model spend (24h)" value={`$${stats.cost_usd.toFixed(2)}`} />
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Activity filter" className="flex flex-1 flex-wrap gap-2">
-          {filters.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              aria-pressed={kind === f.value}
-              onClick={() => {
-                if (f.value === kind) return;
-                setEntries([]);
-                setNext("");
-                setLoading(true);
-                setKind(f.value);
-              }}
-              className={cx("btn", kind === f.value && "primary")}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="btn" disabled={loading} onClick={() => load("")}>
+    <div className="screen screen-activity">
+      <header className="screen-head">
+        <h1>Activity</h1>
+        <button type="button" className="pbtn text" disabled={loading} onClick={() => load("")}>
           Refresh
         </button>
+      </header>
+      <div role="group" aria-label="Activity filter" className="filters">
+        {filters.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            aria-pressed={kind === f.value}
+            onClick={() => {
+              if (f.value === kind) return;
+              setEntries([]);
+              setNext("");
+              setLoading(true);
+              setKind(f.value);
+            }}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
       {error && (
         <div role="alert" className="err-card">
@@ -142,19 +128,17 @@ export function Activity({ socket, sessions, onOpen }: Props) {
         </div>
       )}
       {days.map((d) => (
-        <section key={d.day} aria-label={d.day} className="flex flex-col gap-2">
-          <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted">{d.day}</h2>
-          <Card className="overflow-hidden">
-            {d.items.map((item) =>
-              item.kind === "entry" ? (
-                <Entry key={item.entry.id} entry={item.entry} canOpen={known.has(item.entry.session_id ?? "")} onOpen={onOpen} />
-              ) : item.entries.length === 1 ? (
-                <Entry key={item.id} entry={item.entries[0]} canOpen={false} onOpen={onOpen} />
-              ) : (
-                <NetworkGroup key={item.id} entries={item.entries} />
-              ),
-            )}
-          </Card>
+        <section key={d.day} aria-label={d.day} className="activity-day">
+          <h2>{d.day}</h2>
+          {d.items.map((item) =>
+            item.kind === "entry" ? (
+              <Entry key={item.entry.id} entry={item.entry} canOpen={known.has(item.entry.session_id ?? "")} onOpen={onOpen} />
+            ) : item.entries.length === 1 ? (
+              <Entry key={item.id} entry={item.entries[0]} canOpen={false} onOpen={onOpen} />
+            ) : (
+              <NetworkGroup key={item.id} entries={item.entries} />
+            ),
+          )}
         </section>
       ))}
       {entries.length === 0 && !error && (
@@ -163,53 +147,58 @@ export function Activity({ socket, sessions, onOpen }: Props) {
         </div>
       )}
       {next && (
-        <button type="button" className="btn self-center" disabled={loading} onClick={() => load(next)}>
-          {loading ? "Loading…" : "Load older"}
+        <button type="button" className="pbtn text self-start" disabled={loading} onClick={() => load(next)}>
+          {loading ? "Loading…" : "Show older"}
         </button>
       )}
     </div>
   );
 }
 
+function iconFor(tool: string | undefined, type: ActivityEntry["type"], status: ActivityStatus): IconName {
+  if (type === "network") return "activity";
+  if (tool === "shell_exec" || tool === "ssh_exec") return "terminal";
+  if (status === "failed" || status === "denied") return "x";
+  return "check";
+}
+
 function Summary({ icon, title, detail, meta, at, status }: { icon: IconName; title: string; detail: string; meta: string; at: string; status: ActivityStatus }) {
-  const tone = statusTone[status];
+  const note = statusNote[status];
   return (
     <>
-      <Icon name={icon} className="text-muted" />
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2">
-          <span className="font-semibold">{title}</span>
-          {tone && <Pill className={tone}>{statusLabel[status] ?? status}</Pill>}
+      <Icon name={icon} size={20} className="activity-icon" />
+      <span className="activity-text">
+        <b>{title}</b>
+        {note && <span className="activity-note">{note}</span>}
+        {detail && <span className="activity-detail">{detail}</span>}
+        <span className="activity-meta">
+          <time dateTime={at} title={fullTime(at)}>
+            {clockTime(at)}
+          </time>
+          {meta && ` · ${meta}`}
         </span>
-        {detail && <span className="block truncate font-mono text-[13px]">{detail}</span>}
-        {meta && <span className="block truncate text-xs text-muted">{meta}</span>}
       </span>
-      <time className="shrink-0 text-xs text-muted" dateTime={at} title={fullTime(at)}>
-        {clockTime(at)}
-      </time>
     </>
   );
 }
 
-const rowClass = "border-t border-line first:border-t-0";
-const summaryClass = "flex cursor-pointer list-none items-center gap-3 px-4 py-2.5";
-
 function Entry({ entry, canOpen, onOpen }: { entry: ActivityEntry; canOpen: boolean; onOpen: (id: string) => void }) {
-  const { title, icon } = describe(entry);
+  const { title } = describe(entry);
+  const icon = iconFor(entry.tool, entry.type, entry.status);
   const chat = entry.session ? displayTitle({ title: entry.session }) : "";
-  const origin = entry.scheduled ? `Scheduled · ${chat}` : chat;
+  const origin = entry.scheduled && chat ? `Scheduled · ${chat}` : chat;
   const meta = entry.type === "network" ? `from ${entry.source}` : entry.chat_deleted ? `${origin} · chat deleted` : origin;
   const summary = <Summary icon={icon} title={title} detail={entry.summary} meta={meta} at={entry.created_at} status={entry.status} />;
-  if (entry.type === "network") return <div className={cx(rowClass, "flex items-center gap-3 px-4 py-2.5")}>{summary}</div>;
+  if (entry.type === "network") return <div className="flat-card activity-row">{summary}</div>;
   return (
-    <details className={rowClass}>
-      <summary className={summaryClass}>{summary}</summary>
-      <div className="flex flex-col gap-2 px-4 pb-3">
+    <details className="flat-card">
+      <summary className="activity-row">{summary}</summary>
+      <div className="activity-more">
         {entry.arguments && <Block label={entry.type === "run" ? "Prompt" : "Input"} text={entry.arguments} />}
         {entry.result && <Block label="Result" text={entry.result} />}
         {canOpen && (
           <div>
-            <button type="button" className="btn" onClick={() => onOpen(entry.session_id!)}>
+            <button type="button" className="pbtn" onClick={() => onOpen(entry.session_id!)}>
               Open chat
             </button>
           </div>
@@ -222,10 +211,10 @@ function Entry({ entry, canOpen, onOpen }: { entry: ActivityEntry; canOpen: bool
 function NetworkGroup({ entries }: { entries: ActivityEntry[] }) {
   const blocked = entries[0].status === "blocked";
   return (
-    <details className={rowClass}>
-      <summary className={summaryClass}>
+    <details className="flat-card">
+      <summary className="activity-row">
         <Summary
-          icon="network"
+          icon="activity"
           title={`${entries.length} network requests${blocked ? " blocked" : ""}`}
           detail={hostList(entries)}
           meta=""
@@ -233,11 +222,11 @@ function NetworkGroup({ entries }: { entries: ActivityEntry[] }) {
           status={entries[0].status}
         />
       </summary>
-      <ul className="px-4 pb-3 font-mono text-[13px]">
+      <ul className="activity-hosts">
         {entries.map((e) => (
-          <li key={e.id} className="flex gap-3">
-            <span className="min-w-0 flex-1 truncate">{e.summary}</span>
-            <span className="shrink-0 text-xs text-muted">{e.source}</span>
+          <li key={e.id}>
+            <span>{e.summary}</span>
+            <small>{e.source}</small>
           </li>
         ))}
       </ul>
@@ -251,14 +240,5 @@ function Block({ label, text }: { label: string; text: string }) {
       <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{label}</div>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[10px] bg-code p-3 font-mono text-xs text-codefg">{text}</pre>
     </div>
-  );
-}
-
-function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
-  return (
-    <Card className="min-w-0 flex-1 basis-[140px] px-3 py-3 sm:px-4">
-      <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{label}</div>
-      <div className={cx("text-lg font-bold", tone)}>{value}</div>
-    </Card>
   );
 }

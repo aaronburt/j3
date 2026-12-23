@@ -63,3 +63,25 @@ export function approvalSummary(tool: string, preview: string, zone?: string): A
   // A tool this list does not know cannot be summed up, so it opens too.
   return { title, detail, open: !whole && (literal.has(tool) || !(tool in titles)) };
 }
+
+/**
+ * What an approval would run, in full: the command, address or path first, then
+ * every other argument, so nothing being approved is left out of sight.
+ */
+export function approvalDetail(preview: string): { main: string; rest: string[] } {
+  const args = preview.startsWith("{") ? parseArguments(preview) : null;
+  if (!args) return { main: preview, rest: [] };
+  const key = ["command", "url", "path"].find((k) => typeof args[k] === "string" && args[k] !== "") ?? (Object.keys(args).length === 1 ? Object.keys(args)[0] : undefined);
+  if (key === undefined || typeof args[key] !== "string") return { main: preview, rest: [] };
+  const rest = Object.entries(args)
+    .filter(([k]) => k !== key)
+    .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  return { main: args[key] as string, rest };
+}
+
+/** Where an approved call takes effect, when that is worth saying. */
+export function runsWhere(tool: string): string {
+  if (tool === "shell_exec") return "Runs in Jammy's sandbox";
+  if (tool === "ssh_exec") return "Runs on your server over SSH";
+  return "";
+}

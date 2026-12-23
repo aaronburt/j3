@@ -7,6 +7,7 @@ import {
   listApps,
   listAudit,
   listApprovals,
+  replyApproval,
   listCrons,
   listGoals,
   listMessages,
@@ -28,9 +29,9 @@ import { Apps } from "./Apps";
 import { Brain } from "./Brain";
 import { Chat } from "./Chat";
 import { CommandPalette } from "./CommandPalette";
-import { Crons } from "./Crons";
 import { reportTimeZone } from "./timeZone";
 import { Goals } from "./Goals";
+import { Home } from "./Home";
 import { Login } from "./Login";
 import { dropPendingApprovals } from "./messages";
 import { Network, blockedCount } from "./Network";
@@ -40,12 +41,15 @@ import { relativeTime } from "./time";
 import { cx } from "./ui";
 import { Socket } from "./ws";
 
+// These draw their own heading, so the bar above them holds only the menu.
+const headed: Page[] = ["home", "goals", "activity"];
+
 const titles: Partial<Record<Page, string>> = {
+  home: "Home",
   apps: "Apps",
   brain: "Brain",
   network: "Network and security",
   goals: "Goals",
-  crons: "Scheduled jobs",
   activity: "Activity",
   settings: "Settings",
   sessions: "Sessions",
@@ -126,14 +130,20 @@ export function App() {
   const [crons, setCrons] = useState<CronJSON[]>([]);
   const [apps, setApps] = useState<AppJSON[]>([]);
   const [appId, setAppId] = useState("");
-  // A "needs approval" notification links to #approvals, a sign-in alert to #devices.
+  // A "needs approval" notification links to #approvals, a sign-in alert to
+  // #devices and a chat to #id=. Anything else starts on Home.
   const [page, setPage] = useState<Page>(() =>
-    window.location.hash === "#approvals" ? "crons" : window.location.hash === "#devices" ? "settings" : "chat",
+    window.location.hash === "#devices" ? "settings" : sessionIdFromHash() ? "chat" : "home",
   );
+  // A prompt typed on Home, waiting for its new chat to be ready.
+  const [queued, setQueued] = useState<{ sessionId: string; text: string } | null>(null);
+  const [starting, setStarting] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
+  const [ownApprovals, setOwnApprovals] = useState<ApprovalJSON[]>([]);
   const [goals, setGoals] = useState<GoalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
-  const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 760);
+  // The chat list is beside every chat on a wide screen; this opens it on a narrow one.
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
   // Built while rendering, connected by the effect below.
@@ -146,6 +156,15 @@ export function App() {
 
   const setChatItems = useCallback((id: string, fn: (items: ChatItem[]) => ChatItem[]) => {
     setChats((all) => ({ ...all, [id]: fn(all[id] ?? []) }));
+  }, []);
+
+  // An approval leaves the chat's card too, whether or not that chat is open.
+  const resolveInChats = useCallback((sessionId: string, toolCallId: string, state: "approved" | "denied") => {
+    setChats((all) => {
+      const items = all[sessionId];
+      if (!items) return all;
+      return { ...all, [sessionId]: items.map((x) => (x.type === "approval" && x.toolCallId === toolCallId && x.state === "pending" ? { ...x, state } : x)) };
+    });
   }, []);
 
   const refreshCrons = useCallback(() => {
@@ -203,9 +222,11 @@ export function App() {
       setApps([]);
       setAppId("");
       setApprovals([]);
+      setOwnApprovals([]);
       setGoals([]);
       setSessionId("");
-      setPage("chat");
+      setPage("home");
+      setQueued(null);
       setChats({});
       setActionError("");
       setPaletteOpen(false);
@@ -263,6 +284,8 @@ export function App() {
       // Turns outlive the connection, so their approvals stay on screen while
       // offline and are replayed once the chat is watched again.
       if (status === "open") setChats((all) => dropPendingChats(all));
+      // A turn that loses its connection moves its requests to the inbox.
+      else setOwnApprovals([]);
     });
   }, [socket]);
 
@@ -296,6 +319,7 @@ export function App() {
       // Tools change apps and their refresh jobs; the server announces the rest.
       if (event.type === "apps_changed" || event.type === "turn_done" || (event.type === "tool_end" && /^(app|schedule)_/.test(event.name ?? ""))) {
         refreshApps();
+        refreshCrons();
       }
     });
     return () => {
@@ -303,6 +327,25 @@ export function App() {
       off();
     };
   }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals, refreshGoals]);
+
+  // Requests from turns this tab started are not in the server's inbox while the
+  // tab is connected, so Home and the sidebar collect them here.
+  useEffect(() => {
+    if (!socket) return;
+    return socket.onEvent((event) => {
+      const sessionId = event.session_id ?? "";
+      const id = event.tool_call_id ?? "";
+      if (event.type === "approval_required" && socket.owns(sessionId)) {
+        const request = { id, session_id: sessionId, title: "", tool: event.name ?? "", preview: event.text ?? "", reason: event.reason, created_at: new Date().toISOString() };
+        setOwnApprovals((all) => [...all.filter((a) => a.id !== id), request]);
+      } else if (event.type === "approval_resolved") {
+        setOwnApprovals((all) => all.filter((a) => a.id !== id));
+        resolveInChats(sessionId, id, event.text === "approved" ? "approved" : "denied");
+      } else if (event.type === "turn_done") {
+        setOwnApprovals((all) => all.filter((a) => a.session_id !== sessionId));
+      }
+    });
+  }, [socket, resolveInChats]);
 
   // Check-ins and chats both change goals, so reload on opening the page and
   // whenever a turn ends or a check-in starts.
@@ -317,20 +360,29 @@ export function App() {
     if (authed && connected) refreshGoals();
   }, [authed, connected, page, refreshGoals]);
 
+  useEffect(() => {
+    if (authed && page === "goals") refreshCrons();
+  }, [authed, page, refreshCrons]);
+
   // Also covers requests made while this device was disconnected.
   useEffect(() => {
     if (authed && connected) refreshApprovals();
   }, [authed, connected, refreshApprovals]);
 
+  // The address names the chat only while one is on screen, so a reload comes back to the same place.
   useEffect(() => {
+    if (page !== "chat") {
+      if (window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      return;
+    }
     if (!sessionId || sessionIdFromHash() === sessionId) return;
     window.history.replaceState(null, "", sessionHash(sessionId));
-  }, [sessionId]);
+  }, [sessionId, page]);
 
   useEffect(() => {
     const onHashChange = () => {
       if (window.location.hash === "#approvals") {
-        setPage("crons");
+        setPage("home");
         return;
       }
       if (window.location.hash === "#devices") {
@@ -456,8 +508,9 @@ export function App() {
     }
   };
 
-  const newChat = async () => {
-    if (freshChatBusy.current) return;
+  /** Opens an empty chat, reusing a blank one, and returns its id. */
+  const newChat = async (): Promise<string> => {
+    if (freshChatBusy.current) return "";
     freshChatBusy.current = true;
     setActionError("");
     try {
@@ -469,17 +522,26 @@ export function App() {
         const rows = await listMessages(s.id).catch(() => null);
         if (rows && rows.length === 0) {
           pickSession(s.id);
-          return;
+          return s.id;
         }
       }
       const created = await createSession();
       setState((s) => ({ ...s, sessions: [toSession(created), ...s.sessions] }));
       pickSession(created.id);
+      return created.id;
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : "Could not create session.");
     } finally {
       freshChatBusy.current = false;
     }
+    return "";
+  };
+
+  const startChat = async (text: string) => {
+    setStarting(true);
+    const id = await newChat();
+    if (id) setQueued({ sessionId: id, text });
+    setStarting(false);
   };
 
   const logout = async (everywhere = false) => {
@@ -499,10 +561,27 @@ export function App() {
     setApps([]);
     setAppId("");
     setSessionId("");
-    setPage("chat");
+    setPage("home");
+    setQueued(null);
     setChats({});
     setPaletteOpen(false);
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  };
+
+  const waiting = [
+    ...approvals,
+    ...ownApprovals
+      .filter((o) => !approvals.some((a) => a.id === o.id))
+      .map((o) => ({ ...o, title: state.sessions.find((s) => s.id === o.session_id)?.title ?? "" })),
+  ];
+
+  // This tab's own requests are answered over its connection, the rest through the inbox.
+  const decideApproval = async (approval: ApprovalJSON, approve: boolean) => {
+    if (!socket || !ownApprovals.some((a) => a.id === approval.id)) return replyApproval(approval.id, approve);
+    if (socket.status !== "open") throw new ApiError(0, "Not connected. Try again in a moment.");
+    socket.send({ type: "approval_reply", tool_call_id: approval.id, approve });
+    setOwnApprovals((all) => all.filter((a) => a.id !== approval.id));
+    resolveInChats(approval.session_id, approval.id, approve ? "approved" : "denied");
   };
 
   const isChat = page === "chat";
@@ -514,11 +593,7 @@ export function App() {
 
   return (
     <>
-      <div className="aura" aria-hidden="true">
-        <i />
-        <i />
-      </div>
-      <div className={cx("app", historyOpen && "hist-open", historyOpen && "nav-open")}>
+      <div className={cx("app", `on-${page}`, isChat && "hist-open", historyOpen && "nav-open", headed.includes(page) && "headed")}>
         <Dock
           page={page}
           setPage={navigate}
@@ -526,7 +601,7 @@ export function App() {
           toggleHistory={() => setHistoryOpen((v) => !v)}
           newChat={() => void newChat()}
           blocked={blockedCount(audit)}
-          approvals={approvals.length}
+          approvals={waiting.length}
           questions={goals.filter((g) => g.question).length}
           dark={theme.dark}
           toggleDark={theme.toggleDark}
@@ -536,9 +611,7 @@ export function App() {
           sessionId={sessionId}
           pickSession={pickSession}
           deleteSession={(id) => void removeSession(id)}
-          apps={apps}
-          appId={page === "apps" ? appId : ""}
-          openApp={openApp}
+          newChat={() => void newChat()}
         />
         <div className="stage">
           <Topbar title={topTitle} chat={isChat} onNavigate={navigate} onLogout={() => void logout()} onPalette={() => setPaletteOpen(true)} />
@@ -562,13 +635,28 @@ export function App() {
               recentSessions={recentSessions}
               onPickSession={pickSession}
               toolVisibility={toolPrefs.toolVisibility}
+              queued={queued}
+              onQueuedSent={() => setQueued(null)}
+            />
+          )}
+          {page === "home" && (
+            <Home
+              approvals={waiting}
+              onDecide={decideApproval}
+              refreshApprovals={refreshApprovals}
+              goals={goals}
+              apps={apps}
+              starting={starting}
+              onAsk={(text) => void startChat(text)}
+              onOpenChat={pickSession}
+              onOpenGoals={() => navigate("goals")}
+              onOpenApp={openApp}
             />
           )}
           {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
           {page === "brain" && <Brain />}
           {page === "network" && <Network audit={audit} setAudit={setAudit} />}
-          {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} />}
-          {page === "crons" && <Crons crons={crons} refresh={refreshCrons} onOpen={pickSession} approvals={approvals} refreshApprovals={refreshApprovals} />}
+          {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} crons={crons} refreshCrons={refreshCrons} />}
           {page === "activity" && <Activity socket={socket} sessions={state.sessions} onOpen={pickSession} />}
           {page === "settings" && (
             <Settings
@@ -592,7 +680,6 @@ export function App() {
           onPickSession={pickSession}
           onNewChat={() => void newChat()}
           onNavigate={navigate}
-          onToggleHistory={() => setHistoryOpen((v) => !v)}
           onToggleTheme={theme.toggleDark}
           onLogout={() => void logout()}
         />

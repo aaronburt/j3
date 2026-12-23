@@ -144,8 +144,8 @@ button {
 
 .dock-badge {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: 4px;
+  left: 26px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -158,6 +158,12 @@ button {
 
 .history-scrim {
   display: none;
+}
+
+@media (min-width: 761px) and (max-width: 1100px) {
+  .dock-badge {
+    left: calc(50% + 4px);
+  }
 }
 
 .composer-shell {
@@ -546,19 +552,6 @@ button {
     border: 0;
     background: oklch(0.15 0.03 var(--h) / 0.45);
     backdrop-filter: blur(3px);
-  }
-
-  .dock {
-    justify-content: flex-start;
-  }
-
-  .dock #histBtn {
-    order: 0;
-  }
-
-  .dock .home {
-    order: 1;
-    margin: 0;
   }
 }
 

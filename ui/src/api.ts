@@ -1,4 +1,4 @@
-export type Page = "chat" | "sessions" | "apps" | "brain" | "network" | "goals" | "crons" | "activity" | "settings";
+export type Page = "home" | "chat" | "sessions" | "apps" | "brain" | "network" | "goals" | "activity" | "settings";
 
 export type Session = { id: string; title: string; meta: string; snippet: string; parentId?: string };
 
@@ -61,6 +61,8 @@ export type CronJSON = {
   last_run_at: string | null;
   last_status: string;
   last_session_id: string;
+  /** A one-off, which runs the next time its schedule matches and no more. */
+  once?: boolean;
 };
 
 export type CronInput = {

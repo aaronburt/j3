@@ -1,4 +1,5 @@
 const paths = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
   history: "M3 6h18M3 12h18M3 18h18",
   brain: "M12 3a4 4 0 0 0-4 4v1a4 4 0 0 0 0 8v1a4 4 0 0 0 8 0v-1a4 4 0 0 0 0-8V7a4 4 0 0 0-4-4z",
