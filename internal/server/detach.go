@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aaronburt/j3/internal/agent"
+	"github.com/aaronburt/j3/internal/store"
 )
 
 // A chat turn keeps running when the connection that started it closes: a
@@ -65,11 +66,12 @@ func (s *Server) notifyDetachedReply(sessionID string, err error) {
 	if !s.live.detached(sessionID) || (s.Hub != nil && s.Hub.Listeners() > 0) {
 		return
 	}
-	title, body := "Jammy replied", "Your reply is ready."
+	title, body, kind := "Jammy replied", "Your reply is ready.", "reply"
 	if err != nil {
-		title, body = "Jammy hit a problem", "A reply did not finish."
+		title, body, kind = "Jammy hit a problem", "A reply did not finish.", "reply_failed"
 	}
 	s.notify(title, body, "id="+sessionID)
+	s.addNotice(store.Notice{Key: "chat:" + sessionID, Kind: kind, Title: s.chatTitle(sessionID), SessionID: sessionID})
 }
 
 func (s *Server) announceApproval(e agent.Event) {

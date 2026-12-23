@@ -11,6 +11,7 @@ import {
   listCrons,
   listGoals,
   listMessages,
+  listNotices,
   listSessions,
   logout as apiLogout,
   logoutAll as apiLogoutAll,
@@ -21,6 +22,7 @@ import {
   type ChatItem,
   type CronJSON,
   type GoalJSON,
+  type NoticeJSON,
   type Page,
   type Session,
   type SessionJSON,
@@ -34,23 +36,26 @@ import { Goals } from "./Goals";
 import { Home } from "./Home";
 import { Login } from "./Login";
 import { dropPendingApprovals } from "./messages";
-import { Network, blockedCount } from "./Network";
+import { Network } from "./Network";
+import { Notifications } from "./Notifications";
 import { Settings, type Flavour, type ToolVisibility } from "./Settings";
+import { SettingsFrame, settingsPages } from "./SettingsFrame";
 import { Dock, HistoryPanel, Topbar } from "./Shell";
+import { noticeCards } from "./notices";
 import { relativeTime } from "./time";
 import { cx } from "./ui";
 import { Socket } from "./ws";
 
 // These draw their own heading, so the bar above them holds only the menu.
-const headed: Page[] = ["home", "goals", "activity"];
+const headed: Page[] = ["home", "goals", ...settingsPages];
 
 const titles: Partial<Record<Page, string>> = {
   home: "Home",
   apps: "Apps",
-  brain: "Brain",
-  network: "Network and security",
+  brain: "Settings",
+  network: "Settings",
   goals: "Goals",
-  activity: "Activity",
+  activity: "Settings",
   settings: "Settings",
   sessions: "Sessions",
 };
@@ -140,6 +145,8 @@ export function App() {
   const [starting, setStarting] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalJSON[]>([]);
   const [ownApprovals, setOwnApprovals] = useState<ApprovalJSON[]>([]);
+  const [notices, setNotices] = useState<NoticeJSON[]>([]);
+  const [bellOpen, setBellOpen] = useState(false);
   const [goals, setGoals] = useState<GoalJSON[]>([]);
   const [sessionId, setSessionId] = useState("");
   // The chat list is beside every chat on a wide screen; this opens it on a narrow one.
@@ -177,6 +184,10 @@ export function App() {
 
   const refreshApprovals = useCallback(() => {
     listApprovals().then(setApprovals, () => {});
+  }, []);
+
+  const refreshNotices = useCallback(() => {
+    listNotices().then(setNotices, () => {});
   }, []);
 
   const refreshGoals = useCallback(() => {
@@ -223,6 +234,8 @@ export function App() {
       setAppId("");
       setApprovals([]);
       setOwnApprovals([]);
+      setNotices([]);
+      setBellOpen(false);
       setGoals([]);
       setSessionId("");
       setPage("home");
@@ -313,6 +326,8 @@ export function App() {
         refreshSessions();
       } else if (event.type === "approvals_changed") {
         refreshApprovals();
+      } else if (event.type === "notices_changed") {
+        refreshNotices();
       } else if (event.type === "egress_blocked") {
         refreshAudit();
       }
@@ -326,7 +341,7 @@ export function App() {
       cancel = true;
       off();
     };
-  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals, refreshGoals]);
+  }, [socket, refreshCrons, refreshSessions, refreshAudit, refreshApps, refreshApprovals, refreshNotices, refreshGoals]);
 
   // Requests from turns this tab started are not in the server's inbox while the
   // tab is connected, so Home and the sidebar collect them here.
@@ -366,8 +381,16 @@ export function App() {
 
   // Also covers requests made while this device was disconnected.
   useEffect(() => {
-    if (authed && connected) refreshApprovals();
-  }, [authed, connected, refreshApprovals]);
+    if (!authed || !connected) return;
+    refreshApprovals();
+    refreshNotices();
+  }, [authed, connected, refreshApprovals, refreshNotices]);
+
+  // An answered question leaves the bell with the goal's own copy of it.
+  const questions = goals.filter((g) => g.question).length;
+  useEffect(() => {
+    if (authed) refreshNotices();
+  }, [authed, questions, refreshNotices]);
 
   // The address names the chat only while one is on screen, so a reload comes back to the same place.
   useEffect(() => {
@@ -560,6 +583,11 @@ export function App() {
     setCrons([]);
     setApps([]);
     setAppId("");
+    setApprovals([]);
+    setOwnApprovals([]);
+    setNotices([]);
+    setBellOpen(false);
+    setGoals([]);
     setSessionId("");
     setPage("home");
     setQueued(null);
@@ -600,12 +628,25 @@ export function App() {
           historyOpen={historyOpen}
           toggleHistory={() => setHistoryOpen((v) => !v)}
           newChat={() => void newChat()}
-          blocked={blockedCount(audit)}
           approvals={waiting.length}
-          questions={goals.filter((g) => g.question).length}
-          dark={theme.dark}
-          toggleDark={theme.toggleDark}
+          questions={questions}
+          news={waiting.length + noticeCards(notices).length}
+          bellOpen={bellOpen}
+          toggleBell={() => setBellOpen((v) => !v)}
         />
+        {bellOpen && (
+          <Notifications
+            approvals={waiting}
+            onDecide={decideApproval}
+            refreshApprovals={refreshApprovals}
+            notices={notices}
+            refreshNotices={refreshNotices}
+            sessions={state.sessions}
+            onOpenChat={pickSession}
+            onNavigate={navigate}
+            onClose={() => setBellOpen(false)}
+          />
+        )}
         <HistoryPanel
           sessions={state.sessions}
           sessionId={sessionId}
@@ -651,24 +692,36 @@ export function App() {
               onOpenChat={pickSession}
               onOpenGoals={() => navigate("goals")}
               onOpenApp={openApp}
+              onOpenApps={() => navigate("apps")}
             />
           )}
           {page === "apps" && <Apps apps={apps} activeId={appId} onOpen={setAppId} refresh={refreshApps} />}
-          {page === "brain" && <Brain />}
-          {page === "network" && <Network audit={audit} setAudit={setAudit} />}
           {page === "goals" && <Goals goals={goals} refresh={refreshGoals} onOpen={pickSession} crons={crons} refreshCrons={refreshCrons} />}
-          {page === "activity" && <Activity socket={socket} sessions={state.sessions} onOpen={pickSession} />}
-          {page === "settings" && (
-            <Settings
-              flavour={theme.flavour}
-              setFlavour={theme.setFlavour}
-              dark={theme.dark}
-              toggleDark={theme.toggleDark}
-              toolVisibility={toolPrefs.toolVisibility}
-              setToolVisibility={toolPrefs.setToolVisibility}
-              logout={() => void logout()}
-              logoutEverywhere={() => void logout(true)}
-            />
+          {settingsPages.includes(page) && (
+            <SettingsFrame page={page} onNavigate={navigate}>
+              {page === "settings" && (
+                <Settings
+                  flavour={theme.flavour}
+                  setFlavour={theme.setFlavour}
+                  dark={theme.dark}
+                  toggleDark={theme.toggleDark}
+                  toolVisibility={toolPrefs.toolVisibility}
+                  setToolVisibility={toolPrefs.setToolVisibility}
+                  logout={() => void logout()}
+                  logoutEverywhere={() => void logout(true)}
+                />
+              )}
+              {page === "brain" && <Brain />}
+              {(page === "activity" || page === "network") && (
+                <Activity
+                  network={page === "network" ? <Network audit={audit} setAudit={setAudit} /> : null}
+                  onNetwork={(show) => navigate(show ? "network" : "activity")}
+                  socket={socket}
+                  sessions={state.sessions}
+                  onOpen={pickSession}
+                />
+              )}
+            </SettingsFrame>
           )}
         </div>
         {historyOpen && <button type="button" className="history-scrim" aria-label="Close history" onClick={() => setHistoryOpen(false)} />}

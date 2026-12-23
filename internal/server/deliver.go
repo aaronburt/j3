@@ -9,6 +9,7 @@ import (
 
 	"github.com/aaronburt/j3/internal/agent"
 	"github.com/aaronburt/j3/internal/cron"
+	"github.com/aaronburt/j3/internal/store"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 func (s *Server) DeliverScheduled(ctx context.Context, res cron.Result) {
 	if strings.HasPrefix(res.Status, "error: ") {
 		s.notify("Jammy job failed", res.Job.Name, "id="+res.SessionID)
+		s.addNotice(store.Notice{Key: "job:" + res.Job.ID, Kind: "job_failed", Title: res.Job.Name, SessionID: res.SessionID})
 		return
 	}
 	if res.Report == "" || s.Agent == nil {
@@ -47,4 +49,5 @@ func (s *Server) DeliverScheduled(ctx context.Context, res cron.Result) {
 		}
 	}
 	s.notify("Jammy has a report", res.Job.Name, "id="+target)
+	s.addNotice(store.Notice{Key: "job:" + res.Job.ID, Kind: "report", Title: res.Job.Name, SessionID: target})
 }

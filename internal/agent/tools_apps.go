@@ -39,7 +39,7 @@ func init() {
 			"for other colours use var(--jammy-surface), var(--jammy-fg), var(--jammy-muted), var(--jammy-line), var(--jammy-accent) and var(--jammy-accent-2). "+
 			"The page is a snapshot and cannot fetch anything. If what it shows goes out of date (weather, prices, scores), also call schedule_create with its app_id: "+
 			"that job reads the page, edits it and saves it under the same id. Show on such a page when it was last updated.", []string{"name", "path"},
-			schemas.KV("name", str("Short app name shown in the sidebar, up to 60 characters")),
+			schemas.KV("name", str("Short app name shown on Home, up to 60 characters")),
 			schemas.KV("path", str("Workspace path of the .html file")),
 			schemas.KV("id", str("Id of the app to update; omit for a new app (an app with the same name is updated)"))),
 		run: appSave,

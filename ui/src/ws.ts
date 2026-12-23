@@ -32,6 +32,7 @@ export type ServerEvent =
   | (EventFields & { type: "approval_required" })
   | (EventFields & { type: "approval_resolved" })
   | (EventFields & { type: "approvals_changed" })
+  | (EventFields & { type: "notices_changed" })
   | (EventFields & { type: "cron_completed" })
   | (EventFields & { type: "apps_changed" })
   | (EventFields & { type: "goal_checkin" })
@@ -67,6 +68,7 @@ const eventTypes = new Set<string>([
   "approval_required",
   "approval_resolved",
   "approvals_changed",
+  "notices_changed",
   "cron_completed",
   "apps_changed",
   "goal_checkin",
