@@ -71,7 +71,7 @@ func (p principal) allows(method, path string) bool {
 	case path == "/ws":
 		return true
 	case method == http.MethodPost:
-		return path == "/api/sessions" || path == "/api/uploads" || path == "/api/speech"
+		return path == "/api/sessions" || path == "/api/uploads" || path == "/api/speech" || path == "/api/transcribe"
 	case method == http.MethodPatch:
 		id, ok := strings.CutPrefix(path, "/api/sessions/")
 		return ok && !strings.Contains(id, "/")

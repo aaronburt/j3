@@ -3,9 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
@@ -18,6 +22,59 @@ type speechClient interface {
 type speechStreamClient interface {
 	SynthesizeSpeechStream(ctx context.Context, provider, model, voice, text string, onChunk func([]byte) error) (llm.SpeechResult, error)
 }
+
+type transcribeClient interface {
+	TranscribeAudio(ctx context.Context, provider, model, mode string, audio []byte, filename, mimeType, prompt string) (llm.Turn, error)
+}
+
+// transcribeAudio turns a short recording, sent as the request body, into text
+// for the message composer. Nothing is stored.
+func (s *Server) transcribeAudio(w http.ResponseWriter, r *http.Request) {
+	var tc transcribeClient
+	if s.Agent != nil {
+		tc, _ = s.Agent.LLM.(transcribeClient)
+	}
+	if tc == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "transcription is not available"})
+		return
+	}
+	rc := s.Config.Load()
+	provider, model, ok := config.ParseModelRef(rc.Media.AudioIn)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "audio input model is not configured in settings"})
+		return
+	}
+	mimeType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || llm.AudioFormatFromFile("", mimeType) == "" {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "send the recording as audio/wav, audio/mpeg, audio/mp4, audio/ogg, audio/webm or audio/flac"})
+		return
+	}
+	audio, err := io.ReadAll(http.MaxBytesReader(w, r.Body, llm.MaxMediaBytes))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "recording is too long"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(audio) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "recording is empty"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), transcribeTimeout)
+	defer cancel()
+	name := "dictation." + llm.AudioFormatFromFile("", mimeType)
+	turn, err := tc.TranscribeAudio(ctx, provider, model, rc.Media.EffectiveAudioInMode(), audio, name, mimeType, "")
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": strings.TrimSpace(turn.Text)})
+}
+
+const transcribeTimeout = 90 * time.Second
 
 type speechRequest struct {
 	Text  string `json:"text"`
