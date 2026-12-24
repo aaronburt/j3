@@ -33,6 +33,7 @@ It can search and read the web, use a browser, run commands and write files. It 
 
 Reply "work" when something specific is left that it could do now without the user, such as:
 - an open step it did not really try, gave up after one failed attempt, or calls blocked for a reason that is not real;
+- an open step that joins work it has finished, or could do now, to work that has to wait, such as "make a shortlist and track prices until April": tell it to cut the step in two with split_step in goal_progress and tick off the finished part;
 - "nothing to report" or "waiting" without having looked for anything in this check-in, unless every open step waits for a date still to come or for the user;
 - a step ticked off with proof that does not show it is finished, or a goal called done that is not;
 - an answer or recommendation that it could give with what it has found, but left out of its report;
@@ -42,7 +43,18 @@ Reply with ONLY a JSON object: {"decision":"work"|"stop","todo":"with work: exac
 
 // worked notes a tool call for the review.
 func (t *goalTurn) worked(tc llm.ToolCall, result string) {
-	if !t.unattended || tc.Name == "goal_progress" {
+	if !t.unattended {
+		return
+	}
+	if tc.Name == "goal_progress" {
+		// Cutting a step in two leaves parts to look at again. Any other record
+		// is not work.
+		var in struct {
+			SplitStep json.RawMessage `json:"split_step"`
+		}
+		if strings.HasPrefix(result, "recorded") && json.Unmarshal([]byte(tc.Arguments), &in) == nil && len(in.SplitStep) > 0 && string(in.SplitStep) != "null" {
+			t.busy = true
+		}
 		return
 	}
 	t.busy = true
