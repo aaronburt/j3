@@ -15,6 +15,7 @@ import dev.aaronburt.jammy.net.Provider
 import dev.aaronburt.jammy.net.SearchHit
 import dev.aaronburt.jammy.net.Session
 import dev.aaronburt.jammy.settings.SettingsModel
+import dev.aaronburt.jammy.update.UpdateModel
 
 enum class Phase { STARTING, SIGNED_OUT, READY }
 
@@ -81,6 +82,8 @@ data class AppState(
 interface Actions {
     /** The settings screens' own model. */
     val settings: SettingsModel? get() = null
+    /** The app's own updates. */
+    val updates: UpdateModel? get() = null
     /** With a [username], [secret] is its password; without one it is the access key. */
     fun signIn(address: String, secret: String, headers: String, username: String = "", code: String = "") {}
     fun pickCertificate() {}

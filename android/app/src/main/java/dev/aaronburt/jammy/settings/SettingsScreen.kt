@@ -22,10 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.aaronburt.jammy.update.UpdateModel
+import dev.aaronburt.jammy.update.UpdatesPage
 
 /** The list of settings pages. */
 @Composable
-fun SettingsList(model: SettingsModel) {
+fun SettingsList(model: SettingsModel, updates: UpdateModel? = null) {
     SectionTitle("Account")
     PageRow(model, Page.ACCOUNT, "Password, codes, API keys and devices")
     SectionTitle("Models")
@@ -45,6 +47,7 @@ fun SettingsList(model: SettingsModel) {
     PageRow(model, Page.APPEARANCE, "Flavour and dark mode")
     PageRow(model, Page.TIME_ZONE, "How times are read")
     PageRow(model, Page.STATUS, "Whether each container is up")
+    if (updates != null && updates.enabled) PageRow(model, Page.UPDATES, "New versions of this app")
 }
 
 @Composable
@@ -53,7 +56,7 @@ private fun PageRow(model: SettingsModel, page: Page, about: String) =
 
 /** The open settings page, full screen. */
 @Composable
-fun SettingsScreen(state: SettingsState, model: SettingsModel) {
+fun SettingsScreen(state: SettingsState, model: SettingsModel, updates: UpdateModel? = null) {
     val page = state.page ?: return
     key(page) {
         when (page) {
@@ -77,6 +80,7 @@ fun SettingsScreen(state: SettingsState, model: SettingsModel) {
                     Page.ACCOUNT -> AccountPage(state, model)
                     Page.APPEARANCE -> AppearancePage(state, model)
                     Page.STATUS -> StatusPage(state, model)
+                    Page.UPDATES -> updates?.let { UpdatesPage(it) }
                     else -> {}
                 }
             }

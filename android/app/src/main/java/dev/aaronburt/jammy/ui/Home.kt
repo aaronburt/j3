@@ -77,7 +77,7 @@ fun HomeScreen(state: AppState, actions: Actions) {
     if (settings != null) {
         val page by settings.state.collectAsStateWithLifecycle()
         if (state.tab == Tab.MORE && page.page != null) {
-            SettingsScreen(page, settings)
+            SettingsScreen(page, settings, actions.updates)
             return
         }
     }
@@ -271,7 +271,7 @@ fun Empty(text: String) {
 private fun More(state: AppState, actions: Actions, modifier: Modifier) {
     var leaving by remember { mutableStateOf(false) }
     Column(modifier.verticalScroll(rememberScrollState())) {
-        actions.settings?.let { SettingsList(it) }
+        actions.settings?.let { SettingsList(it, actions.updates) }
         SectionTitle("More")
         ListItem(
             headlineContent = { Text("Open the web app") },

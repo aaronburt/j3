@@ -77,6 +77,15 @@ approval to "ask" first.
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.
 
+## Updates
+
+A released app checks GitHub for a new release when it is opened, offers it on
+Home, and installs it (Settings, App updates). Android asks the first time, once
+you have allowed Jammy to install apps; on Android 12 or later, later updates
+should install without asking. Only releases that change `android/` are offered.
+The download is checked against the release's `SHA256SUMS`, and Android refuses
+one signed with a different key. Builds you make yourself do not check.
+
 ## Signing key
 
 Create it once. On Windows, install [Git](https://git-scm.com/download/win) and

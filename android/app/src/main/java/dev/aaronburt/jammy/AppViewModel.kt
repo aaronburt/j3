@@ -6,6 +6,9 @@ import android.provider.OpenableColumns
 import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.aaronburt.jammy.update.AndroidUpdates
+import dev.aaronburt.jammy.update.PreferenceUpdatePrefs
+import dev.aaronburt.jammy.update.UpdateModel
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.chat.Transcript
@@ -92,6 +95,13 @@ class AppViewModel @JvmOverloads constructor(
 
             override fun leftAccount() = signedOut(null)
         },
+    )
+    override val updates = UpdateModel(
+        viewModelScope,
+        AndroidUpdates(application),
+        PreferenceUpdatePrefs(application),
+        BuildConfig.VERSION_NAME,
+        BuildConfig.ANDROID_COMMIT,
     )
     private var socket: WebSocket? = null
     private var live: Job? = null
@@ -246,6 +256,7 @@ class AppViewModel @JvmOverloads constructor(
     /** The socket is only held while the app is on screen. */
     fun setVisible(on: Boolean) {
         visible = on
+        if (on) updates.onForeground()
         // A rotation reports visible again: keep the socket it already has.
         if (on && state.value.phase == Phase.READY && live?.isActive != true) startLive()
         if (!on) live?.cancel()

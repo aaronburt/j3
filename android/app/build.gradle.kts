@@ -6,6 +6,8 @@ plugins {
 
 // A release passes its run number and tag, so each one installs over the last.
 val buildNumber = providers.environmentVariable("JAMMY_VERSION_CODE").orNull?.toInt() ?: 2
+// The last change to android/, which tells the app whether a release differs from it.
+val androidCommit = providers.environmentVariable("JAMMY_ANDROID_COMMIT").orNull.orEmpty()
 val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 
 android {
@@ -20,6 +22,7 @@ android {
         targetSdk = 36
         versionCode = buildNumber
         versionName = providers.environmentVariable("JAMMY_VERSION_NAME").orNull?.removePrefix("v") ?: "dev"
+        buildConfigField("String", "ANDROID_COMMIT", "\"$androidCommit\"")
     }
 
     signingConfigs {
@@ -43,7 +46,10 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
