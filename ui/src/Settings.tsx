@@ -21,6 +21,7 @@ import { MCPCard } from "./MCPCard";
 import { NotificationsCard } from "./NotificationsCard";
 import { SecretsCard } from "./SecretsCard";
 import { TimeZoneCard } from "./TimeZoneCard";
+import { UpdatesCard } from "./UpdatesCard";
 import { Security } from "./Security";
 import { SSHCard } from "./SSHCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
@@ -496,6 +497,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           {error}
         </div>
       )}
+
+      <UpdatesCard />
 
       <Card className="min-w-0 basis-full">
         <div className="px-4 py-3.5 font-bold">Appearance</div>
