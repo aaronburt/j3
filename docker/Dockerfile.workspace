@@ -41,7 +41,7 @@ COPY --from=execd /out/jammy-execd /usr/local/bin/jammy-execd
 # file modes keep "workspace" from becoming it.
 RUN userdel -r ubuntu \
     && useradd --uid 1000 --user-group --create-home --home-dir /home/workspace --shell /bin/bash workspace \
-    && chown workspace:workspace /workspace
+    && install -d -o workspace -g workspace /workspace
 ENV JAMMY_AGENT_USER=workspace \
     CARGO_HOME=/home/workspace/.cargo \
     NPM_CONFIG_PREFIX=/home/workspace/.local \
