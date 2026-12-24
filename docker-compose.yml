@@ -1,6 +1,10 @@
 services:
   jammy-core:
     container_name: jammy-core
+    # Change this with the networks above, so Compose recreates the container:
+    # one it only reconnects loses its fixed address.
+    labels:
+      io.jammy.network: "2"
     image: ghcr.io/aaronburt/jammy-core:${JAMMY_VERSION:-latest}
     build:
       context: .
@@ -55,6 +59,8 @@ services:
 
   jammy-workspace:
     container_name: jammy-workspace
+    labels:
+      io.jammy.network: "2"
     image: ghcr.io/aaronburt/jammy-workspace:${JAMMY_VERSION:-latest}
     build:
       context: .
@@ -100,6 +106,8 @@ services:
 
   jammy-browser:
     container_name: jammy-browser
+    labels:
+      io.jammy.network: "2"
     image: chromedp/headless-shell:160.0.8195.45
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -129,6 +137,8 @@ services:
   jammy-ssh:
     profiles: [ssh]
     container_name: jammy-ssh
+    labels:
+      io.jammy.network: "2"
     image: ghcr.io/aaronburt/gossh-mcp:${JAMMY_SSH_VERSION:-1.4}
     read_only: true
     cap_drop: [ALL]
@@ -179,15 +189,24 @@ networks:
   jammy_internal:
     driver: bridge
     internal: true
+    # No host address on the bridge, so this network cannot reach services on
+    # the server itself. Needs Docker Engine 28 or newer.
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
     ipam:
       config:
         - subnet: 172.30.0.0/24
+          # Unnamed addresses never take .1, which core trusts as the server.
+          ip_range: 172.30.0.128/25
   jammy_browser:
     driver: bridge
     internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
     ipam:
       config:
         - subnet: 172.31.0.0/24
+          ip_range: 172.31.0.128/25
   jammy_search:
     driver: bridge
     ipam:
@@ -197,9 +216,12 @@ networks:
   jammy_ssh:
     driver: bridge
     internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
     ipam:
       config:
         - subnet: 172.33.0.0/24
+          ip_range: 172.33.0.128/25
   # outbound path for jammy-ssh to reach the hosts you trust
   jammy_ssh_out:
     driver: bridge
