@@ -66,8 +66,8 @@ sign in to the server. Turn it on once:
 2. Add `COMPOSE_PROFILES=update` to `.env` (`ssh,update` if SSH is on).
 3. `docker compose pull && docker compose up -d`
 
-`GET /api/update` then says whether there is a newer release, and `POST
-/api/update` installs it (see [docs/API.md](docs/API.md)). The updater stops
+**Settings > General > Updates** then shows when there is a newer release and
+has the button that installs it (the API is in [docs/API.md](docs/API.md)). The updater stops
 Jammy, copies its data, starts the new images and waits for them to answer. If
 they don't, it puts the old images and the copied data back. Jammy is away for
 a few seconds, or a couple of minutes if it has to go back. As with any update,

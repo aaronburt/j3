@@ -854,3 +854,32 @@ export async function deleteGoal(id: string): Promise<void> {
 export async function checkGoal(id: string): Promise<void> {
   await request<{ status: string }>("POST", `/api/goals/${encodeURIComponent(id)}/check`);
 }
+
+/** The updater's progress. phase is "idle" once result says how it ended. */
+export type UpdateStatusJSON = {
+  phase: "idle" | "preparing" | "pulling" | "backing_up" | "restarting" | "checking" | "rolling_back";
+  result?: "updated" | "up_to_date" | "refused" | "rolled_back" | "failed";
+  message?: string;
+  from?: string;
+  to?: string;
+  started_at?: number;
+  finished_at?: number;
+};
+
+export type UpdateJSON = {
+  current: string;
+  /** Whether the optional updater runs. The fields below are only sent then. */
+  enabled: boolean;
+  latest?: string;
+  newer?: boolean;
+  busy?: number;
+  status?: UpdateStatusJSON;
+};
+
+export async function getUpdate(refresh = false): Promise<UpdateJSON> {
+  return request<UpdateJSON>("GET", refresh ? "/api/update?refresh=1" : "/api/update");
+}
+
+export async function postUpdate(force: boolean): Promise<UpdateStatusJSON> {
+  return request<UpdateStatusJSON>("POST", "/api/update", { force });
+}
