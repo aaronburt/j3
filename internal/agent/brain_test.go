@@ -242,7 +242,7 @@ func TestSystemPromptOrder(t *testing.T) {
 		"## Workspace context",
 		"<workspace_context>\nCONTEXT-MARKER\n</workspace_context>",
 		"## Skills",
-		"When a request matches a skill, read it with skill_load before starting and follow it.",
+		"Before you use any other tool on a request, check this list. If a skill fits, even one that looks easy, call skill_load for it first, then follow it.",
 		"- demo: Demo skill",
 		"SUMMARY-MARKER",
 		"Current time (UTC): ",

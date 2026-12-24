@@ -87,12 +87,12 @@ func isShippedSkill(file string, data []byte) bool {
 
 // maxDescribedSkills is how many skills the prompt can describe before the
 // default ones are listed by name only, which keeps every prompt short.
-const maxDescribedSkills = 50
+const maxDescribedSkills = 150
 
 // skillIndex is the prompt's list of skills.
 func skillIndex(skills []Skill) string {
 	var b strings.Builder
-	b.WriteString("## Skills\nWhen a request matches a skill, read it with skill_load before starting and follow it.")
+	b.WriteString("## Skills\nBefore you use any other tool on a request, check this list. If a skill fits, even one that looks easy, call skill_load for it first, then follow it.")
 	var names []string
 	for _, s := range skills {
 		if s.Shipped && len(skills) > maxDescribedSkills {

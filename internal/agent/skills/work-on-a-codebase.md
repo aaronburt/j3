@@ -1,6 +1,6 @@
 ---
 name: work-on-a-codebase
-description: Use when asked to add a feature or fix a bug in a project in the workspace.
+description: Use first for any change to code in a project or folder, however small: a new flag or feature, a bug, a failing test.
 ---
 # Changing code
 1. Read the project's README and any contributor notes, and find how to test it.
