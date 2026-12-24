@@ -56,6 +56,25 @@ jobs:
             -alias e2e -keyalg RSA -keysize 2048 -validity 1 -dname CN=e2e
           ./gradlew assembleRelease
 
+      # Three more, one version apart, that look for releases on this runner.
+      - name: Build releases for the update test
+        working-directory: j3/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/e2e.jks
+          ANDROID_KEYSTORE_PASSWORD: e2e-only
+          ANDROID_KEYSTORE_ALIAS: e2e
+          ANDROID_KEY_PASSWORD: e2e-only
+          JAMMY_UPDATE_URL: http://10.0.2.2:8099/latest.json
+          JAMMY_UPDATE_ASSETS: http://10.0.2.2:8099/
+        run: |
+          mkdir -p "$RUNNER_TEMP/updates"
+          # Keep the APK the main test installs.
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/app-release.apk"
+          for n in 0 1 2; do
+            JAMMY_VERSION_CODE=$((n + 1)) JAMMY_VERSION_NAME=v1.$n JAMMY_ANDROID_COMMIT=commit$n ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/updates/jammy-v1.$n.apk"
+          done
+
       - uses: docker/setup-buildx-action@v4
 
       # The server images only change when the Go code, the UI, the assets or
@@ -178,9 +197,12 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash j3/android/e2e/run.sh
+          script: |
+            bash j3/android/e2e/update.sh
+            bash j3/android/e2e/run.sh
         env:
-          APK: ${{ github.workspace }}/j3/android/app/build/outputs/apk/release/app-release.apk
+          APK: ${{ runner.temp }}/app-release.apk
+          UPDATES: ${{ runner.temp }}/updates
           OUT: ${{ github.workspace }}/android-e2e-out
 
       - name: Upload screenshots

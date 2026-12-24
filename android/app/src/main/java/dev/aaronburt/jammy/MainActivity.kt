@@ -16,6 +16,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.aaronburt.jammy.net.Attachment
 import dev.aaronburt.jammy.settings.LocalToolCalls
@@ -25,6 +28,9 @@ import dev.aaronburt.jammy.ui.FingerprintLock
 import dev.aaronburt.jammy.ui.JammyTheme
 import dev.aaronburt.jammy.ui.LocalFingerprintLock
 import dev.aaronburt.jammy.ui.LockScreen
+import dev.aaronburt.jammy.update.InstallEvent
+import dev.aaronburt.jammy.update.installEvents
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: AppViewModel by viewModels()
@@ -64,6 +70,23 @@ class MainActivity : ComponentActivity() {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, model.state.value.address.toUri()))
                 } catch (_: ActivityNotFoundException) {
+                }
+            }
+        }
+        // Android's install prompt can only be opened while the app is on screen.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                installEvents.collect { event ->
+                    if (event == null) return@collect
+                    installEvents.value = null
+                    when (event) {
+                        is InstallEvent.Confirm -> try {
+                            startActivity(event.prompt)
+                        } catch (_: ActivityNotFoundException) {
+                            model.updates.installFailed("this phone has no installer")
+                        }
+                        is InstallEvent.Failed -> model.updates.installFailed(event.reason)
+                    }
                 }
             }
         }

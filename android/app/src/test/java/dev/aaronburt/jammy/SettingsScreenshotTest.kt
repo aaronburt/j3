@@ -1,5 +1,10 @@
 package dev.aaronburt.jammy
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Surface
+import dev.aaronburt.jammy.update.*
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -60,6 +65,36 @@ class SettingsScreenshotTest {
         compose.onNodeWithText(expect).assertExists()
         compose.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
+
+    private fun updates(state: UpdatePhase, name: String, expect: String) {
+        val release = Release("1.46", 14_600_000, "", "", listOf(Change("c", "Update the app from Settings")))
+        val platform = object : UpdatePlatform {
+            override fun canInstall() = true
+            override suspend fun latest() = release
+            override suspend fun download(release: Release, progress: (Long) -> Unit) = File("")
+            override suspend fun install(apk: File) {}
+        }
+        val prefs = object : UpdatePrefs {
+            override var auto = true
+            override var dismissed = ""
+        }
+        val model = UpdateModel(CoroutineScope(Dispatchers.Unconfined), platform, prefs, "1.44", "b")
+        model.check()
+        val shown = UpdateState(true, "1.44", state, release, 8_700_000, listOf("Update the app from Settings"))
+        compose.setContent {
+            JammyTheme(false, Flavour.STRAWBERRY) {
+                Surface { Column { if (state == UpdatePhase.AVAILABLE) UpdateOffer(shown, {}, {}); UpdatesContent(shown, model) {} } }
+            }
+        }
+        compose.onNodeWithText(expect).assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    }
+
+    @Test
+    fun updateReady() = updates(UpdatePhase.AVAILABLE, "update-ready", "Version 1.46 is ready")
+
+    @Test
+    fun updateDownloading() = updates(UpdatePhase.DOWNLOADING, "update-downloading", "Downloading 1.46")
 
     @Test
     fun models() = capture("settings-models", SettingsState(page = Page.MODELS, settings = settings), expect = "Default model")
