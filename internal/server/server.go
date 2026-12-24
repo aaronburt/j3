@@ -134,6 +134,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)
 	mux.HandleFunc("DELETE /api/egress/allowlist/{domain}", s.deleteEgressAllowlist)
 	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
+	mux.HandleFunc("GET /api/botblocks", s.listBotBlocks)
+	mux.HandleFunc("DELETE /api/botblocks/{host}", s.deleteBotBlock)
 	mux.HandleFunc("GET /api/activity", s.activity)
 	mux.HandleFunc("GET /api/soul", s.getSoul)
 	mux.HandleFunc("PUT /api/soul", s.putSoul)

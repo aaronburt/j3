@@ -95,6 +95,8 @@ type Browser struct {
 	CDPURL      string
 	IdleTimeout time.Duration
 	MaxTabs     int
+	// Blocks, when set, keeps the sites that turned Jammy away as a bot.
+	Blocks BlockList
 	// allowLocal lets tests serve pages from loopback.
 	allowLocal bool
 
@@ -398,9 +400,20 @@ func (b *Browser) checkURL(raw string) error {
 	return nil
 }
 
+func (b *Browser) checkListed(ctx context.Context, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	return checkListed(ctx, b.Blocks, u.Hostname())
+}
+
 // Open loads rawURL in the session's page.
 func (b *Browser) Open(ctx context.Context, id, rawURL string) (Snapshot, error) {
 	if err := b.checkURL(rawURL); err != nil {
+		return Snapshot{}, err
+	}
+	if err := b.checkListed(ctx, rawURL); err != nil {
 		return Snapshot{}, err
 	}
 	var snap Snapshot
@@ -453,6 +466,9 @@ func (b *Browser) Click(ctx context.Context, id string, ref int) (Snapshot, erro
 			// Go to the address that was shown rather than running whatever
 			// the page attached to the link.
 			if err := b.checkURL(el.Href); err != nil {
+				return err
+			}
+			if err := b.checkListed(opCtx, el.Href); err != nil {
 				return err
 			}
 			if err := t.navigate(opCtx, el.Href); err != nil {
@@ -736,7 +752,7 @@ func (b *Browser) readPage(ctx context.Context, t *tab) (Snapshot, error) {
 	t.evMu.Unlock()
 	if isChallenge(status, title, marker) {
 		u, _ := url.Parse(pageURL)
-		return Snapshot{}, fmt.Errorf("%w: %s", ErrBlocked, u.Hostname())
+		return Snapshot{}, denied(ctx, b.Blocks, u.Hostname())
 	}
 	text, err := t.eval(ctx, `String(document.body ? document.body.innerText : "").slice(0, 65536)`)
 	if err != nil {

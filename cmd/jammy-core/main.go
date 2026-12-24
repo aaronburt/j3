@@ -308,8 +308,8 @@ func main() {
 		ag.Search = &web.Searcher{BaseURL: cfgEnv.SearxngURL, HTTP: &http.Client{Timeout: 12 * time.Second}}
 	}
 	if cfgEnv.BrowserCDP != "" {
-		ag.Fetch = &web.Fetcher{CDPURL: cfgEnv.BrowserCDP}
-		pages := &web.Browser{CDPURL: cfgEnv.BrowserCDP}
+		ag.Fetch = &web.Fetcher{CDPURL: cfgEnv.BrowserCDP, Blocks: db}
+		pages := &web.Browser{CDPURL: cfgEnv.BrowserCDP, Blocks: db}
 		defer pages.Shutdown()
 		ag.Browser = pages
 	}
