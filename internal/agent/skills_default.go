@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,31 +77,4 @@ func (b *Brain) SeedSkills() error {
 func hashSkill(data []byte) string {
 	sum := sha256.Sum256([]byte(normalizeNewlines(string(data))))
 	return hex.EncodeToString(sum[:])
-}
-
-func isShippedSkill(file string, data []byte) bool {
-	want, err := defaultSkills.ReadFile("skills/" + file)
-	return err == nil && hashSkill(want) == hashSkill(data)
-}
-
-// maxDescribedSkills is how many skills the prompt can describe before the
-// default ones are listed by name only, which keeps every prompt short.
-const maxDescribedSkills = 150
-
-// skillIndex is the prompt's list of skills.
-func skillIndex(skills []Skill) string {
-	var b strings.Builder
-	b.WriteString("## Skills\nBefore you use any other tool on a request, check this list. If a skill fits, even one that looks easy, call skill_load for it first, then follow it.")
-	var names []string
-	for _, s := range skills {
-		if s.Shipped && len(skills) > maxDescribedSkills {
-			names = append(names, s.Name)
-			continue
-		}
-		fmt.Fprintf(&b, "\n- %s: %s", s.Name, s.Description)
-	}
-	if len(names) > 0 {
-		b.WriteString("\nMore skills, by name: " + strings.Join(names, ", "))
-	}
-	return b.String()
 }

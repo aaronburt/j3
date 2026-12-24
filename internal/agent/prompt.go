@@ -25,7 +25,7 @@ const (
 
 var workspaceContextClose = regexp.MustCompile(`(?i)</\s*workspace_context\b[^>]*>`)
 
-func (a *Agent) system(ctx context.Context, sess store.Session) string {
+func (a *Agent) system(ctx context.Context, sess store.Session, picked ...skillPick) string {
 	var parts []string
 	soul := systemPrompt
 	if a.Brain != nil {
@@ -76,7 +76,7 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	if a.Brain != nil {
 		skills, err := a.Brain.Skills()
 		if err == nil && len(skills) > 0 {
-			parts = append(parts, skillIndex(skills))
+			parts = append(parts, skillSection(skills, picked))
 		}
 	}
 
