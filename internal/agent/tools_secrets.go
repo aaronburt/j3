@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/proxy"
+	"github.com/aaronburt/j3/internal/web"
 )
 
 const (
@@ -160,6 +162,21 @@ func httpRequest(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (
 		return "", errors.New("url must be an absolute https URL with a literal host")
 	}
 	host := strings.ToLower(u.Hostname())
+	// A request signed with the user's own key is not passing for a visitor,
+	// so the bot block list does not apply to it.
+	signed := false
+	for _, v := range in.Headers {
+		signed = signed || strings.Contains(v, "{{secret:")
+	}
+	if !signed && a.Store != nil {
+		listed, err := a.Store.IsBotBlocked(ctx, host)
+		if err != nil {
+			return "", fmt.Errorf("read the bot block list: %w", err)
+		}
+		if listed {
+			return web.ListedError(host).Error(), nil
+		}
+	}
 	secs := a.secrets()
 	full, err := substitute(secs, host, in.URL)
 	if err != nil {
@@ -200,6 +217,14 @@ func httpRequest(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (
 		return "", errors.New(redactSecrets(secs, err.Error()))
 	}
 	text := string(data)
+	if !signed && web.BotDenial(resp.StatusCode, text) {
+		if a.Store != nil {
+			if err := a.Store.AddBotBlock(context.WithoutCancel(ctx), host); err != nil {
+				log.Printf("bot block list: add %s: %v", host, err)
+			}
+		}
+		return fmt.Sprintf("%v: %s", web.ErrBlocked, host), nil
+	}
 	if loc := resp.Header.Get("Location"); loc != "" {
 		text = "Location: " + loc + "\n" + text
 	}

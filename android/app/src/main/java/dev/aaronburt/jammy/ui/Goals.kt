@@ -73,25 +73,48 @@ private fun GoalCard(goal: Goal, actions: Actions) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(goal.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
-            val state = when (goal.status) {
-                "paused" -> "Paused"
-                "done" -> "Done"
-                else -> if (goal.schedule.isEmpty()) "" else "Checks in: " + describeSchedule(goal.schedule)
-            }
-            if (state.isNotEmpty()) Text(state, style = MaterialTheme.typography.labelMedium, color = muted)
+            Text(
+                goalHeadline(goal),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (goal.question.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            GoalDates(goal)
             // The middle of the card scrolls, so long text never makes it taller.
             Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (goal.objective.isNotEmpty()) {
+                if (goal.answer.isNotEmpty()) {
+                    Text(if (goal.status == "done") "Answer" else "Answer so far", style = MaterialTheme.typography.labelMedium, color = muted)
+                    Text(goal.answer, style = MaterialTheme.typography.titleSmall)
+                    if (goal.answerDetail.isNotEmpty()) Text(goal.answerDetail, style = MaterialTheme.typography.bodyMedium)
+                } else if (goal.objective.isNotEmpty()) {
                     Text(goal.objective, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Progress(goal)
                 for (step in goal.plan) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(18.dp), Alignment.Center) {
-                            if (step.done) Icon(JammyIcons.Done, "Done", Modifier.size(16.dp), tint = jammy.ok)
-                            else Text("○", color = muted)
+                            when {
+                                step.done -> Icon(JammyIcons.Done, "Done", Modifier.size(16.dp), tint = jammy.ok)
+                                step.waitingOn == "user" -> Icon(JammyIcons.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                step.waitingOn == "date" -> Icon(JammyIcons.Clock, null, Modifier.size(16.dp), tint = muted)
+                                else -> Text("○", color = muted)
+                            }
                         }
-                        Text(step.text, style = MaterialTheme.typography.bodyMedium, color = if (step.done) muted else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Column {
+                            Text(step.text, style = MaterialTheme.typography.bodyMedium, color = if (step.done) muted else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val why = when {
+                                step.done -> step.proof
+                                step.blocked.isEmpty() -> ""
+                                step.waitingOn == "user" -> "Waiting for you: ${step.blocked}"
+                                step.waitingOn == "date" -> "Waiting for a date: ${step.blocked}"
+                                else -> "Waiting: ${step.blocked}"
+                            }
+                            if (why.isNotEmpty()) {
+                                val urgent = !step.done && step.waitingOn == "user"
+                                Text(why, style = MaterialTheme.typography.bodySmall, color = if (urgent) MaterialTheme.colorScheme.primary else muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }

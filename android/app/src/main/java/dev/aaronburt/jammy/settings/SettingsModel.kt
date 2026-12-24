@@ -41,6 +41,7 @@ enum class Page(val title: String) {
     ACCOUNT("Account and security"),
     APPEARANCE("Appearance"),
     STATUS("Server status"),
+    UPDATES("App updates"),
     ;
 
     val parent: Page? get() = if (this == SOUL || this == HEARTBEAT || this == MEMORY || this == SKILL) BRAIN else null
@@ -222,7 +223,8 @@ class SettingsModel(
                     set { it.copy(memory = memory) }
                 }
             }
-            Page.SKILL -> {}
+            // UPDATES has its own model.
+            Page.SKILL, Page.UPDATES -> {}
             Page.NETWORK -> read { loadNetwork(it) }
             Page.MCP -> read { current ->
                 val servers = current.mcpServers()

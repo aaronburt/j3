@@ -110,3 +110,36 @@ func TestLiveFetchBlockedByCaptchaFrame(t *testing.T) {
 		t.Fatalf("err = %v, want ErrBlocked", err)
 	}
 }
+
+type memoryList map[string]bool
+
+func (m memoryList) IsBotBlocked(_ context.Context, host string) (bool, error) { return m[host], nil }
+func (m memoryList) AddBotBlock(_ context.Context, host string) error {
+	m[host] = true
+	return nil
+}
+
+func TestLiveFetchListsBotWallAndStaysAway(t *testing.T) {
+	visits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/wall" {
+			visits++
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`<html><head><title>Denied</title></head><body>Please verify you are a human.</body></html>`))
+	}))
+	defer srv.Close()
+
+	f := liveFetcher(t)
+	list := memoryList{}
+	f.Blocks = list
+	for range 2 {
+		if _, err := f.Fetch(context.Background(), srv.URL+"/wall"); !errors.Is(err, ErrBlocked) {
+			t.Fatalf("err = %v, want ErrBlocked", err)
+		}
+	}
+	if visits != 1 || !list["127.0.0.1"] {
+		t.Fatalf("visits = %d, list = %v", visits, list)
+	}
+}

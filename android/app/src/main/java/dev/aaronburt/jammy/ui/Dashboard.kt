@@ -59,6 +59,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.aaronburt.jammy.settings.Page
+import dev.aaronburt.jammy.update.UpdateOffer
 import dev.aaronburt.jammy.Actions
 import dev.aaronburt.jammy.AppState
 import dev.aaronburt.jammy.R
@@ -89,12 +92,27 @@ private fun greeting(hour: Int) = when {
 fun Dashboard(state: AppState, actions: Actions, modifier: Modifier) {
     var reviewing by rememberSaveable { mutableStateOf<String?>(null) }
     LightStatusIcons()
+    val updates = actions.updates
+    val update = updates?.state?.collectAsStateWithLifecycle()?.value
     // A goal with a question comes first, however many others there are.
     val goals = state.goals.filter { it.status == "active" }.sortedBy { it.question.isEmpty() }.take(3)
     LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "header") { Header(state, actions) }
         items(state.approvals, key = { "approval-${it.id}" }) { approval ->
             NeedsYou(approval) { reviewing = approval.id }
+        }
+        if (updates != null && update != null && update.offerOnHome) {
+            item(key = "update") {
+                UpdateOffer(
+                    update,
+                    onUpdate = {
+                        actions.selectTab(Tab.MORE)
+                        actions.settings?.open(Page.UPDATES)
+                        updates.update()
+                    },
+                    onLater = updates::later,
+                )
+            }
         }
         if (goals.isNotEmpty()) {
             item(key = "goals") {

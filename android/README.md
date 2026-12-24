@@ -72,10 +72,21 @@ approval to "ask" first.
 - `android-e2e.yml` starts the Jammy stack, installs a minified release build in
   an Android 15 emulator and walks through sign-in, the tabs, a new chat,
   settings pages and forms, creating a username and password, a pinned page that probes the sandbox, and a restart
-  (`e2e/run.sh`). Screenshots are in the run's `android-e2e` artifact.
+  (`e2e/run.sh`). Before that, `e2e/update.sh` updates the app
+  twice from releases served on the runner: once allowing installs, then
+  expecting no prompt. Screenshots are in the run's `android-e2e` artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.
+
+## Updates
+
+A released app checks GitHub for a new release when it is opened, offers it on
+Home, and installs it (Settings, App updates). You allow Jammy to install apps
+once. On Android 12 or later an app updating itself should then need no prompt;
+where Android does ask, the app shows its prompt. Only releases that change `android/` are offered.
+The download is checked against the release's `SHA256SUMS`, and Android refuses
+one signed with a different key. Builds you make yourself do not check.
 
 ## Signing key
 

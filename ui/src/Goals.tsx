@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ApiError, checkGoal, createGoal, deleteGoal, updateGoal, type CardAnswer, type GoalJSON, type GoalStatus, type GoalStep } from "./api";
 import { ReplyCard } from "./ReplyCard";
 import { buildSchedule, defaultSchedule, parseSchedule, WEEKDAYS, type Frequency, type ScheduleForm } from "./goalSchedule";
-import { goalWhen, groupCheckins, type Checkin } from "./goalCheckins";
+import { goalDeadline, goalHeadline, goalNextCheck, groupCheckins, type Checkin, type GoalDate } from "./goalCheckins";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
 import { clockTime } from "./time";
@@ -26,6 +26,7 @@ export function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved
   const [instructions, setInstructions] = useState(goal?.instructions ?? "");
   const [plan, setPlan] = useState(goal?.plan.map((s) => s.text).join("\n") ?? "");
   const [schedule, setSchedule] = useState<ScheduleForm>(goal ? parseSchedule(goal.schedule) : defaultSchedule);
+  const [deadline, setDeadline] = useState(goal?.deadline ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const set = (patch: Partial<ScheduleForm>) => setSchedule((s) => ({ ...s, ...patch }));
@@ -35,7 +36,7 @@ export function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved
     if (saving) return;
     setSaving(true);
     setError("");
-    const body = { title, objective, instructions, plan: toPlan(plan, goal?.plan ?? []), schedule: buildSchedule(schedule) };
+    const body = { title, objective, instructions, plan: toPlan(plan, goal?.plan ?? []), schedule: buildSchedule(schedule), deadline };
     try {
       let id = goal?.id ?? "";
       if (goal) {
@@ -82,6 +83,16 @@ export function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved
         Plan, one step per line{goal ? "" : " (leave empty and Jammy drafts one)"}
         <textarea rows={goal ? Math.max(3, goal.plan.length) : 2} value={plan} onChange={(e) => setPlan(e.target.value)} className={cx(inputClass, "resize-y")} />
       </label>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className={field}>
+          Deadline
+          <input type="date" value={deadline === "none" ? "" : deadline} disabled={deadline === "none"} onChange={(e) => setDeadline(e.target.value)} className={inputClass} />
+        </label>
+        <label className="flex min-h-10 items-center gap-2 text-sm">
+          <input type="checkbox" checked={deadline === "none"} onChange={(e) => setDeadline(e.target.checked ? "none" : "")} />
+          No deadline
+        </label>
+      </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className={field}>
           Check in
@@ -153,6 +164,18 @@ type ViewProps = {
   onDeleted: () => void;
 };
 
+const waitingLabel = { user: "Waiting for you:", date: "Waiting for a date:", other: "Waiting:" };
+
+const DateCell = ({ label, date }: { label: string; date: GoalDate }) => (
+  <div>
+    <dt>{label}</dt>
+    <dd>
+      <b>{date.value}</b>
+      {date.note && <span className={cx(date.warn && "detail-warn")}>{date.note}</span>}
+    </dd>
+  </div>
+);
+
 /** One goal in the main window: what it is for, its steps and what each check-in came to. */
 export function GoalView({ goal, onAnswer, refresh, onEdit, onDeleted }: ViewProps) {
   const [error, setError] = useState("");
@@ -160,6 +183,7 @@ export function GoalView({ goal, onAnswer, refresh, onEdit, onDeleted }: ViewPro
   const failed = !running && goal.last_check_status !== "" && goal.last_check_status !== "ok";
   const checkins = groupCheckins(goal.notes);
   const done = goal.plan.filter((s) => s.done).length;
+  const headline = goalHeadline(goal);
 
   const act = (action: Promise<unknown>, after: () => void = refresh) => {
     setError("");
@@ -184,7 +208,7 @@ export function GoalView({ goal, onAnswer, refresh, onEdit, onDeleted }: ViewPro
       <header className="detail-head">
         <div>
           <h2>{goal.title}</h2>
-          <div className="detail-when">{goalWhen(goal)}</div>
+          <div className={cx("goal-now", headline.urgent && "urgent")}>{headline.text}</div>
           {failed && <div className="detail-warn">Last check-in: {goal.last_check_status}</div>}
         </div>
         {goal.status === "active" ? (
@@ -203,13 +227,25 @@ export function GoalView({ goal, onAnswer, refresh, onEdit, onDeleted }: ViewPro
           {error}
         </div>
       )}
-      <p className="detail-text">{goal.objective}</p>
+      <dl className="goal-dates">
+        <DateCell label="Deadline" date={goalDeadline(goal)} />
+        <DateCell label="Next check" date={goalNextCheck(goal)} />
+      </dl>
+      {!goal.answer && <p className="detail-text">{goal.objective}</p>}
       {goal.card && <ReplyCard key={goal.card.id} card={goal.card} onAnswer={onAnswer} goal />}
       {goal.question && !goal.card && (
         <div className="goal-ask">
           <b>Jammy needs your answer</b>
           <div>{goal.question}</div>
         </div>
+      )}
+      {goal.answer && (
+        <section className="goal-answer">
+          <h3>{goal.status === "done" ? "Answer" : "Answer so far"}</h3>
+          <b>{goal.answer}</b>
+          {goal.answer_detail && <p>{goal.answer_detail}</p>}
+          {goal.answered_at && <small>Updated {clockTime(goal.answered_at)}</small>}
+        </section>
       )}
       <div className="goal-columns">
         <section>
@@ -226,10 +262,18 @@ export function GoalView({ goal, onAnswer, refresh, onEdit, onDeleted }: ViewPro
           <ul className="goal-steps">
             {goal.plan.map((s, i) => (
               <li key={`${i}-${s.text}`} className={cx(s.done && "done")}>
-                <span className="goal-mark">{s.done ? <Icon name="check" size={16} /> : <i />}</span>
+                <span className={cx("goal-mark", !s.done && s.waiting_on)}>
+                  {s.done ? <Icon name="check" size={16} /> : s.waiting_on === "user" ? <Icon name="user" size={16} /> : s.waiting_on === "date" ? <Icon name="clock" size={16} /> : <i />}
+                </span>
                 <span>
                   {s.text}
                   {s.done && <span className="sr-only"> (done)</span>}
+                  {s.done && s.proof && <small>{s.proof}</small>}
+                  {!s.done && s.blocked && (
+                    <small className={cx(s.waiting_on === "user" && "urgent")}>
+                      <b>{waitingLabel[s.waiting_on ?? "other"]}</b> {s.blocked}
+                    </small>
+                  )}
                 </span>
               </li>
             ))}

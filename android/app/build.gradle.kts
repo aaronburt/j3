@@ -6,6 +6,13 @@ plugins {
 
 // A release passes its run number and tag, so each one installs over the last.
 val buildNumber = providers.environmentVariable("JAMMY_VERSION_CODE").orNull?.toInt() ?: 2
+// The last change to android/, which tells the app whether a release differs from it.
+val androidCommit = providers.environmentVariable("JAMMY_ANDROID_COMMIT").orNull.orEmpty()
+// Where the app looks for releases. Only the emulator test changes these.
+val releasesUrl = providers.environmentVariable("JAMMY_UPDATE_URL").orNull
+    ?: "https://api.github.com/repos/aaronburt/j3/releases/latest"
+val assetsUrl = providers.environmentVariable("JAMMY_UPDATE_ASSETS").orNull
+    ?: "https://github.com/aaronburt/j3/releases/download/"
 val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 
 android {
@@ -20,6 +27,9 @@ android {
         targetSdk = 36
         versionCode = buildNumber
         versionName = providers.environmentVariable("JAMMY_VERSION_NAME").orNull?.removePrefix("v") ?: "dev"
+        buildConfigField("String", "ANDROID_COMMIT", "\"$androidCommit\"")
+        buildConfigField("String", "UPDATE_URL", "\"$releasesUrl\"")
+        buildConfigField("String", "UPDATE_ASSETS", "\"$assetsUrl\"")
     }
 
     signingConfigs {
@@ -43,7 +53,10 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

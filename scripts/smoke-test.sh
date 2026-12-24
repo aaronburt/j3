@@ -94,6 +94,30 @@ else
 	pass "workspace cannot reach jammy-search"
 fi
 
+echo "== no route from the sandbox networks to the server"
+# Without isolated gateway mode the server has an address on each of these
+# bridges, and a container reaches anything listening on it there.
+for net in jammy_internal jammy_browser jammy_ssh; do
+	id=$(docker network ls -q --filter "label=com.docker.compose.network=$net" | head -n1)
+	# jammy_ssh only exists with the ssh profile.
+	[ -z "$id" ] && [ "$net" = jammy_ssh ] && continue
+	expect "$net gateway is isolated" isolated \
+		"$(docker network inspect "$id" --format '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}')"
+done
+if command -v python3 >/dev/null; then
+	python3 -m http.server 18099 --bind 0.0.0.0 --directory "$(mktemp -d)" >/dev/null 2>&1 &
+	listener=$!
+	sleep 1
+	if ws_noproxy curl -sS --max-time 5 -o /dev/null http://172.30.0.1:18099/ 2>/dev/null; then
+		fail "workspace cannot reach a service on the server" "172.30.0.1:18099 answered"
+	else
+		pass "workspace cannot reach a service on the server"
+	fi
+	kill "$listener" 2>/dev/null
+else
+	echo "skip  workspace cannot reach a service on the server (no python3)"
+fi
+
 echo "== exec cleanup"
 ws curl -sS --max-time 15 --unix-socket /run/jammy/execd.sock -H 'Content-Type: application/json' \
 	-d '{"command":"sleep 300 & setsid sleep 301 & (setsid sleep 302 &) ; sleep 300","timeout_sec":2}' \

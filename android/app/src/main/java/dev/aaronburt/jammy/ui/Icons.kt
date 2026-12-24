@@ -18,6 +18,8 @@ object JammyIcons {
     val Send = stroke("Send", "M12 19V6M6 11l6-6 6 6")
     val Done = stroke("Done", "M5 12.5l4.5 4.5L19 7.5")
     val Failed = stroke("Failed", "M6 6l12 12M18 6L6 18")
+    val Clock = stroke("Clock", circle(8.5f), "M12 7.5V12l3 2")
+    val Person = stroke("Person", "M12 11.5a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7z", "M5 20c.8-3.8 3.5-5.5 7-5.5s6.2 1.7 7 5.5")
     val Open = stroke("Open", "M9 6l6 6-6 6")
 
     private fun circle(r: Float) = "M${12 - r} 12a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z"
