@@ -425,7 +425,7 @@ func webScreenshot(ctx context.Context, a *Agent, raw json.RawMessage, _ string)
 	shot, err := sc.Screenshot(ctx, u.String())
 	if err != nil {
 		if errors.Is(err, web.ErrBlocked) {
-			return "blocked by bot protection: " + u.Hostname(), nil
+			return err.Error(), nil
 		}
 		return "", err
 	}

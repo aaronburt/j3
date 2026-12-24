@@ -116,7 +116,7 @@ func webFetch(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (str
 	page, err := a.Fetch.Fetch(ctx, u.String())
 	if err != nil {
 		if errors.Is(err, web.ErrBlocked) {
-			return "blocked by bot protection: " + u.Hostname(), nil
+			return err.Error(), nil
 		}
 		return "", err
 	}

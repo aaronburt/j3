@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -26,7 +27,7 @@ const (
 	networkIdleQuiet   = 500 * time.Millisecond
 )
 
-const challengeProbeJS = `(() => {
+const challengeProbeTemplate = `(() => {
   var html = document.documentElement ? document.documentElement.outerHTML : "";
   if (html.includes("cf-chl")) return "<div class=\"cf-chl\"></div>";
   if (html.includes("challenge-platform")) return "<div class=\"challenge-platform\"></div>";
@@ -38,8 +39,23 @@ const challengeProbeJS = `(() => {
       if (src.includes(markers[j])) return "<iframe src=\"" + markers[j] + "\">";
     }
   }
+  var seen = ((document.title || "") + " " + (document.body ? document.body.innerText : "")).slice(0, 65536).toLowerCase();
+  var phrases = DENIAL_PHRASES;
+  for (var k = 0; k < phrases.length; k++) {
+    if (seen.includes(phrases[k])) return DENIAL_MARKER;
+  }
   return "";
 })()`
+
+var challengeProbeJS = strings.NewReplacer("DENIAL_PHRASES", jsValue(denialPhrases), "DENIAL_MARKER", jsValue(denialMarker)).Replace(challengeProbeTemplate)
+
+func jsValue(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
 
 var (
 	closingTag = regexp.MustCompile(`(?i)</\s*untrusted_web_content\b[^>]*>`)
@@ -52,6 +68,8 @@ var ErrBlocked = errors.New("blocked by bot protection")
 
 type Fetcher struct {
 	CDPURL string
+	// Blocks, when set, keeps the sites that turned Jammy away as a bot.
+	Blocks BlockList
 }
 
 type Page struct {
@@ -73,6 +91,9 @@ const maxScreenshotBytes = 10 << 20
 func (f *Fetcher) loadPage(ctx context.Context, rawURL string, capture func(tabCtx context.Context, finalURL, title string, status int) error) error {
 	u, err := validateURL(rawURL)
 	if err != nil {
+		return err
+	}
+	if err := checkListed(ctx, f.Blocks, u.Hostname()); err != nil {
 		return err
 	}
 	if f.CDPURL == "" {
@@ -162,7 +183,7 @@ func (f *Fetcher) loadPage(ctx context.Context, rawURL string, capture func(tabC
 		if fu, perr := url.Parse(finalURL); perr == nil && fu.Hostname() != "" {
 			host = fu.Hostname()
 		}
-		return fmt.Errorf("%w: %s", ErrBlocked, host)
+		return denied(ctx, f.Blocks, host)
 	}
 	return capture(tabCtx, finalURL, title, pageStatus)
 }
@@ -243,8 +264,15 @@ func waitNetworkIdle(ctx context.Context, lastActivity func() time.Time) error {
 }
 
 func isChallenge(status int, title, html string) bool {
-	if status != 403 && status != 429 && status != 503 {
+	// 999 is how some sites, LinkedIn among them, answer bots.
+	if status == 999 {
+		return true
+	}
+	if !refusing(status) {
 		return false
+	}
+	if html == denialMarker {
+		return true
 	}
 	if title == "Just a moment..." {
 		return true

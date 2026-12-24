@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -592,6 +593,26 @@ func (a *Agent) PostReport(ctx context.Context, sessionID, jobName, report strin
 	return a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleAssistant, report), llm.Turn{})
 }
 
+// listedSite is the refusal for a page tool aimed at a site on the bot block
+// list, or "".
+func (a *Agent) listedSite(ctx context.Context, tc llm.ToolCall) string {
+	if a.Store == nil || tc.Name != "web_fetch" && tc.Name != "web_screenshot" && tc.Name != "browser_open" {
+		return ""
+	}
+	raw, ok := fetchURLArg(tc.Arguments)
+	if !ok {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if listed, err := a.Store.IsBotBlocked(ctx, u.Hostname()); err != nil || !listed {
+		return "" // the tool checks again, and reports a list it cannot read
+	}
+	return web.ListedError(u.Hostname()).Error()
+}
+
 func (a *Agent) webFetchPolicy(sessionID string, tc llm.ToolCall) string {
 	rc := a.Config.Load()
 	if explicit, ok := rc.ExplicitPolicy(tc.Name); ok && explicit != "auto" {
@@ -660,6 +681,10 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 		return a.askApproval(ctx, sess.ID, tc, "Secret safety: this call "+reason+".", "Use http_request with {{secret:NAME}} in an Authorization header, and do not echo or store secrets.", emit)
 	}
 	policy := a.Config.Load().Policy(tc.Name)
+	// Do not ask the user to approve a visit that will not happen.
+	if refusal := a.listedSite(ctx, tc); refusal != "" && policy != "deny" {
+		return refusal, false, nil
+	}
 	if tc.Name == "web_fetch" || tc.Name == "web_screenshot" || tc.Name == "browser_open" {
 		policy = a.webFetchPolicy(sess.ID, tc)
 	}

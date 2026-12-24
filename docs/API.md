@@ -242,6 +242,12 @@ audio from the audio output model in Settings (503 if none is set).
 `message` is a sentence for the owner. Jammy restarts part way through, so keep
 polling through failed requests.
 
+## Bot block list
+
+Sites that turned Jammy away as a bot, which it no longer visits.
+`GET /api/botblocks` returns `[{"host","added_at"}]`, oldest first.
+`DELETE /api/botblocks/{host}` takes a site off the list.
+
 ## Settings and administration
 
 `/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/heartbeat`, `/api/memory`,
