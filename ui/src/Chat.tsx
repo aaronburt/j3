@@ -1231,6 +1231,7 @@ function toolRisk(tool: string, diff: string): { label: string; cls: string } {
     if (/(^|[;&|]\s*)(rm\s+-rf|sudo|mkfs|dd\s+if=|shutdown|reboot)/i.test(diff)) return { label: "High risk", cls: "risk-high" };
     return { label: "Shell", cls: "risk-medium" };
   }
+  if (tool === "apt_install") return { label: "Install", cls: "risk-medium" };
   if (tool === "web_fetch" || tool === "browser_open") return { label: "Network", cls: "risk-check" };
   if (tool === "browser_click" || tool === "browser_fill") return { label: "Web action", cls: "risk-medium" };
   if (tool === "file_write" || tool === "file_patch" || tool.startsWith("memory_") || tool === "skill_save") {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -40,6 +41,7 @@ type execStream struct {
 	enc     *json.Encoder
 	flusher http.Flusher
 	log     *os.File
+	id      string
 	logged  int64
 	sent    int
 	dropped bool
@@ -111,13 +113,23 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 		cwd = defaultCwd
 	}
 
-	if err := os.MkdirAll(outputDir, 0o700); err != nil {
+	d.runLogged(w, func(out *execStream) { d.run(r.Context(), req, cwd, timeout, out) })
+}
+
+// runLogged streams fn's output as NDJSON and keeps a copy in the log folder.
+func (d *daemon) runLogged(w http.ResponseWriter, fn func(out *execStream)) {
+	// The workspace user reads full logs when execd is not the same user.
+	dirMode, logMode := os.FileMode(0o700), os.FileMode(0o600)
+	if d.user != nil {
+		dirMode, logMode = 0o755, 0o644
+	}
+	if err := os.MkdirAll(d.logDir, dirMode); err != nil {
 		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
 		return
 	}
-	pruneExecLogs(outputDir, time.Now())
+	pruneExecLogs(d.logDir, time.Now())
 	id := newExecID()
-	logFile, err := os.OpenFile(filepath.Join(outputDir, id+".log"), os.O_CREATE|os.O_WRONLY|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	logFile, err := os.OpenFile(filepath.Join(d.logDir, id+".log"), os.O_CREATE|os.O_WRONLY|os.O_EXCL|syscall.O_NOFOLLOW, logMode)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ipc.ErrorResponse{Error: err.Error()})
 		return
@@ -131,9 +143,12 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
-	out := &execStream{enc: json.NewEncoder(w), flusher: flusher, log: logFile}
+	fn(&execStream{enc: json.NewEncoder(w), flusher: flusher, log: logFile, id: id})
+}
 
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Second)
+func (d *daemon) run(parent context.Context, req ipc.ExecRequest, cwd string, timeout int, out *execStream) {
+	id := out.id
+	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Second)
 	defer cancel()
 
 	cmd := command(req)
@@ -147,6 +162,7 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd.Env = append(env, "JAMMY_EXEC_ID="+id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	d.user.apply(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		out.final(ipc.ExecChunk{Stream: ipc.StreamError, Data: err.Error()})
@@ -193,7 +209,7 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			reapMu.Lock()
 			if !reaped {
-				killExec(pgid, id)
+				d.kill(pgid, id)
 			}
 			reapMu.Unlock()
 		case <-done:
@@ -271,8 +287,28 @@ func pruneExecLogs(dir string, now time.Time) {
 	}
 }
 
-func killExec(pgid int, id string) {
+// kill ends an exec: its process group, then anything it started that left the
+// group, found by the exec's mark in the environment.
+func (d *daemon) kill(pgid int, id string) {
 	syscall.Kill(-pgid, syscall.SIGKILL)
+	if d.user == nil {
+		killMarked(id)
+		return
+	}
+	// Root without CAP_SYS_PTRACE cannot read another user's environment, so
+	// look as that user.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd, err := d.user.helper(ctx, reapArg, id)
+	if err == nil {
+		err = cmd.Run()
+	}
+	if err != nil {
+		log.Printf("reap: %v", err)
+	}
+}
+
+func killMarked(id string) {
 	marker := []byte("JAMMY_EXEC_ID=" + id)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {

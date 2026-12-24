@@ -132,6 +132,22 @@ fi
 echo "== search"
 expect "jammy-search is running" running "$(docker inspect jammy-search --format '{{.State.Status}}')"
 
+echo "== agent user"
+execd() { ws curl -sS --max-time 30 --unix-socket /run/jammy/execd.sock -H 'Content-Type: application/json' -d "$2" "http://execd$1"; }
+# agent COMMAND: what the command prints when Jammy runs it.
+agent() { execd /exec "{\"command\":\"$1\"}" | grep -o '"data":"[^"]*"' | head -n1 | cut -d'"' -f4 | sed 's/\\n$//'; }
+expect "commands run as an unprivileged user" workspace "$(agent 'id -un')"
+expect "that user cannot change system files" no "$(agent 'test -w /usr/local/bin/jammy-execd -o -w /etc -o -w /usr && echo yes || echo no')"
+expect "that user cannot call execd, so cannot install on its own" refused "$(agent 'curl -sf --unix-socket /run/jammy/execd.sock http://execd/health >/dev/null && echo reached || echo refused')"
+case "$(execd /fs/write '{"path":"/etc/jammy-smoke","content":"x"}')" in
+	*"permission denied"*) pass "file tools cannot write system files" ;;
+	*) fail "file tools cannot write system files" "write was not refused" ;;
+esac
+case "$(execd /apt/install '{"packages":["--allow-unauthenticated"]}')" in
+	*"not a package name"*) pass "install takes package names only" ;;
+	*) fail "install takes package names only" "option was not refused" ;;
+esac
+
 echo "== container hardening"
 expect "core root filesystem is read-only, caps dropped" "true [ALL]" "$(docker inspect jammy-core --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}')"
 expect "workspace is only on jammy_internal" "jammy_internal" "$(docker inspect jammy-workspace --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | sed 's/^[^_]*_//; s/ $//')"

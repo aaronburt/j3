@@ -18,6 +18,7 @@ data class ToolWords(val done: String, val doing: String, val ask: String)
 
 private val tools = mapOf(
     "shell_exec" to ToolWords("Ran a command", "Running a command", "Run a command"),
+    "apt_install" to ToolWords("Installed packages", "Installing packages", "Install packages"),
     "ssh_exec" to ToolWords("Ran a command over SSH", "Running a command over SSH", "Run a command over SSH"),
     "file_read" to ToolWords("Read a file", "Reading a file", "Read a file"),
     "file_write" to ToolWords("Wrote a file", "Writing a file", "Write a file"),
@@ -96,6 +97,7 @@ fun approvalDetail(tool: String, preview: String): Pair<String, List<String>> {
 fun runsWhere(tool: String): String? = when (tool) {
     "shell_exec" -> "Runs in Jammy's sandbox"
     "ssh_exec" -> "Runs on your server over SSH"
+    "apt_install" -> "Installs as root in Jammy's sandbox"
     else -> null
 }
 

@@ -36,6 +36,17 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-to
 
 COPY --from=execd /out/jammy-execd /usr/local/bin/jammy-execd
 
+# Commands, terminals and file tools run as this user. execd stays root, to
+# install the packages the user approves; no-new-privileges and root-only
+# file modes keep "workspace" from becoming it.
+RUN userdel -r ubuntu \
+    && useradd --uid 1000 --user-group --create-home --home-dir /home/workspace --shell /bin/bash workspace \
+    && install -d -o workspace -g workspace /workspace
+ENV JAMMY_AGENT_USER=workspace \
+    CARGO_HOME=/home/workspace/.cargo \
+    NPM_CONFIG_PREFIX=/home/workspace/.local \
+    PATH=/home/workspace/.local/bin:/home/workspace/.cargo/bin:$PATH
+
 WORKDIR /workspace
 ARG VERSION=dev
 LABEL io.jammy.version=$VERSION

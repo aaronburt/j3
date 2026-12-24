@@ -60,7 +60,7 @@ func integer(desc string) map[string]any {
 
 var toolTable = map[string]tool{
 	"shell_exec": {
-		def: def("shell_exec", "Run a bash command in the sandboxed workspace and return its output and exit code. Where the work allows, make one call per simple command instead of chaining them; you can send several calls in one reply and they run in order. A single ls, cat, head, tail, wc, pwd, echo, printf, whoami, uname or date with plain relative paths, and no quotes, globs, pipes, redirects or variables, runs without an approval check.", []string{"command"},
+		def: def("shell_exec", "Run a bash command in the sandboxed workspace, as an unprivileged user, and return its output and exit code. You can write in /workspace (kept), your home folder (cleared by updates) and /tmp; use apt_install for system packages. Where the work allows, make one call per simple command instead of chaining them; you can send several calls in one reply and they run in order. A single ls, cat, head, tail, wc, pwd, echo, printf, whoami, uname or date with plain relative paths, and no quotes, globs, pipes, redirects or variables, runs without an approval check.", []string{"command"},
 			schemas.KV("command", str("Command to run with bash -lc")),
 			schemas.KV("timeout_sec", integer("Timeout in seconds, default 120, max 1800"))),
 		run: shellExec,
@@ -225,6 +225,9 @@ func (a *Agent) ToolDefs() []schemas.ChatTool {
 			continue
 		}
 		if (name == "ssh_hosts" || name == "ssh_exec") && a.SSH == nil {
+			continue
+		}
+		if _, ok := a.Workspace.(PackageInstaller); name == "apt_install" && !ok {
 			continue
 		}
 		// previous_report is added per run, only when there is one to read.

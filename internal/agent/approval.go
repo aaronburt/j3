@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 	"sync"
 
 	"github.com/aaronburt/j3/internal/llm"
@@ -141,6 +142,10 @@ func approvalPreview(tc llm.ToolCall) string {
 		}
 		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
 			return args.Method + " " + args.URL + "\n\n" + args.Body
+		}
+	case "apt_install":
+		if args, err := parseAptArgs([]byte(tc.Arguments)); err == nil {
+			return strings.Join(args.Packages, " ") + "\n\nWhy: " + args.Reason
 		}
 	case "ssh_exec":
 		var args struct {

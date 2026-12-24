@@ -1,5 +1,11 @@
 package ipc
 
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
 const (
 	StreamStdout = "stdout"
 	StreamStderr = "stderr"
@@ -80,6 +86,31 @@ type HealthResponse struct {
 	UptimeSec     int64  `json:"uptime_sec"`
 	DiskFreeBytes uint64 `json:"disk_free_bytes"`
 	ActivePTYs    int    `json:"active_ptys"`
+}
+
+// MaxPackages is how many packages one install may name.
+const MaxPackages = 20
+
+var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]{1,99}$`)
+
+// AptInstallRequest names packages for execd to install as root. It carries
+// nothing else: no options, versions, paths or command.
+type AptInstallRequest struct {
+	Packages []string `json:"packages"`
+}
+
+// ValidPackages refuses anything but plain package names. apt-get reads a
+// trailing "-" as "remove this one".
+func ValidPackages(names []string) error {
+	if len(names) == 0 || len(names) > MaxPackages {
+		return fmt.Errorf("name 1 to %d packages", MaxPackages)
+	}
+	for _, n := range names {
+		if !packageName.MatchString(n) || strings.HasSuffix(n, "-") {
+			return fmt.Errorf("%q is not a package name", n)
+		}
+	}
+	return nil
 }
 
 type ErrorResponse struct {

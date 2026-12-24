@@ -7,6 +7,7 @@ export type ApprovalSummary = { title: string; detail: string; open: boolean };
 const titles: Record<string, string> = {
   shell_exec: "Run this command",
   ssh_exec: "Run over SSH",
+  apt_install: "Install in the sandbox",
   web_fetch: "Fetch this page",
   web_screenshot: "Screenshot this page",
   browser_open: "Open this page",
@@ -26,7 +27,7 @@ const titles: Record<string, string> = {
 
 // For these the arguments are the action, so the card opens by itself unless
 // its line already shows all of them.
-const literal = new Set(["shell_exec", "ssh_exec", "web_fetch", "web_screenshot", "browser_open", "browser_click", "browser_fill", "http_request"]);
+const literal = new Set(["shell_exec", "ssh_exec", "apt_install", "web_fetch", "web_screenshot", "browser_open", "browser_click", "browser_fill", "http_request"]);
 
 const lineLimit = 160;
 
@@ -83,5 +84,6 @@ export function approvalDetail(preview: string): { main: string; rest: string[] 
 export function runsWhere(tool: string): string {
   if (tool === "shell_exec") return "Runs in Jammy's sandbox";
   if (tool === "ssh_exec") return "Runs on your server over SSH";
+  if (tool === "apt_install") return "Installs as root in Jammy's sandbox";
   return "";
 }

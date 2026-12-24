@@ -15,21 +15,25 @@ type daemon struct {
 	mu      sync.Mutex
 	running map[int]struct{}
 	ptys    *ptyRegistry
+	user    *account
+	logDir  string
+	apt     sync.Mutex
 }
 
 func newDaemon() *daemon {
-	return &daemon{started: time.Now(), running: map[int]struct{}{}, ptys: newPTYRegistry(defaultPTYDir())}
+	return &daemon{started: time.Now(), running: map[int]struct{}{}, ptys: newPTYRegistry(defaultPTYDir()), logDir: outputDir}
 }
 
 func (d *daemon) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", d.health)
 	mux.HandleFunc("POST /exec", d.exec)
-	mux.HandleFunc("POST /fs/read", d.fsRead)
-	mux.HandleFunc("POST /fs/read-bytes", d.fsReadBytes)
-	mux.HandleFunc("POST /fs/write", d.fsWrite)
-	mux.HandleFunc("POST /fs/patch", d.fsPatch)
-	mux.HandleFunc("POST /fs/search", d.fsSearch)
+	mux.HandleFunc("POST /fs/read", d.asUser(d.fsRead))
+	mux.HandleFunc("POST /fs/read-bytes", d.asUser(d.fsReadBytes))
+	mux.HandleFunc("POST /fs/write", d.asUser(d.fsWrite))
+	mux.HandleFunc("POST /fs/patch", d.asUser(d.fsPatch))
+	mux.HandleFunc("POST /fs/search", d.asUser(d.fsSearch))
+	mux.HandleFunc("POST /apt/install", d.aptInstall)
 	mux.HandleFunc("GET /pty/{id}", d.pty)
 	return mux
 }

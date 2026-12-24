@@ -207,10 +207,24 @@ func (c *Client) ExecStream(ctx context.Context, req ipc.ExecRequest, onChunk fu
 		timeout = ipc.DefaultTimeoutSec
 	}
 	timeout = min(timeout, ipc.MaxTimeoutSec)
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second+streamGrace)
+	return c.stream(ctx, "/exec", req, time.Duration(timeout)*time.Second, onChunk)
+}
+
+// aptTimeout is a little over what execd allows an install, which may also
+// wait for one ahead of it.
+const aptTimeout = 20 * time.Minute
+
+// AptInstall has execd install packages as root. Callers must have the user's
+// approval first.
+func (c *Client) AptInstall(ctx context.Context, req ipc.AptInstallRequest, onChunk func(ipc.ExecChunk)) (ipc.ExecChunk, error) {
+	return c.stream(ctx, "/apt/install", req, aptTimeout, onChunk)
+}
+
+func (c *Client) stream(ctx context.Context, path string, in any, timeout time.Duration, onChunk func(ipc.ExecChunk)) (ipc.ExecChunk, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout+streamGrace)
 	defer cancel()
 
-	resp, err := c.post(ctx, "/exec", req)
+	resp, err := c.post(ctx, path, in)
 	if err != nil {
 		return ipc.ExecChunk{}, err
 	}
