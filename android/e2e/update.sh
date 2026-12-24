@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Updates the app on a running emulator twice, as a person would, from releases
 # served by this machine (reached at 10.0.2.2). The first update goes through
-# Android's permission and prompt; the second must install without either.
+# Android's permission (and its prompt, if it shows one); the second must
+# install without either.
 #
 #   UPDATES=dir JAMMY_ACCESS_TOKEN=... android/e2e/update.sh
 # where dir holds jammy-v1.0.apk, v1.1 and v1.2, signed with one key and built
@@ -70,10 +71,21 @@ shot android-permission
 tap --text "Allow from this source" || fail "no switch"
 sleep 2
 adb shell input keyevent 4
-wait_for "want to update this app" 90 || fail "Android did not ask to confirm the first update"
-shot android-confirm
-tap --text "Update" --index -1 || fail "no button to confirm"
-wait_version 1.1 90 || fail "1.1 was not installed, still $(installed)"
+# Android lets an app update itself without a prompt, but not every build of
+# it does: confirm if asked, and record which it was.
+asked=no
+deadline=$((SECONDS + 120))
+while [ $SECONDS -lt $deadline ] && [ "$(installed)" != 1.1 ]; do
+	if dump && python3 -I "$HERE/ui.py" has "$DUMP" "want to update this app"; then
+		asked=yes
+		shot android-confirm
+		tap --text "Update" --index -1 || fail "no button to confirm"
+		wait_version 1.1 90 || break
+	fi
+	sleep 2
+done
+[ "$(installed)" = 1.1 ] || fail "1.1 was not installed, still $(installed)"
+log "Android asked to confirm the first update: $asked"
 log "installed 1.1"
 
 log "second update: no prompt"

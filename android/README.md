@@ -73,8 +73,8 @@ approval to "ask" first.
   an Android 15 emulator and walks through sign-in, the tabs, a new chat,
   settings pages and forms, creating a username and password, a pinned page that probes the sandbox, and a restart
   (`e2e/run.sh`). Before that, `e2e/update.sh` updates the app
-  twice from releases served on the runner: once with Android's prompts, then
-  expecting none. Screenshots are in the run's `android-e2e` artifact.
+  twice from releases served on the runner: once allowing installs, then
+  expecting no prompt. Screenshots are in the run's `android-e2e` artifact.
 - Each release attaches `jammy-vX.Y.apk`, signed with the permanent key, so it
   installs over the last one. Without that key it attaches `jammy-debug.apk`,
   which has to be uninstalled before each update.
