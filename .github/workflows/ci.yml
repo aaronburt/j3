@@ -70,6 +70,7 @@ jobs:
             echo "JAMMY_MASTER_KEY=$(openssl rand -hex 32)"
             echo "JAMMY_ACCESS_TOKEN=$(openssl rand -hex 24)"
             echo "SEARXNG_SECRET=$(openssl rand -hex 32)"
+            echo "COMPOSE_PROFILES=update"
           } > .env
       - name: Build and start the stack
         run: docker compose up -d --build

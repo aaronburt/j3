@@ -125,6 +125,21 @@ else
 	pass "workspace has no secrets in its environment"
 fi
 
+if docker inspect jammy-updater >/dev/null 2>&1; then
+	echo "== updater"
+	expect "updater has no network" none "$(docker inspect jammy-updater --format '{{.HostConfig.NetworkMode}}')"
+	if ws test -e /run/jammy-update; then
+		fail "workspace cannot see the updater's socket" "/run/jammy-update exists"
+	else
+		pass "workspace cannot see the updater's socket"
+	fi
+	case "$(curl -fsS --max-time 10 -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/update")" in
+		*'"enabled":true'*) pass "core reaches the updater" ;;
+		*) fail "core reaches the updater" "not enabled" ;;
+	esac
+	expect "updating needs sign-in" 401 "$(code -X POST -H 'Content-Type: application/json' -d '{}' "$BASE_URL/api/update")"
+fi
+
 echo
 if [ "$failures" -gt 0 ]; then
 	echo "$failures check(s) failed"

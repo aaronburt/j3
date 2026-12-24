@@ -25,6 +25,8 @@ services:
     volumes:
       - jammy_data:/data
       - jammy_ipc:/run/jammy
+      # The optional updater's socket. Empty while the updater is off.
+      - jammy_update:/run/jammy-update:ro
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
     environment:
@@ -141,6 +143,36 @@ services:
       - ./gossh/gossh.json:/config/gossh.json:ro
       - ./gossh/keys:/keys:ro
 
+  # Optional: update Jammy from its own UI. Off unless the "update" profile is
+  # enabled (COMPOSE_PROFILES=update in .env). It holds the Docker socket, which
+  # is control of this server, so it has no network at all: jammy-core reaches
+  # it through a socket file, and can only ask it to update and how that went.
+  jammy-updater:
+    profiles: [update]
+    container_name: jammy-updater
+    image: ghcr.io/aaronburt/jammy-updater:${JAMMY_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.updater
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # To copy core's data for the backup, keeping its owner.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=64m
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # This folder: docker-compose.yml and .env.
+      - .:/project:ro
+      - jammy_data:/data
+      - jammy_backup:/backup
+      - jammy_update:/run/jammy-update
+
 networks:
   jammy_egress:
     driver: bridge
@@ -175,6 +207,8 @@ networks:
 volumes:
   jammy_data:
   jammy_workspace:
+  jammy_backup:
+  jammy_update:
   jammy_ipc:
     driver: local
     driver_opts:

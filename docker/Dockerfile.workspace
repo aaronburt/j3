@@ -37,4 +37,6 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-to
 COPY --from=execd /out/jammy-execd /usr/local/bin/jammy-execd
 
 WORKDIR /workspace
+ARG VERSION=dev
+LABEL io.jammy.version=$VERSION
 ENTRYPOINT ["/usr/local/bin/jammy-execd"]

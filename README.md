@@ -16,6 +16,10 @@ internet access.
 | `jammy-search` | Stock SearXNG for `web_search`. |
 | `jammy-browser` | Headless Chromium for `web_fetch` and for clicking and filling in forms (`browser_*` tools), driven over CDP; egress only through core. |
 
+Two more are optional and off by default: `jammy-ssh` ([SSH to trusted
+hosts](#ssh-to-trusted-hosts-optional)) and `jammy-updater` ([updating from
+Jammy](#updating-from-jammy-optional)).
+
 See [PLAN.md](PLAN.md) for the full design and security model.
 
 ## Running
@@ -42,6 +46,9 @@ See [PLAN.md](PLAN.md) for the full design and security model.
 3. Open <http://127.0.0.1:8080>, log in with `JAMMY_ACCESS_TOKEN`, and choose a
    username and password.
 
+To update by hand, run `docker compose pull && docker compose up -d` here
+(`git pull` first, for releases that change `docker-compose.yml`).
+
 The [Android app](android/README.md) is attached to each
 [GitHub release](../../releases/latest).
 
@@ -49,6 +56,37 @@ The UI binds to `127.0.0.1` only. For remote access use a VPN (Tailscale,
 WireGuard) or a TLS reverse proxy, and set `JAMMY_ALLOWED_ORIGINS` to the
 origin you serve it from. Don't publish port 8080 on `0.0.0.0`: Docker
 bypasses host firewalls such as UFW.
+
+### Updating from Jammy (optional)
+
+A small `jammy-updater` container can update Jammy for you, so you don't need to
+sign in to the server. Turn it on once:
+
+1. `git pull`, so that `docker-compose.yml` has the updater.
+2. Add `COMPOSE_PROFILES=update` to `.env` (`ssh,update` if SSH is on).
+3. `docker compose pull && docker compose up -d`
+
+`GET /api/update` then says whether there is a newer release, and `POST
+/api/update` installs it (see [docs/API.md](docs/API.md)). The updater stops
+Jammy, copies its data, starts the new images and waits for them to answer. If
+they don't, it puts the old images and the copied data back. Jammy is away for
+a few seconds, or a couple of minutes if it has to go back. As with any update,
+programs installed in the sandbox outside `/workspace` are reset.
+
+Know what you are turning on: the updater has the Docker socket, which is
+control of this server. It has no network and publishes nothing. Only
+`jammy-core` can reach it, through a socket file, and all it accepts is "update"
+and "how did it go". The agent and its sandbox cannot reach it.
+
+It will refuse, and say why, when:
+
+- a release also changes `docker-compose.yml`;
+- `JAMMY_VERSION` pins a release, or you run a build from source;
+- the running containers no longer match `.env` and `docker-compose.yml`. Keep
+  every setting in `.env`, not in your shell.
+
+It updates `jammy-core` and `jammy-workspace` only, never itself; a manual
+`docker compose pull` updates it.
 
 ### SSH to trusted hosts (optional)
 
