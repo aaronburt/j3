@@ -50,10 +50,17 @@ export function parseSchedule(schedule: string, zone: string = userZone()): Sche
   return { frequency, time: s.time, day: frequency === "weekly" ? Number(s.days) : 1, custom: "" };
 }
 
+const ordinal = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
 export function describeSchedule(schedule: string, zone: string = userZone()): string {
   if (!schedule) return "No regular check-ins";
   const s = simple(schedule);
-  if (!s) return schedule;
+  if (!s) {
+    const m = /^(?:CRON_TZ=(\S+) )?(\d{1,2}) (\d{1,2}) ([1-9]|[12]\d|3[01]) \* \*$/.exec(schedule);
+    if (!m) return schedule;
+    const at = m[1] ?? "UTC";
+    return `Monthly on the ${ordinal(Number(m[4]))} at ${m[3].padStart(2, "0")}:${m[2].padStart(2, "0")}${at === zone ? "" : ` ${at}`}`;
+  }
   const days = s.days === "*" ? "Daily" : s.days === "1-5" ? "Weekdays" : `${WEEKDAYS[Number(s.days)]}s`;
   return `${days} at ${s.time}${s.zone === zone ? "" : ` ${s.zone}`}`;
 }

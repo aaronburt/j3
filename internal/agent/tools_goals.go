@@ -48,6 +48,7 @@ func privateLeak(private string, shown ...string) error {
 func init() {
 	instructionsDesc := "Anything longer the check-ins need: how to do the work, constraints and how to tell it is done. Not shown on the goal's card. No personal details; those go in private_details."
 	privateDesc := "Personal details the check-ins need, such as a current and target weight. Never shown on screen. Replaces what is kept, so include everything still needed."
+	deadlineDesc := "The day the user wants this reached by, as YYYY-MM-DD, taken from what they said: \"before summer\" is the last day of May. \"none\" only if they said that it has no end date."
 	stringList := func(desc string) map[string]any {
 		return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
 	}
@@ -57,21 +58,25 @@ func init() {
 		run: goalList,
 	}
 	toolTable["goal_create"] = tool{
-		def: def("goal_create", "Save a long-term goal the user wants tracked over time, with a plan and scheduled check-ins that run in the goal's own chat. Use only when the user asks to save or track a goal, not for a task you can finish now. "+goalPrivacy, []string{"title", "objective"},
+		def: def("goal_create", "Save a long-term goal the user wants tracked over time, with a plan and scheduled check-ins that run in the goal's own chat. Use only when the user asks to save or track a goal, not for a task you can finish now. "+goalPrivacy, []string{"title", "objective", "deadline"},
 			schemas.KV("title", str("Short name, up to 80 characters")),
 			schemas.KV("objective", str("One short sentence, up to 200 characters, saying what the user wants to achieve. It is all the goal's card shows, with no personal details or figures such as weights; everything else goes in instructions or private_details.")),
 			schemas.KV("instructions", str(instructionsDesc)),
+			schemas.KV("deadline", str(deadlineDesc+" If they gave no date and none follows from it, ask them before you save the goal.")),
+			schemas.KV("deadline_why", str("With a date: a few words on where it comes from, up to 80 characters, such as \"before summer\". Shown on the goal.")),
 			schemas.KV("plan", stringList("Ordered plan steps")),
 			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("schedule", str(scheduleDesc))),
 		run: goalCreate,
 	}
 	toolTable["goal_update"] = tool{
-		def: def("goal_update", "Change a saved goal's title, objective, instructions, plan, schedule or status. Only the fields given are changed. "+goalPrivacy, []string{"goal_id"},
+		def: def("goal_update", "Change a saved goal's title, objective, deadline, instructions, plan, schedule or status. Only the fields given are changed. "+goalPrivacy, []string{"goal_id"},
 			schemas.KV("goal_id", str("Goal id from goal_list")),
 			schemas.KV("title", str("New title")),
 			schemas.KV("objective", str("New objective: one short sentence, up to 200 characters, shown on the goal's card")),
 			schemas.KV("instructions", str("Replacement instructions. "+instructionsDesc)),
+			schemas.KV("deadline", str(deadlineDesc)),
+			schemas.KV("deadline_why", str("With a date: a few words on where it comes from, up to 80 characters, such as \"before summer\". Shown on the goal.")),
 			schemas.KV("plan", stringList("Replacement plan; steps with unchanged text stay done")),
 			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("schedule", str(scheduleDesc)),
@@ -93,6 +98,14 @@ func init() {
 				}}),
 			schemas.KV("reopened_steps", map[string]any{"type": "array", "description": "Numbers of ticked steps that turn out not to be finished", "items": map[string]any{"type": "integer"}}),
 			schemas.KV("summary", str("With state, at the end of a check-in: a short summary, up to 1500 characters, of what you did and found, what you now understand about the goal and what comes next. The user can open it and you read it at the next check-in.")),
+			schemas.KV("answer", map[string]any{"type": "object", "required": []string{"headline"}, "description": "Your best answer or result so far, whenever it changes. The goal's page shows it first. It replaces the one there.",
+				"properties": map[string]any{
+					"headline": str("The answer in one line, up to 120 characters, such as \"Get the MeacoFan 1056, but wait for the January sales\""),
+					"detail":   str("What it rests on, in one to three plain sentences, up to 500 characters. No markdown."),
+				}}),
+			schemas.KV("deadline", str(deadlineDesc+" Accepted only while the goal has none, and never a date of your own choosing: if the user has not given one, ask.")),
+			schemas.KV("deadline_quote", str("With deadline: the user's own words that give it, copied exactly from the goal's title, objective or instructions, or from a message of theirs in this chat")),
+			schemas.KV("deadline_why", str("With a date: a few words on where it comes from, up to 80 characters, such as \"before summer\". Shown on the goal.")),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
 			schemas.KV("private_details", str(privateDesc)),
 			schemas.KV("state", map[string]any{"type": "string", "enum": []string{store.StateContinue, store.StateNeedsUser, store.StateWaiting, store.GoalDone},
@@ -104,7 +117,7 @@ func init() {
 					"waiting_on": map[string]any{"type": "string", "enum": []string{waitingOnUser, waitingOnDate, waitingOnOther}, "description": "user: something the user must answer or do. date: a time that has not come. other: anything else, such as an earlier open step."},
 					"why":        str("What exactly it waits for, in a few words the user can read, such as \"the January sales\""),
 				}}}),
-			schemas.KV("wait_hours", map[string]any{"type": "number", "description": "With waiting: how long until looking again is worth it. 0.5 is 30 minutes, 24 a day, 168 a week. May be left out only when a scheduled check-in comes within a week."})),
+			schemas.KV("wait_hours", map[string]any{"type": "number", "description": "With waiting, and with needs_user when something can go on without the answer: how long until looking again is worth it. 0.5 is 30 minutes, 24 a day, 168 a week. May be left out only when a scheduled check-in comes within a week."})),
 		run: goalProgress,
 	}
 	toolOrder = append(toolOrder, "goal_list", "goal_create", "goal_update", "goal_progress")
@@ -166,7 +179,7 @@ func goalList(ctx context.Context, a *Agent, _ json.RawMessage, _ string) (strin
 		if err != nil {
 			return "", err
 		}
-		record := goalRecord(g, notes)
+		record := goalRecord(g, notes, a.userZone(ctx))
 		if g.Instructions != "" {
 			record += "\nInstructions: " + g.Instructions
 		}
@@ -184,6 +197,8 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		Plan         []string `json:"plan"`
 		Schedule     string   `json:"schedule"`
 		Private      string   `json:"private_details"`
+		Deadline     string   `json:"deadline"`
+		DeadlineWhy  string   `json:"deadline_why"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -191,7 +206,7 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	if err := shortObjective(in.Objective); err != nil {
 		return "", err
 	}
-	if err := privateLeak(in.Private, append([]string{in.Title, in.Objective, in.Instructions}, in.Plan...)...); err != nil {
+	if err := privateLeak(in.Private, append([]string{in.Title, in.Objective, in.Instructions, in.DeadlineWhy}, in.Plan...)...); err != nil {
 		return "", err
 	}
 	parent, err := a.Store.GetSession(ctx, sessionIDFromContext(ctx))
@@ -200,6 +215,9 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	}
 	zone := a.userZone(ctx)
 	g := store.Goal{ID: newSubagentID(), Title: in.Title, Objective: in.Objective, Plan: planSteps(in.Plan), Schedule: ZonedSchedule(in.Schedule, zone), Status: store.GoalActive, PrivateDetails: in.Private, Instructions: in.Instructions}
+	if err := setDeadline(&g, in.Deadline, in.DeadlineWhy, zone); err != nil {
+		return "", err
+	}
 	now := time.Now().UTC()
 	if err := NormalizeGoal(&g, now); err != nil {
 		return "", err
@@ -216,7 +234,11 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		next = "work on it starts now, " + next
 		a.wakeGoal(g.ID)
 	}
-	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, next, goalSessionPrefix+g.Title), nil
+	out := fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, next, goalSessionPrefix+g.Title)
+	if g.Deadline == "" {
+		out += ". It has no deadline yet: the first check-in asks the user for one unless it can tell"
+	}
+	return out, nil
 }
 
 func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -229,6 +251,8 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		Schedule     *string   `json:"schedule"`
 		Status       *string   `json:"status"`
 		Private      *string   `json:"private_details"`
+		Deadline     *string   `json:"deadline"`
+		DeadlineWhy  *string   `json:"deadline_why"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -264,13 +288,23 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		if in.Status != nil {
 			g.Status = *in.Status
 		}
+		// Repeating the deadline is no change, also once it has passed.
+		if in.Deadline != nil && strings.TrimSpace(*in.Deadline) != g.Deadline {
+			why := ""
+			if in.DeadlineWhy != nil {
+				why = *in.DeadlineWhy
+			}
+			if err := setDeadline(g, *in.Deadline, why, zone); err != nil {
+				return "", err
+			}
+		}
 		if in.Private != nil {
 			g.PrivateDetails = *in.Private
 		}
 		// Only what this call writes is checked: the user may have typed figures
 		// into the goal themselves.
 		var written []string
-		for _, s := range []*string{in.Title, in.Objective, in.Instructions} {
+		for _, s := range []*string{in.Title, in.Objective, in.Instructions, in.DeadlineWhy} {
 			if s != nil {
 				written = append(written, *s)
 			}
@@ -321,7 +355,14 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		State          string         `json:"state"`
 		Private        *string        `json:"private_details"`
 		OpenSteps      []heldUp       `json:"open_steps"`
-		SplitStep      *struct {
+		Deadline       string         `json:"deadline"`
+		DeadlineWhy    string         `json:"deadline_why"`
+		DeadlineQuote  string         `json:"deadline_quote"`
+		Answer         *struct {
+			Headline string `json:"headline"`
+			Detail   string `json:"detail"`
+		} `json:"answer"`
+		SplitStep *struct {
 			Step int    `json:"step"`
 			At   string `json:"at"`
 		} `json:"split_step"`
@@ -359,13 +400,16 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if err != nil {
 		return "", err
 	}
-	card := ""
-	if in.State == store.StateNeedsUser {
+	card, zone, quoted := "", a.userZone(ctx), false
+	if in.State == store.StateNeedsUser || in.Deadline != "" {
 		rows, err := a.Store.Messages(ctx, bound.SessionID, 0)
 		if err != nil {
 			return "", err
 		}
-		card = openQuestionCard(rows)
+		if in.State == store.StateNeedsUser {
+			card = openQuestionCard(rows)
+		}
+		quoted = userSaid(in.DeadlineQuote, bound, rows)
 	}
 	g, err := a.Store.RecordGoal(ctx, bound.ID, func(g *store.Goal) (store.GoalNote, error) {
 		entry := store.GoalNote{Note: note, Summary: summary}
@@ -386,12 +430,26 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 				return entry, err
 			}
 		}
+		if d := strings.TrimSpace(in.Deadline); d != "" && d != g.Deadline {
+			if g.Deadline != "" {
+				return entry, errors.New("not recorded: the goal already has a deadline; changing it needs goal_update, which the user approves")
+			}
+			if !quoted {
+				return entry, errors.New("not recorded: a deadline has to come from the user. Give their own words for it in deadline_quote, copied exactly from the goal's title, objective or instructions or from a message of theirs here. If they have not said, leave deadline out and ask them with needs_user")
+			}
+			if err := setDeadline(g, d, in.DeadlineWhy, zone); err != nil {
+				return entry, err
+			}
+		}
 		next := g.NextCheckAt
 		// An empty string is more likely a filled-in blank than a request to forget.
 		if in.Private != nil && strings.TrimSpace(*in.Private) != "" {
 			g.PrivateDetails = *in.Private
 		}
-		shown := append([]string{note, summary, in.Question}, in.Plan...)
+		shown := append([]string{note, summary, in.Question, in.DeadlineWhy}, in.Plan...)
+		if in.Answer != nil {
+			shown = append(shown, in.Answer.Headline, in.Answer.Detail)
+		}
 		for _, s := range in.CompletedSteps {
 			shown = append(shown, s.Proof)
 		}
@@ -402,6 +460,12 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 			return entry, err
 		}
 		now := time.Now().UTC()
+		if in.Answer != nil {
+			headline, detail := clipText(oneLine(in.Answer.Headline), maxGoalAnswer), clipText(strings.TrimSpace(in.Answer.Detail), maxGoalAnswerMore)
+			if headline != "" && (headline != g.Answer || detail != g.AnswerDetail) {
+				g.Answer, g.AnswerDetail, g.AnsweredAt = headline, detail, &now
+			}
+		}
 		switch in.State {
 		case "":
 			// A note part way through leaves the state and any question alone.
@@ -416,6 +480,12 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 				g.ResumeAt = &now
 			} else if in.WaitHours > 0 {
 				at := now.Add(time.Duration(min(in.WaitHours, maxGoalWaitHours) * float64(time.Hour)))
+				// A goal is not left asleep past its own deadline.
+				if day, ok := deadlineDay(*g, zone); ok {
+					if due := day.Add(deadlineHour * time.Hour).UTC(); due.After(now) && at.After(due) {
+						at = due
+					}
+				}
 				g.ResumeAt = &at
 			}
 		}
@@ -454,6 +524,9 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		if err := settleSteps(g, in.State, in.OpenSteps); err != nil {
 			return entry, err
 		}
+		if in.State == store.StateWaiting && g.Deadline == "" {
+			return entry, errors.New("not recorded: the goal has no deadline. Give one with deadline and deadline_quote if the user has said when; otherwise ask them for it: give needs_user with a question that offers likely dates and \"no deadline\", and wait_hours so that the work goes on meanwhile")
+		}
 		if in.State == store.StateWaiting && g.ResumeAt == nil && (g.NextCheckAt == nil || g.NextCheckAt.Sub(now) > maxSilentWait) {
 			return entry, errors.New("not recorded: no check-in comes within a week, so say with wait_hours when to look again")
 		}
@@ -479,6 +552,22 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		}
 	}
 	return out, nil
+}
+
+// userSaid reports whether quote is in what the user approved as the goal or
+// wrote in its chat. The plan does not count: the model drafts it on its own.
+func userSaid(quote string, g store.Goal, rows []store.Message) bool {
+	plain := func(s string) string { return strings.ToLower(oneLine(s)) }
+	if quote = strings.Trim(plain(quote), " .\"'"); quote == "" {
+		return false
+	}
+	said := []string{g.Title, g.Objective, g.Instructions, g.PrivateDetails}
+	for _, m := range rows {
+		if m.Role == "user" {
+			said = append(said, m.Text)
+		}
+	}
+	return slices.ContainsFunc(said, func(s string) bool { return strings.Contains(plain(s), quote) })
 }
 
 // finishedStep is a step the model ticks off.
@@ -629,6 +718,8 @@ func goalPreview(arguments, zone, current string) (string, bool) {
 		Schedule     *string   `json:"schedule"`
 		Status       *string   `json:"status"`
 		Private      *string   `json:"private_details"`
+		Deadline     *string   `json:"deadline"`
+		DeadlineWhy  *string   `json:"deadline_why"`
 	}
 	if err := json.Unmarshal([]byte(arguments), &in); err != nil {
 		return "", false
@@ -641,6 +732,8 @@ func goalPreview(arguments, zone, current string) (string, bool) {
 	}
 	line("Title", in.Title)
 	line("Objective", in.Objective)
+	line("Deadline", in.Deadline)
+	line("Why that date", in.DeadlineWhy)
 	line("Instructions for check-ins", in.Instructions)
 	if in.Plan != nil {
 		b.WriteString("Plan:\n")

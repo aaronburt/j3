@@ -197,6 +197,29 @@ class ScreenshotTest {
     }
 
     @Test
+    fun goalWaiting() = capture(
+        "goal-waiting",
+        ready.copy(
+            tab = Tab.GOALS,
+            goals = listOf(
+                Goal(
+                    "g1", "Buy a quiet fan", "Find a quiet fan and buy it at a good price.",
+                    listOf(
+                        GoalStep("Ask for the room size and budget", true, proof = "20 m², up to £150"),
+                        GoalStep("Recommend one fan", true, proof = "MeacoFan 1056: the quietest, and it suits the room"),
+                        GoalStep("Keep watching for a price drop", waitingOn = "date", blocked = "the January sales"),
+                    ),
+                    "CRON_TZ=UTC 0 9 * * 1", deadline = "2099-05-31", deadlineWhy = "before summer",
+                    answer = "Get the MeacoFan 1056, but wait for the January sales",
+                    answerDetail = "It is the quietest at 20 dB. It costs £129.99 now and was £99 in last January's sale.",
+                    nextCheckAt = "2099-01-04T09:00:00Z", resumeAt = "2099-01-01T09:00:00Z", sessionId = "1",
+                    notes = listOf(GoalNote(1, "Compared two quiet fans.", createdAt = "2026-12-20T09:01:00Z")),
+                ),
+            ),
+        ),
+    )
+
+    @Test
     fun goalsAndJobs() = capture(
         "goals",
         ready.copy(

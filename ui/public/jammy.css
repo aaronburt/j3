@@ -1068,6 +1068,24 @@ button.flat-card:hover { box-shadow: var(--shadow); }
 h3 + .detail-text { margin-top: 6px; }
 .detail-note { margin: 0; color: var(--muted); font-size: 14px; }
 .detail-link { margin-top: 12px; }
+.goal-now { margin-top: 6px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.goal-now.urgent, .goal-steps small.urgent { color: var(--accent); }
+.goal-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.goal-dates > div { padding: 14px 18px; }
+.goal-dates > div + div { border-left: 1px solid var(--line); }
+.goal-dates dt, .detail .goal-answer h3 { color: var(--muted); font-size: 13px; font-weight: 600; }
+.goal-dates dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.goal-dates dd b { display: block; font-size: 16px; font-weight: 600; }
+.goal-dates dd span { font-size: 13px; }
+.goal-dates dd span:not(.detail-warn), .goal-answer small, .goal-steps small { color: var(--muted); }
+.goal-answer { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow-wrap: anywhere; }
+.goal-answer > b { font-size: 18px; line-height: 1.4; font-weight: 600; }
+.goal-answer p { margin: 0; font-size: 15px; white-space: pre-wrap; }
+.goal-answer small { font-size: 13px; }
+@container chat (max-width: 480px) {
+  .goal-dates { grid-template-columns: minmax(0, 1fr); }
+  .goal-dates > div + div { border-left: 0; border-top: 1px solid var(--line); }
+}
 .goal-ask { padding: 14px 16px; border-radius: 16px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .goal-ask b { display: block; font-size: 14px; }
 /* Reply cards: a question, a form or a summary that Jammy fills in. */
@@ -1135,6 +1153,10 @@ h3 + .detail-text { margin-top: 6px; }
 .goal-steps { display: flex; flex-direction: column; margin: 2px 0 0; padding: 0; list-style: none; }
 .goal-steps li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; font-size: 14px; overflow-wrap: anywhere; }
 .goal-steps li.done { color: var(--muted); }
+.goal-steps small { display: block; margin-top: 2px; font-size: 13px; }
+.goal-steps small b { font-weight: 600; }
+.goal-mark.user { color: var(--accent); }
+.goal-mark.date { color: var(--muted); }
 .goal-mark { display: grid; place-items: center; flex: none; width: 18px; height: 22px; color: var(--ok); }
 .goal-mark i { width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; }
 .checkin { border-radius: 14px; background: color-mix(in oklch, var(--fg) 5%, transparent); font-size: 14px; line-height: 1.45; }

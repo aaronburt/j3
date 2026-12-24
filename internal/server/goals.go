@@ -43,13 +43,20 @@ type goalJSON struct {
 	Status       string           `json:"status"`
 	Question     string           `json:"question"`
 	// Card asks Question, in the goal's chat. It is left out when there is none.
-	Card            *agent.CardView `json:"card,omitempty"`
-	SessionID       string          `json:"session_id"`
-	NextCheckAt     *time.Time      `json:"next_check_at"`
-	ResumeAt        *time.Time      `json:"resume_at"`
-	LastCheckAt     *time.Time      `json:"last_check_at"`
-	LastCheckStatus string          `json:"last_check_status"`
-	Notes           []goalNoteJSON  `json:"notes"`
+	Card *agent.CardView `json:"card,omitempty"`
+	// Deadline is a date (YYYY-MM-DD), "none", or empty while nobody has said.
+	Deadline    string `json:"deadline"`
+	DeadlineWhy string `json:"deadline_why"`
+	// Answer is Jammy's best answer so far.
+	Answer          string         `json:"answer"`
+	AnswerDetail    string         `json:"answer_detail"`
+	AnsweredAt      *time.Time     `json:"answered_at"`
+	SessionID       string         `json:"session_id"`
+	NextCheckAt     *time.Time     `json:"next_check_at"`
+	ResumeAt        *time.Time     `json:"resume_at"`
+	LastCheckAt     *time.Time     `json:"last_check_at"`
+	LastCheckStatus string         `json:"last_check_status"`
+	Notes           []goalNoteJSON `json:"notes"`
 }
 
 // goalRequest changes only the fields that are present.
@@ -61,6 +68,7 @@ type goalRequest struct {
 	Plan         *[]store.GoalStep `json:"plan"`
 	Schedule     *string           `json:"schedule"`
 	Status       *string           `json:"status"`
+	Deadline     *string           `json:"deadline"`
 }
 
 func (req goalRequest) apply(g *store.Goal) {
@@ -95,6 +103,9 @@ func (req goalRequest) apply(g *store.Goal) {
 	if req.Status != nil {
 		g.Status = *req.Status
 	}
+	if req.Deadline != nil && *req.Deadline != g.Deadline {
+		g.Deadline, g.DeadlineWhy = *req.Deadline, ""
+	}
 }
 
 func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error) {
@@ -106,6 +117,7 @@ func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error)
 		ID: g.ID, Title: g.Title, Objective: g.Objective, Instructions: g.Instructions, Plan: g.Plan, Schedule: g.Schedule,
 		Status: g.Status, Question: g.Question, SessionID: g.SessionID,
 		NextCheckAt: g.NextCheckAt, ResumeAt: g.ContinuesAt(), LastCheckAt: g.LastCheckAt, LastCheckStatus: g.LastCheckStatus,
+		Deadline: g.Deadline, DeadlineWhy: g.DeadlineWhy, Answer: g.Answer, AnswerDetail: g.AnswerDetail, AnsweredAt: g.AnsweredAt,
 		Notes: make([]goalNoteJSON, len(notes)),
 	}
 	if g.Question != "" && g.CardID != "" {

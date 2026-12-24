@@ -66,6 +66,10 @@ func TestGoalsAPI(t *testing.T) {
 	if got, _ := st.GetGoal(t.Context(), g.ID); got.NeedsTidy {
 		t.Fatal("the user's own text would be rewritten")
 	}
+	do("PUT", "/api/goals/"+g.ID, `{"deadline":"31 May"}`, http.StatusBadRequest)
+	if d := do("PUT", "/api/goals/"+g.ID, `{"deadline":"2027-05-31"}`, http.StatusOK); d.Deadline != "2027-05-31" || d.Answer != "" {
+		t.Fatalf("%+v", d)
+	}
 	if p := do("PUT", "/api/goals/"+g.ID, `{"status":"paused"}`, http.StatusOK); p.NextCheckAt != nil {
 		t.Fatalf("%+v", p)
 	}
