@@ -29,5 +29,5 @@ COPY --from=build --chown=65532:65532 /out/data /data
 # Read by jammy-updater. Bump io.jammy.stack when a release needs a changed
 # docker-compose.yml, so the updater sends the owner to the server for it.
 ARG VERSION=dev
-LABEL io.jammy.version=$VERSION io.jammy.stack=1
+LABEL io.jammy.version=$VERSION io.jammy.stack=2
 ENTRYPOINT ["/usr/local/bin/jammy-core"]
