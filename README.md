@@ -24,6 +24,8 @@ See [PLAN.md](PLAN.md) for the full design and security model.
 
 ## Running
 
+You need Docker Engine 28 or newer with Docker Compose.
+
 1. Copy `.env.example` to `.env` and fill it in:
    ```sh
    cp .env.example .env
@@ -47,7 +49,9 @@ See [PLAN.md](PLAN.md) for the full design and security model.
    username and password.
 
 To update by hand, run `docker compose pull && docker compose up -d` here
-(`git pull` first, for releases that change `docker-compose.yml`).
+(`git pull` first, for releases that change `docker-compose.yml`). If Compose
+says a network needs to be recreated, or an old network is still in use, run
+`docker compose down` and then `docker compose up -d`. Your data is kept.
 
 The [Android app](android/README.md) is attached to each
 [GitHub release](../../releases/latest).
