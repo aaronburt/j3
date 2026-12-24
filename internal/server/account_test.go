@@ -250,6 +250,8 @@ func TestAPIKeys(t *testing.T) {
 	}{
 		{read, "GET", "/api/sessions", 200},
 		{read, "POST", "/api/sessions", 403},
+		{read, "POST", "/api/transcribe", 403},
+		{chat, "POST", "/api/transcribe", 503},
 		{read, "GET", "/ws", 403},
 		{read, "GET", "/api/account", 403},
 		{chat, "POST", "/api/sessions", 201},
