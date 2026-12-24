@@ -46,6 +46,11 @@ See [PLAN.md](PLAN.md) for the full design and security model.
 3. Open <http://127.0.0.1:8080>, log in with `JAMMY_ACCESS_TOKEN`, and choose a
    username and password.
 
+Jammy's commands run in its sandbox as an ordinary user. It can write in
+`/workspace`, which is kept, and in its home folder and `/tmp`, which are not.
+It asks you before installing any system package. A `.jammy-bootstrap.sh` in
+`/workspace` also runs without root, so it can no longer run `apt`.
+
 To update by hand, run `docker compose pull && docker compose up -d` here
 (`git pull` first, for releases that change `docker-compose.yml`).
 

@@ -17,8 +17,7 @@ var (
 
 // simpleCommand reports whether command is basic enough to approve without a
 // model, and returns its words. The caller runs those words without a shell.
-// It only reads the text: the workspace's root user can still replace the
-// programs themselves, so the sandbox remains the boundary.
+// It only reads the text: the sandbox remains the boundary.
 func simpleCommand(command string) ([]string, bool) {
 	if !simpleChars.MatchString(command) {
 		return nil, false

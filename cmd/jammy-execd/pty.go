@@ -114,6 +114,7 @@ type ptyRegistry struct {
 	sessions map[string]*ptySession
 	pending  map[string]int
 	dir      string
+	user     *account
 }
 
 func newPTYRegistry(dir string) *ptyRegistry {
@@ -209,9 +210,14 @@ func startPTY(id, dir string, r *ptyRegistry) (*ptySession, error) {
 	cmd := exec.Command("bash", "-l")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	r.user.apply(cmd)
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: ptyDefaultRows, Cols: ptyDefaultCols})
 	if err != nil {
 		return nil, err
+	}
+	if tty, ok := cmd.Stdin.(*os.File); ok && r.user != nil {
+		// So programs can reopen the terminal by name.
+		os.Chown(tty.Name(), int(r.user.uid), -1)
 	}
 	s := &ptySession{
 		id:   id,

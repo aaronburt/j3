@@ -647,6 +647,9 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 	if tc.Name == "browser_click" || tc.Name == "browser_fill" {
 		return a.browserApproval(ctx, headless, sess, history, tc, emit)
 	}
+	if tc.Name == "apt_install" {
+		return a.aptApproval(ctx, headless, sess.ID, tc, emit)
+	}
 	if tc.Name == "browser_open" && localURL(tc.Arguments) {
 		return "Denied: the browser only opens public addresses", false, nil
 	}
