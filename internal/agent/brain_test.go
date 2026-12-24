@@ -242,7 +242,7 @@ func TestSystemPromptOrder(t *testing.T) {
 		"## Workspace context",
 		"<workspace_context>\nCONTEXT-MARKER\n</workspace_context>",
 		"## Skills",
-		"Use skill_load to read a skill in full.",
+		"When a request matches a skill, read it with skill_load before starting and follow it.",
 		"- demo: Demo skill",
 		"SUMMARY-MARKER",
 		"Current time (UTC): ",

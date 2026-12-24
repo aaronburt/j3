@@ -76,13 +76,7 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	if a.Brain != nil {
 		skills, err := a.Brain.Skills()
 		if err == nil && len(skills) > 0 {
-			var b strings.Builder
-			b.WriteString("## Skills\n")
-			b.WriteString("Use skill_load to read a skill in full.")
-			for _, s := range skills {
-				fmt.Fprintf(&b, "\n- %s: %s", s.Name, s.Description)
-			}
-			parts = append(parts, b.String())
+			parts = append(parts, skillIndex(skills))
 		}
 	}
 
