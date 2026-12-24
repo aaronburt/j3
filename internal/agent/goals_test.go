@@ -350,8 +350,11 @@ func TestGoalDeadline(t *testing.T) {
 	const wait = `"state":"waiting","wait_hours":1000,"open_steps":[{"step":1,"waiting_on":"date","why":"the sales"}]}`
 	// A goal nobody gave a date cannot just go to sleep.
 	refused("goal_progress", `{"note":"n",`+wait, "no deadline")
-	refused("goal_progress", `{"note":"n","deadline":"soon"}`, "YYYY-MM-DD")
-	refused("goal_progress", `{"note":"n","deadline":"`+day(-2)+`"}`, "already passed")
+	// Nor can the model pick one itself.
+	refused("goal_progress", `{"note":"n","deadline":"`+day(10)+`"}`, "come from the user")
+	refused("goal_progress", `{"note":"n","deadline":"`+day(10)+`","deadline_quote":"Watch the price"}`, "come from the user")
+	refused("goal_progress", `{"note":"n","deadline":"soon","deadline_quote":"o"}`, "YYYY-MM-DD")
+	refused("goal_progress", `{"note":"n","deadline":"`+day(-2)+`","deadline_quote":"o"}`, "already passed")
 	if g := get(); g.Deadline != "" || g.State != "" {
 		t.Fatalf("%+v", g)
 	}
@@ -360,8 +363,11 @@ func TestGoalDeadline(t *testing.T) {
 	if g := get(); g.Question != "By when?" || g.ContinuesAt() == nil {
 		t.Fatalf("%+v", g)
 	}
+	if _, err := a.Store.AddMessage(ctx, store.Message{SessionID: "s", Role: "user", Text: "I need it\nbefore summer.", PayloadJSON: `{}`}); err != nil {
+		t.Fatal(err)
+	}
 	// The wait stops at the deadline.
-	refused("goal_progress", `{"note":"n","deadline":"`+day(10)+`","deadline_why":"before summer",`+wait, "recorded")
+	refused("goal_progress", `{"note":"n","deadline":"`+day(10)+`","deadline_why":"before summer","deadline_quote":"It before Summer",`+wait, "recorded")
 	g := get()
 	if g.Deadline != day(10) || g.DeadlineWhy != "before summer" || g.ResumeAt == nil || g.ResumeAt.Format("2006-01-02 15:04") != day(10)+" 09:00" {
 		t.Fatalf("%+v %v", g, g.ResumeAt)

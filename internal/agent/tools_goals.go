@@ -103,7 +103,8 @@ func init() {
 					"headline": str("The answer in one line, up to 120 characters, such as \"Get the MeacoFan 1056, but wait for the January sales\""),
 					"detail":   str("What it rests on, in one to three plain sentences, up to 500 characters. No markdown."),
 				}}),
-			schemas.KV("deadline", str(deadlineDesc+" Accepted only while the goal has none.")),
+			schemas.KV("deadline", str(deadlineDesc+" Accepted only while the goal has none, and never a date of your own choosing: if the user has not given one, ask.")),
+			schemas.KV("deadline_quote", str("With deadline: the user's own words that give it, copied exactly from the goal's title, objective or instructions, or from a message of theirs in this chat")),
 			schemas.KV("deadline_why", str("With a date: a few words on where it comes from, up to 80 characters, such as \"before summer\". Shown on the goal.")),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
 			schemas.KV("private_details", str(privateDesc)),
@@ -356,6 +357,7 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		OpenSteps      []heldUp       `json:"open_steps"`
 		Deadline       string         `json:"deadline"`
 		DeadlineWhy    string         `json:"deadline_why"`
+		DeadlineQuote  string         `json:"deadline_quote"`
 		Answer         *struct {
 			Headline string `json:"headline"`
 			Detail   string `json:"detail"`
@@ -398,13 +400,16 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if err != nil {
 		return "", err
 	}
-	card, zone := "", a.userZone(ctx)
-	if in.State == store.StateNeedsUser {
+	card, zone, quoted := "", a.userZone(ctx), false
+	if in.State == store.StateNeedsUser || in.Deadline != "" {
 		rows, err := a.Store.Messages(ctx, bound.SessionID, 0)
 		if err != nil {
 			return "", err
 		}
-		card = openQuestionCard(rows)
+		if in.State == store.StateNeedsUser {
+			card = openQuestionCard(rows)
+		}
+		quoted = userSaid(in.DeadlineQuote, bound, rows)
 	}
 	g, err := a.Store.RecordGoal(ctx, bound.ID, func(g *store.Goal) (store.GoalNote, error) {
 		entry := store.GoalNote{Note: note, Summary: summary}
@@ -428,6 +433,9 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		if d := strings.TrimSpace(in.Deadline); d != "" && d != g.Deadline {
 			if g.Deadline != "" {
 				return entry, errors.New("not recorded: the goal already has a deadline; changing it needs goal_update, which the user approves")
+			}
+			if !quoted {
+				return entry, errors.New("not recorded: a deadline has to come from the user. Give their own words for it in deadline_quote, copied exactly from the goal's title, objective or instructions or from a message of theirs here. If they have not said, leave deadline out and ask them with needs_user")
 			}
 			if err := setDeadline(g, d, in.DeadlineWhy, zone); err != nil {
 				return entry, err
@@ -517,7 +525,7 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 			return entry, err
 		}
 		if in.State == store.StateWaiting && g.Deadline == "" {
-			return entry, errors.New("not recorded: the goal has no deadline. Give one with deadline if it follows from what the user said; otherwise ask them for it: give needs_user with a question that offers likely dates and \"no deadline\", and wait_hours so that the work goes on meanwhile")
+			return entry, errors.New("not recorded: the goal has no deadline. Give one with deadline and deadline_quote if the user has said when; otherwise ask them for it: give needs_user with a question that offers likely dates and \"no deadline\", and wait_hours so that the work goes on meanwhile")
 		}
 		if in.State == store.StateWaiting && g.ResumeAt == nil && (g.NextCheckAt == nil || g.NextCheckAt.Sub(now) > maxSilentWait) {
 			return entry, errors.New("not recorded: no check-in comes within a week, so say with wait_hours when to look again")
@@ -544,6 +552,22 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		}
 	}
 	return out, nil
+}
+
+// userSaid reports whether quote is in what the user approved as the goal or
+// wrote in its chat. The plan does not count: the model drafts it on its own.
+func userSaid(quote string, g store.Goal, rows []store.Message) bool {
+	plain := func(s string) string { return strings.ToLower(oneLine(s)) }
+	if quote = strings.Trim(plain(quote), " .\"'"); quote == "" {
+		return false
+	}
+	said := []string{g.Title, g.Objective, g.Instructions, g.PrivateDetails}
+	for _, m := range rows {
+		if m.Role == "user" {
+			said = append(said, m.Text)
+		}
+	}
+	return slices.ContainsFunc(said, func(s string) bool { return strings.Contains(plain(s), quote) })
 }
 
 // finishedStep is a step the model ticks off.
