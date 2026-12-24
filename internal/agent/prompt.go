@@ -45,6 +45,7 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	if len(a.secrets()) > 0 {
 		parts = append(parts, secretNotice)
 	}
+	parts = append(parts, cardNotice)
 	parts = append(parts, scopeNotice)
 	parts = append(parts, persistenceNotice)
 

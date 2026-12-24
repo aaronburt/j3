@@ -77,7 +77,7 @@ private val fixedTools = listOf(
     "attach_file" to "auto", "vision_analyze" to "auto", "ocr_extract" to "auto", "audio_transcribe" to "auto",
     "audio_speak" to "auto", "mcp_list_resources" to "auto", "mcp_read_resource" to "auto", "ssh_exec" to "smart",
     "http_request" to "ask", "app_save" to "auto", "goal_create" to "ask", "goal_update" to "ask",
-    "goal_progress" to "auto", "schedule_create" to "ask", "schedule_delete" to "ask",
+    "goal_progress" to "auto", "show_card" to "auto", "schedule_create" to "ask", "schedule_delete" to "ask",
 )
 
 private val policies = listOf("auto" to "Auto", "smart" to "Smart", "ask" to "Ask", "deny" to "Deny")

@@ -16,6 +16,7 @@ import {
   uploadFile,
   uploadPreviewURL,
   type AttachmentJSON,
+  type CardAnswer,
   type ChatItem,
   type MessageJSON,
   type ProviderModelJSON,
@@ -24,12 +25,14 @@ import {
   type UploadJSON,
 } from "./api";
 import { stepsSummary, toolWords } from "./activity";
+import { cardText, lockCards, settleCards } from "./cards";
 import { Hello } from "./Hello";
 import { useIntro } from "./intro";
 import { Icon, Jar } from "./icons";
 import { CopyButton, Markdown, useCopyFeedback } from "./markdown";
 import { approvalSummary } from "./approvalSummary";
 import { applyToolOutput, matchMentionCommands, matchSlashCommands, parseArguments, parseGoalCommand, secretPlaceholder, splitUserMessage, toChatItems, toolItem, upsertApproval, type ToolItem } from "./messages";
+import { ReplyCard } from "./ReplyCard";
 import { SecretForm } from "./SecretForm";
 import { protectTokens, snapCaret, splitTokens } from "./secretTokens";
 import type { ToolVisibility } from "./Settings";
@@ -377,7 +380,8 @@ export function Chat({
           }
           remoteTurn.current = true;
           const text = event.text ?? "";
-          setItems(sessionId, (xs) => [...xs, { type: "user", at: new Date().toISOString(), text }]);
+          const answer = event.card_answer;
+          setItems(sessionId, (xs) => [...settleCards(xs, answer), { type: "user", at: new Date().toISOString(), text, ...(answer ? { answer } : {}) }]);
           break;
         }
         case "token_delta": {
@@ -417,6 +421,12 @@ export function Chat({
           const id = event.tool_call_id ?? "";
           const current = toolItems.current.get(id);
           if (!current) break;
+          const card = event.card;
+          if (card) {
+            toolItems.current.delete(id);
+            setItems(sessionId, (xs) => xs.map((x) => (x === current ? { type: "card", card } : x)));
+            break;
+          }
           const text = event.text ?? "";
           const updated = applyToolOutput(current, text);
           toolItems.current.set(id, updated);
@@ -440,7 +450,10 @@ export function Chat({
         case "approval_resolved": {
           const state = event.text === "approved" ? "approved" : "denied";
           const id = event.tool_call_id ?? "";
-          setItems(sessionId, (xs) => xs.map((x) => (x.type === "approval" && x.toolCallId === id && x.state === "pending" ? { ...x, state } : x)));
+          setItems(sessionId, (xs) => {
+            const next = xs.map((x): ChatItem => (x.type === "approval" && x.toolCallId === id && x.state === "pending" ? { ...x, state } : x));
+            return state === "approved" ? lockCards(next) : next;
+          });
           break;
         }
         case "cost_update": {
@@ -536,7 +549,7 @@ export function Chat({
     localPrompts.current += 1;
     liveEventEpoch.current += 1;
     setItems(sessionId, (xs) => [
-      ...xs,
+      ...settleCards(xs),
       {
         type: "user",
         text: prompt,
@@ -551,6 +564,18 @@ export function Chat({
       ...(goalTask && !steering ? { goal: true } : {}),
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
     });
+    return true;
+  };
+
+  const sendAnswer = (answer: CardAnswer, change: boolean) => {
+    if (!sessionId || !socket || !connected) return false;
+    const steering = running;
+    setError("");
+    setRunning(true);
+    localPrompts.current += 1;
+    liveEventEpoch.current += 1;
+    setItems(sessionId, (xs) => [...settleCards(xs, answer), { type: "user", text: "", answer, ...(steering ? { steering: true } : {}) }]);
+    socket.send({ type: "card_answer", session_id: sessionId, answer, change });
     return true;
   };
 
@@ -715,6 +740,10 @@ export function Chat({
   const rendered: ReactNode[] = [];
   for (let i = 0; i < items.length; ) {
     const item = items[i];
+    if (item.type === "user" && item.answer) {
+      i++;
+      continue;
+    }
     if (item.type === "user") {
       rendered.push(<UserBubble
           key={`user-${i}`}
@@ -742,6 +771,7 @@ export function Chat({
         toolVisibility={toolVisibility}
         audioOutEnabled={audioOutEnabled}
         onDecide={decide}
+        onAnswer={sendAnswer}
         onDelete={!running ? () => removeMessages(Array.from(new Set(turn.flatMap((x) => (x.type !== "approval" && x.id !== undefined ? [x.id] : [])))) ) : undefined}
       />,
     );
@@ -1740,6 +1770,7 @@ function BotTurn({
   toolVisibility,
   audioOutEnabled,
   onDecide,
+  onAnswer,
   onDelete,
 }: {
   items: ChatItem[];
@@ -1749,13 +1780,14 @@ function BotTurn({
   toolVisibility: ToolVisibility;
   audioOutEnabled: boolean;
   onDecide: (item: ChatItem, s: "approved" | "denied") => void;
+  onAnswer: (answer: CardAnswer, change: boolean) => boolean;
   onDelete?: () => void;
 }) {
   const [showMeta, setShowMeta] = useState(false);
   const lastItem = items[items.length - 1];
   const streamingIndex = active && lastItem?.type === "assistant" ? items.length - 1 : -1;
   const assistantItems = items.filter((x): x is Extract<ChatItem, { type: "assistant" }> => x.type === "assistant" && x.text !== "");
-  const copyValue = assistantItems.map((x) => x.text).join("\n\n");
+  const copyValue = items.flatMap((x) => (x.type === "assistant" && x.text !== "" ? [x.text] : x.type === "card" ? [cardText(x.card)] : [])).join("\n\n");
   let tokensIn = 0;
   let tokensOut = 0;
   let cost = 0;
@@ -1799,6 +1831,9 @@ function BotTurn({
       i = j;
       continue;
     }
+    if (item.type === "card") {
+      body.push(<ReplyCard key={`card-${item.card.id}`} card={item.card} onAnswer={onAnswer} />);
+    }
     if (item.type === "assistant") {
       const streaming = i === streamingIndex;
       body.push(
@@ -1811,7 +1846,7 @@ function BotTurn({
     i++;
   }
   const botAt = assistantItems.length > 0 ? assistantItems[assistantItems.length - 1].at : undefined;
-  if (assistantItems.length > 0 || hasStats) {
+  if (copyValue || hasStats) {
     body.push(
       <div className={cx("foot", showMeta && "show-meta")} key="foot">
         <CopyButton text={copyValue} />

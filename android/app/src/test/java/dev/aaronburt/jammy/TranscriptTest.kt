@@ -3,7 +3,11 @@ package dev.aaronburt.jammy
 import dev.aaronburt.jammy.chat.ChatItem
 import dev.aaronburt.jammy.chat.Decision
 import dev.aaronburt.jammy.chat.Transcript
+import dev.aaronburt.jammy.chat.chatRows
 import dev.aaronburt.jammy.chat.parsePrompt
+import dev.aaronburt.jammy.net.CardAnswer
+import dev.aaronburt.jammy.net.CardField
+import dev.aaronburt.jammy.ui.fieldText
 import dev.aaronburt.jammy.net.ApiJson
 import dev.aaronburt.jammy.net.Message
 import dev.aaronburt.jammy.net.ServerEvent
@@ -17,6 +21,45 @@ class TranscriptTest {
 
     private fun event(type: String, text: String = "", call: String = "", name: String = "", arguments: String = "") =
         ServerEvent(type, "s", text, toolCallId = call, name = name, arguments = arguments)
+
+    @Test
+    fun aCardTakesThePlaceOfItsCallAndIsSettledByAnAnswer() {
+        val rows = ApiJson.decodeFromString(
+            ListSerializer(Message.serializer()),
+            """[
+              {"id":1,"role":"assistant","text":"","payload":{"tool_calls":[{"id":"c1","function":{"name":"show_card","arguments":"{}"}}]}},
+              {"id":2,"role":"tool","text":"card shown","tool_call_id":"c1","payload":null,
+               "card":{"id":"c1","kind":"question","title":"Tea or coffee?","options":[{"label":"Tea"},{"label":"Coffee"}],"state":"open"}}
+            ]""",
+        )
+        val history = Transcript.of(rows)
+        assertEquals("open", (history.items.single() as ChatItem.Shown).card.state)
+
+        val answered = history.answered(CardAnswer("c1", option = 2))
+        val card = (answered.items[0] as ChatItem.Shown).card
+        assertEquals("answered", card.state)
+        assertTrue(card.canChange)
+        // The answer shows on the card, not as a bubble.
+        assertEquals(1, chatRows(answered.items).size)
+        // The server's echo does not add a second one.
+        assertEquals(answered.items.size, answered.apply(ServerEvent("user_message", "s", cardAnswer = CardAnswer("c1", option = 2))).items.size)
+
+        val approved = answered.feed(
+            event("approval_required", call = "a1", name = "shell_exec"),
+            event("approval_resolved", "approved", call = "a1"),
+        )
+        assertEquals(false, (approved.items[0] as ChatItem.Shown).card.canChange)
+
+        val typed = history.sent("never mind", emptyList())
+        assertEquals("chat", (typed.items[0] as ChatItem.Shown).card.state)
+    }
+
+    @Test
+    fun aNumberReadsWithItsUnit() {
+        assertEquals("£3", fieldText(CardField(type = "slider", unit = "£"), "3"))
+        assertEquals("3 miles", fieldText(CardField(type = "number", unit = "miles"), "3"))
+        assertEquals("Morning", fieldText(CardField(type = "pick"), "Morning"))
+    }
 
     @Test
     fun historyPairsToolCallsWithTheirOutput() {

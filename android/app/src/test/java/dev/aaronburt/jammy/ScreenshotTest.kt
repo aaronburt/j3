@@ -7,6 +7,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.aaronburt.jammy.chat.ChatItem
+import dev.aaronburt.jammy.net.Card
+import dev.aaronburt.jammy.net.CardAnswer
+import dev.aaronburt.jammy.net.CardField
+import dev.aaronburt.jammy.net.CardOption
+import dev.aaronburt.jammy.net.CardSection
 import dev.aaronburt.jammy.net.GoalNote
 import dev.aaronburt.jammy.net.GoalStep
 import dev.aaronburt.jammy.net.Goal
@@ -48,6 +53,46 @@ class ScreenshotTest {
         compose.setContent { JammyTheme(dark) { App(state, object : Actions {}) } }
         compose.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
+
+    private val question = Card(
+        "c1", "question", "Which backups should go?",
+        options = listOf(CardOption("Keep them all"), CardOption("Delete the old ones", "Frees 40 GB")),
+        state = "open",
+    )
+    private val form = Card(
+        "c2", "form", "A few details for the quotes",
+        fields = listOf(
+            CardField("When", "date", "2027-01-12"),
+            CardField("Rooms", "number", "3", 1.0, 9.0, 1.0),
+            CardField("Budget", "slider", "1200", 500.0, 3000.0, 100.0, "£"),
+            CardField("Time", "pick", "Morning", choices = listOf("Morning", "Afternoon", "Evening")),
+        ),
+        state = "open",
+    )
+    private val summary = Card(
+        "c3", "summary", "The mid-range paint is the one to buy",
+        "It covers in two coats and washes well.",
+        warning = "Prices were read today and may change.",
+        sections = listOf(CardSection("Why", "Reviews say it marks less than the cheap one.")),
+    )
+
+    @Test
+    fun cardQuestionAndSummary() = capture("cards-question", chatOf(ChatItem.User("Sort out my backups"), ChatItem.Shown(summary), ChatItem.Shown(question)))
+
+    @Test
+    fun cardForm() = capture("cards-form", chatOf(ChatItem.User("Get quotes for painting"), ChatItem.Shown(form)), dark = true)
+
+    @Test
+    fun cardsAnswered() = capture(
+        "cards-answered",
+        chatOf(
+            ChatItem.Shown(question.copy(state = "answered", answer = CardAnswer("c1", option = 1), canChange = true)),
+            ChatItem.Shown(form.copy(state = "answered", answer = CardAnswer("c2", values = listOf("2027-01-12", "3", "1200", "Morning")))),
+        ),
+    )
+
+    @Test
+    fun cardOnAGoal() = capture("cards-goal", ready.copy(tab = Tab.GOALS, goals = listOf(goals[0].copy(question = "Which backups should go?", card = question))))
 
     @Test
     fun signIn() = capture("sign-in", AppState(phase = Phase.SIGNED_OUT))

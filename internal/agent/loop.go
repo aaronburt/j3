@@ -30,7 +30,9 @@ const (
 	// maxSteerRestarts caps how many times steering may restart a step
 	// without counting it against maxSteps. Past the cap, restarts use up
 	// steps, so a stream of steers cannot keep a capped turn running forever.
-	maxSteerRestarts    = 20
+	maxSteerRestarts = 20
+	// maxRestored caps how many messages restoreRequest puts back.
+	maxRestored         = 10
 	defaultSessionTitle = "New session"
 	systemPrompt        = "You are Jammy, an autonomous assistant working inside a sandboxed Linux workspace. " +
 		"Use tools only when needed to fulfil the user's request, and verify any work you perform before answering. " +
@@ -116,11 +118,19 @@ type Event struct {
 	TokensIn   int     `json:"tokens_in,omitempty"`
 	TokensOut  int     `json:"tokens_out,omitempty"`
 	CostUSD    float64 `json:"cost_usd,omitempty"`
+	// Card is the card that a show_card call put in the chat.
+	Card *CardView `json:"card,omitempty"`
+	// CardAnswer is set on a user_message that answers a card.
+	CardAnswer *CardAnswer `json:"card_answer,omitempty"`
 }
 
 type SteerInput struct {
 	Prompt      string
 	Attachments []Attachment
+	// Card is set when Prompt stands for an answer to a card.
+	Card *CardAnswer
+	// automatic is set when the user did not send this themselves.
+	automatic bool
 }
 
 var ErrTurnAlreadyRunning = errors.New("a turn is already running for this session")
@@ -295,7 +305,31 @@ func autoTitle(prompt string) string {
 }
 
 func (a *Agent) persist(ctx context.Context, sessionID string, m schemas.ChatMessage, turn llm.Turn) error {
+	return a.persistWith(ctx, sessionID, m, turn, messageExtras{})
+}
+
+// messagePayload is m as it is stored, with this app's own fields added. They
+// are dropped again when the message is loaded for the model.
+func messagePayload(m schemas.ChatMessage, x messageExtras) ([]byte, error) {
 	payload, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	extra, err := json.Marshal(x)
+	if err != nil || string(extra) == "{}" {
+		return payload, err
+	}
+	merged := map[string]json.RawMessage{}
+	for _, part := range [][]byte{payload, extra} {
+		if err := json.Unmarshal(part, &merged); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(merged)
+}
+
+func (a *Agent) persistWith(ctx context.Context, sessionID string, m schemas.ChatMessage, turn llm.Turn, x messageExtras) error {
+	payload, err := messagePayload(m, x)
 	if err != nil {
 		return err
 	}
@@ -347,20 +381,28 @@ func (a *Agent) load(ctx context.Context, sess store.Session) (loaded, error) {
 // the history. Compaction may cut inside a long turn, and both the model and
 // the approval classifier still need the request that turn is working on.
 func (a *Agent) restoreRequest(ctx context.Context, sess store.Session, l *loaded) error {
-	r, err := a.Store.LastUserMessage(ctx, sess.ID, sess.CompactedBeforeID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
+	// A tap on a card says little without what the user asked before it.
+	for before, n := sess.CompactedBeforeID, 0; n < maxRestored; n++ {
+		r, err := a.Store.LastUserMessage(ctx, sess.ID, before)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var m schemas.ChatMessage
+		if err := json.Unmarshal([]byte(r.PayloadJSON), &m); err != nil {
+			return fmt.Errorf("message %d: %w", r.ID, err)
+		}
+		tapped := isTappedAnswer(messageText(m))
+		stampMessage(&m, r.CreatedAt)
+		l.ids = append([]int64{r.ID}, l.ids...)
+		l.msgs = append([]schemas.ChatMessage{m}, l.msgs...)
+		if !tapped {
+			return nil
+		}
+		before = r.ID - 1
 	}
-	if err != nil {
-		return err
-	}
-	var m schemas.ChatMessage
-	if err := json.Unmarshal([]byte(r.PayloadJSON), &m); err != nil {
-		return fmt.Errorf("message %d: %w", r.ID, err)
-	}
-	stampMessage(&m, r.CreatedAt)
-	l.ids = append([]int64{r.ID}, l.ids...)
-	l.msgs = append([]schemas.ChatMessage{m}, l.msgs...)
 	return nil
 }
 
@@ -392,51 +434,26 @@ func estimateTokens(msgs []schemas.ChatMessage) int {
 	return n / 4
 }
 
-func (a *Agent) persistUserMessage(ctx context.Context, sessionID, text string, attachments []Attachment) error {
-	m := textMessage(schemas.ChatMessageRoleUser, text)
-	var payload []byte
-	var err error
-	if len(attachments) > 0 {
-		raw := map[string]any{
-			"role":        string(m.Role),
-			"content":     text,
-			"attachments": attachments,
-		}
-		payload, err = json.Marshal(raw)
-	} else {
-		payload, err = json.Marshal(m)
-	}
-	if err != nil {
-		return err
-	}
-	_, err = a.Store.AddMessage(ctx, store.Message{
-		SessionID:   sessionID,
-		Role:        string(m.Role),
-		Text:        text,
-		PayloadJSON: string(payload),
-	})
-	return err
-}
-
-func (a *Agent) persistUserInput(ctx context.Context, sessionID, prompt string, attachments []Attachment, emit func(Event)) error {
-	userText := prompt
-	if len(attachments) > 0 {
-		prefix := a.preprocessAttachments(ctx, sessionID, attachments, emit)
+func (a *Agent) persistUserInput(ctx context.Context, sessionID string, in SteerInput, emit func(Event)) error {
+	userText := in.Prompt
+	if len(in.Attachments) > 0 {
+		prefix := a.preprocessAttachments(ctx, sessionID, in.Attachments, emit)
 		if strings.TrimSpace(userText) == "" {
 			userText = attachmentOnlyPrompt
 		}
 		userText = prefix + "\n" + userText
 	}
-	if err := a.persistUserMessage(ctx, sessionID, userText, attachments); err != nil {
+	extras := messageExtras{Attachments: in.Attachments, CardAnswer: in.Card, Automatic: in.automatic}
+	if err := a.persistWith(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, userText), llm.Turn{}, extras); err != nil {
 		return err
 	}
-	emit(Event{Type: "user_message", SessionID: sessionID, Text: prompt})
+	emit(Event{Type: "user_message", SessionID: sessionID, Text: in.Prompt, CardAnswer: in.Card})
 	return nil
 }
 
 func (a *Agent) applySteer(ctx context.Context, sessionID string, run *steerRun, emit func(Event)) error {
 	for _, in := range run.drain() {
-		if err := a.persistUserInput(ctx, sessionID, in.Prompt, in.Attachments, emit); err != nil {
+		if err := a.persistUserInput(ctx, sessionID, in, emit); err != nil {
 			return err
 		}
 		emit(Event{Type: "steer_applied", SessionID: sessionID})
@@ -452,6 +469,7 @@ type runOptions struct {
 	headless    bool
 	subagent    bool
 	goal        bool
+	card        *CardAnswer
 }
 
 func (a *Agent) Run(ctx context.Context, sessionID, prompt string, emit func(Event)) error {
@@ -527,14 +545,14 @@ func (a *Agent) PostReport(ctx context.Context, sessionID, jobName, report strin
 	}
 	defer func() {
 		for _, in := range a.detachRun(sessionID, run) {
-			if err := a.persistUserInput(context.WithoutCancel(ctx), sessionID, in.Prompt, in.Attachments, emit); err != nil {
+			if err := a.persistUserInput(context.WithoutCancel(ctx), sessionID, in, emit); err != nil {
 				log.Printf("scheduled report: keep message: %v", err)
 			}
 		}
 		emit(Event{Type: "turn_done", SessionID: sessionID})
 	}()
 	marker := fmt.Sprintf("Scheduled job %q ran.", jobName)
-	if err := a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, marker), llm.Turn{}); err != nil {
+	if err := a.persistWith(ctx, sessionID, textMessage(schemas.ChatMessageRoleUser, marker), llm.Turn{}, messageExtras{Automatic: true}); err != nil {
 		return err
 	}
 	return a.persist(ctx, sessionID, textMessage(schemas.ChatMessageRoleAssistant, report), llm.Turn{})
@@ -651,17 +669,17 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 	}
 }
 
-func (a *Agent) persistToolMessage(ctx context.Context, sessionID, toolCallID, result string) error {
+func (a *Agent) persistToolMessage(ctx context.Context, sessionID, toolCallID, result string, x messageExtras) error {
 	msg := textMessage(schemas.ChatMessageRoleTool, result)
 	id := toolCallID
 	msg.ChatToolMessage = &schemas.ChatToolMessage{ToolCallID: &id}
-	return a.persist(context.WithoutCancel(ctx), sessionID, msg, llm.Turn{})
+	return a.persistWith(context.WithoutCancel(ctx), sessionID, msg, llm.Turn{}, x)
 }
 
 func (a *Agent) abortToolCalls(ctx context.Context, sessionID string, calls []llm.ToolCall, cause error) error {
 	var repairErr error
 	for _, tc := range calls {
-		if err := a.persistToolMessage(ctx, sessionID, tc.ID, "Cancelled"); err != nil && repairErr == nil {
+		if err := a.persistToolMessage(ctx, sessionID, tc.ID, "Cancelled", messageExtras{}); err != nil && repairErr == nil {
 			repairErr = err
 		}
 	}
@@ -714,6 +732,12 @@ func (a *Agent) RunGoal(ctx context.Context, handle *TurnHandle, prompt string, 
 	return a.execute(ctx, runOptions{sessionID: handle.sessionID, prompt: goalPrompt(prompt), attachments: attachments, goal: true}, handle.run, emit)
 }
 
+// hasGoal reports whether the session is the chat of an active saved goal.
+func (a *Agent) hasGoal(ctx context.Context, sessionID string) bool {
+	g, err := a.Store.GoalBySession(ctx, sessionID)
+	return err == nil && g.Status == store.GoalActive
+}
+
 func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emit func(Event)) error {
 	sessionID := opts.sessionID
 	defer func() {
@@ -724,7 +748,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		for _, in := range remaining {
-			if err := a.persistUserInput(flushCtx, sessionID, in.Prompt, in.Attachments, emit); err == nil {
+			if err := a.persistUserInput(flushCtx, sessionID, in, emit); err == nil {
 				emit(Event{Type: "steer_applied", SessionID: sessionID})
 			}
 		}
@@ -740,7 +764,9 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	if opts.goal {
 		maxSteps, extendBy, maxExtensions = a.Config.Load().GoalLimits()
 	}
-	if err := a.persistUserInput(ctx, sessionID, opts.prompt, opts.attachments, emit); err != nil {
+	unattended, _ := ctx.Value(unattendedKey{}).(bool)
+	first := SteerInput{Prompt: opts.prompt, Attachments: opts.attachments, Card: opts.card, automatic: unattended || opts.headless || opts.subagent}
+	if err := a.persistUserInput(ctx, sessionID, first, emit); err != nil {
 		return err
 	}
 	if sess.Title == defaultSessionTitle {
@@ -768,11 +794,14 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 	if opts.subagent {
 		tools = slices.DeleteFunc(tools, func(t schemas.ChatTool) bool { return t.Function != nil && t.Function.Name == "subagent_run" })
 	}
+	if opts.headless || opts.subagent || (unattended && !a.hasGoal(ctx, sessionID)) {
+		// Nobody is there to read a card: these runs end in a report.
+		tools = slices.DeleteFunc(tools, func(t schemas.ChatTool) bool { return t.Function != nil && t.Function.Name == "show_card" })
+	}
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	// Whether this chat tracks a goal is looked up when it matters: a goal can be
 	// deleted while its chat goes on.
-	unattended, _ := ctx.Value(unattendedKey{}).(bool)
 	goal := &goalTurn{unattended: unattended}
 	goal.newInput(ctx, a, sessionID)
 
@@ -848,8 +877,19 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			return err
 		}
 		for i := range turn.ToolCalls {
-			if turn.ToolCalls[i].ID == "" {
-				turn.ToolCalls[i].ID = fmt.Sprintf("call_%s_%d_%d_%s", sessionID, step, i, rand.Text())
+			tc := &turn.ToolCalls[i]
+			if tc.Name == "show_card" && tc.ID != "" {
+				// An answer names its card by this id, so it must be the only one.
+				used, err := a.Store.HasToolResult(ctx, sessionID, tc.ID)
+				if err != nil {
+					return err
+				}
+				if used || slices.ContainsFunc(turn.ToolCalls[:i], func(o llm.ToolCall) bool { return o.ID == tc.ID }) {
+					tc.ID = ""
+				}
+			}
+			if tc.ID == "" {
+				tc.ID = fmt.Sprintf("call_%s_%d_%d_%s", sessionID, step, i, rand.Text())
 			}
 		}
 		if err := a.persist(ctx, sessionID, turn.Message(), turn); err != nil {
@@ -873,9 +913,14 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			emit(Event{Type: "turn_done", SessionID: sessionID})
 			return nil
 		}
+		asked, cards := false, 0
 		for i, tc := range turn.ToolCalls {
 			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-			result, execute, err := a.checkApproval(ctx, opts.headless, sess, hist.msgs, tc, emit)
+			approved := false
+			result, execute, err := a.checkApproval(ctx, opts.headless, sess, hist.msgs, tc, func(e Event) {
+				approved = approved || (e.Type == "approval_resolved" && e.Text == "approved")
+				emit(e)
+			})
 			if err != nil {
 				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 			}
@@ -893,11 +938,32 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			if err := ctx.Err(); err != nil {
 				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
 			}
-			emit(Event{Type: "tool_output", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Text: result})
-			if err := a.persistToolMessage(ctx, sessionID, tc.ID, result); err != nil {
+			extras := messageExtras{Approved: approved}
+			card := shownCard(tc, result)
+			if card != nil {
+				extras.Card = &card.Card
+				cards++
+			}
+			emit(Event{Type: "tool_output", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Text: result, Card: card})
+			if err := a.persistToolMessage(ctx, sessionID, tc.ID, result, extras); err != nil {
 				return err
 			}
+			if card != nil && card.asks() {
+				asked, goal.card = true, true
+				if goal.state == store.StateNeedsUser {
+					// The question was recorded just before its card was shown.
+					if err := a.Store.SetGoalCard(ctx, sessionID, card.ID); err != nil {
+						return err
+					}
+				}
+			}
 			emit(Event{Type: "tool_end", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name})
+		}
+		// A card is the whole reply: a question waits for its answer, and a
+		// summary needs no text after it. A goal still has its state to record.
+		if (asked || cards == len(turn.ToolCalls)) && !a.hasGoal(ctx, sessionID) && a.finishRun(sessionID, run) {
+			emit(Event{Type: "turn_done", SessionID: sessionID})
+			return nil
 		}
 	}
 	emit(Event{Type: "error", SessionID: sessionID, Text: fmt.Sprintf("stopped after %d steps", maxSteps)})

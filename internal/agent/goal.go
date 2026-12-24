@@ -49,6 +49,7 @@ func (a *Agent) goalExtend(ctx context.Context, sess store.Session, history []sc
 	payload, err := json.Marshal(map[string]any{
 		"latest_user_request":   recentUserRequest(history),
 		"earlier_user_requests": earlierUserRequests(history),
+		"card_answers":          recentCardAnswers(history),
 		"conversation_summary":  clipText(sess.CompactionSummary, classifierSummaryRunes),
 		"recent":                recent,
 	})

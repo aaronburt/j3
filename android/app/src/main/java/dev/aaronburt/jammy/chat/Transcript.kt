@@ -2,6 +2,8 @@ package dev.aaronburt.jammy.chat
 
 import dev.aaronburt.jammy.net.ApiJson
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.net.Card
+import dev.aaronburt.jammy.net.CardAnswer
 import dev.aaronburt.jammy.net.Message
 import dev.aaronburt.jammy.net.ServerEvent
 import kotlinx.serialization.builtins.ListSerializer
@@ -14,7 +16,10 @@ import kotlinx.serialization.json.contentOrNull
 enum class Decision { PENDING, APPROVED, DENIED, CANCELLED }
 
 sealed interface ChatItem {
-    data class User(val text: String, val attachments: List<Attachment> = emptyList()) : ChatItem
+    /** [answer] is set when this answered a card, which then shows it in place of a bubble. */
+    data class User(val text: String, val attachments: List<Attachment> = emptyList(), val answer: CardAnswer? = null) : ChatItem
+
+    data class Shown(val card: Card) : ChatItem
 
     /** [saved] is false while the text is still streaming. */
     data class Reply(val text: String, val saved: Boolean = false) : ChatItem
@@ -45,13 +50,16 @@ data class Transcript(
     val echoes: Int = 0,
 ) {
     fun sent(text: String, attachments: List<Attachment>): Transcript =
-        copy(items = items + ChatItem.User(text, attachments), running = true, error = null, echoes = echoes + 1)
+        copy(items = settleCards(items, null) + ChatItem.User(text, attachments), running = true, error = null, echoes = echoes + 1)
+
+    fun answered(answer: CardAnswer): Transcript =
+        copy(items = settleCards(items, answer) + ChatItem.User("", answer = answer), running = true, error = null, echoes = echoes + 1)
 
     fun apply(e: ServerEvent): Transcript = when (e.type) {
         // A session_watch replay starts here and then repeats the partial
         // reply, so drop any half-streamed one first.
         "turn_started" -> copy(running = true, error = null, items = items.dropLastWhile { it is ChatItem.Reply && !it.saved })
-        "user_message" -> if (echoes > 0) copy(echoes = echoes - 1) else copy(items = items + ChatItem.User(e.text))
+        "user_message" -> if (echoes > 0) copy(echoes = echoes - 1) else copy(items = settleCards(items, e.cardAnswer) + ChatItem.User(e.text, answer = e.cardAnswer))
         "token_delta" -> {
             val last = items.lastOrNull()
             if (last is ChatItem.Reply && !last.saved) {
@@ -66,12 +74,17 @@ data class Transcript(
             else copy(items = items + ChatItem.Tool(e.toolCallId, e.name, toolSummary(e.name, e.arguments)))
         "tool_output" -> {
             val index = items.indexOfLast { it is ChatItem.Tool && it.callId == e.toolCallId }
-            if (index < 0) this else copy(items = items.toMutableList().also { it[index] = (it[index] as ChatItem.Tool).withOutput(e.text) })
+            if (index < 0) this
+            else copy(items = items.toMutableList().also {
+                it[index] = e.card?.let { card -> ChatItem.Shown(card) } ?: (it[index] as ChatItem.Tool).withOutput(e.text)
+            })
         }
         "approval_required" ->
             if (items.any { it is ChatItem.Approval && it.id == e.toolCallId }) this
             else copy(items = items + ChatItem.Approval(e.toolCallId, e.name, e.text, e.reason))
-        "approval_resolved" -> decide(e.toolCallId, if (e.text == "approved") Decision.APPROVED else Decision.DENIED)
+        "approval_resolved" ->
+            if (e.text == "approved") decide(e.toolCallId, Decision.APPROVED).let { it.copy(items = it.items.map(::locked)) }
+            else decide(e.toolCallId, Decision.DENIED)
         "turn_done" -> copy(
             running = false,
             echoes = 0,
@@ -96,7 +109,7 @@ data class Transcript(
             for (row in rows) {
                 val payload = row.payload as? JsonObject
                 when (row.role) {
-                    "user" -> items += ChatItem.User(displayText(row.text), attachments(payload?.get("attachments")))
+                    "user" -> items += ChatItem.User(displayText(row.text), attachments(payload?.get("attachments")), row.cardAnswer)
                     "assistant" -> {
                         if (row.text.isNotEmpty()) items += ChatItem.Reply(row.text, saved = true)
                         for (call in (payload?.get("tool_calls") as? JsonArray).orEmpty()) {
@@ -108,7 +121,10 @@ data class Transcript(
                             items += ChatItem.Tool(id, name, toolSummary(name, function.string("arguments")))
                         }
                     }
-                    "tool" -> tools[row.toolCallId]?.let { items[it] = (items[it] as ChatItem.Tool).withOutput(row.text) }
+                    "tool" -> tools[row.toolCallId]?.let { at ->
+                        val call = items[at] as? ChatItem.Tool ?: return@let
+                        items[at] = row.card?.let { ChatItem.Shown(it) } ?: call.withOutput(row.text)
+                    }
                 }
             }
             return Transcript(items)
@@ -154,6 +170,25 @@ data class Transcript(
         private fun JsonObject.string(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     }
 }
+
+fun Card.answeredWith(answer: CardAnswer): Card = copy(state = "answered", answer = answer, canChange = true)
+
+/**
+ * Settles the cards of a chat when the user sends something: the card it
+ * answers, if any, takes the answer, and any other can no longer be answered.
+ */
+private fun settleCards(items: List<ChatItem>, answer: CardAnswer?): List<ChatItem> = items.map {
+    when {
+        it !is ChatItem.Shown -> it
+        answer != null && it.card.id == answer.card -> ChatItem.Shown(it.card.answeredWith(answer))
+        it.card.state == "open" -> ChatItem.Shown(it.card.copy(state = "chat"))
+        else -> locked(it)
+    }
+}
+
+/** An approved command may already have acted on an answer, so it can no longer be changed. */
+private fun locked(item: ChatItem): ChatItem =
+    if (item is ChatItem.Shown && item.card.canChange) ChatItem.Shown(item.card.copy(canChange = false)) else item
 
 /** Splits "/goal <task>" into the task and whether it is a goal. */
 fun parsePrompt(input: String): Pair<String, Boolean> {

@@ -117,6 +117,7 @@ func NormalizeGoal(g *store.Goal, now time.Time) error {
 	if g.Status != store.GoalActive {
 		next = nil
 		g.Question = ""
+		g.CardID = ""
 		g.State = ""
 		g.ResumeAt = nil
 	}
