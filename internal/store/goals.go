@@ -59,6 +59,8 @@ type Goal struct {
 	// ResumeAt is when the heartbeat may next carry on with the open steps. It
 	// is nil when only the user or the schedule can move the goal on.
 	ResumeAt *time.Time
+	// CardID is the card in the goal's chat that asks Question, or "".
+	CardID string
 }
 
 // OpenSteps reports whether the plan has work left, or is still to be drafted.
@@ -90,14 +92,14 @@ type GoalNote struct {
 	CreatedAt time.Time
 }
 
-const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy, state, resume_at`
+const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy, state, resume_at, card_id`
 
 func scanGoal(r scanner) (Goal, error) {
 	var g Goal
 	var plan string
 	err := r.Scan(&g.ID, &g.Title, &g.Objective, &plan, &g.Schedule, &g.Status, &g.Question, &g.SessionID,
 		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt, &g.PrivateDetails,
-		&g.Instructions, &g.NeedsTidy, &g.State, &g.ResumeAt)
+		&g.Instructions, &g.NeedsTidy, &g.State, &g.ResumeAt, &g.CardID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
@@ -186,11 +188,11 @@ func (s *Store) RecordGoal(ctx context.Context, id string, change func(g *Goal) 
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE goals SET title = ?, objective = ?, plan_json = ?, schedule = ?, status = ?, question = ?, session_id = ?,
-		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, instructions = ?, needs_tidy = ?, state = ?, resume_at = ?,
+		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, instructions = ?, needs_tidy = ?, state = ?, resume_at = ?, card_id = ?,
 		   updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		g.Title, g.Objective, plan, g.Schedule, g.Status, g.Question, g.SessionID,
 		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, g.PrivateDetails,
-		g.Instructions, g.NeedsTidy, g.State, g.ResumeAt, id); err != nil {
+		g.Instructions, g.NeedsTidy, g.State, g.ResumeAt, g.CardID, id); err != nil {
 		return Goal{}, err
 	}
 	if note.Note != "" {
@@ -333,6 +335,13 @@ func (s *Store) DeleteGoal(ctx context.Context, id string) error {
 // session, if any: the user has answered in its chat, so the heartbeat may
 // carry on with what was waiting for it.
 func (s *Store) ClearGoalQuestion(ctx context.Context, sessionID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE goals SET question = '', state = '', resume_at = ? WHERE session_id = ? AND question != ''`, time.Now().UTC(), sessionID)
+	_, err := s.db.ExecContext(ctx, `UPDATE goals SET question = '', card_id = '', state = '', resume_at = ? WHERE session_id = ? AND question != ''`, time.Now().UTC(), sessionID)
+	return err
+}
+
+// SetGoalCard notes the card that asks the open question of the goal tracked by
+// the session, if it has one.
+func (s *Store) SetGoalCard(ctx context.Context, sessionID, cardID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE goals SET card_id = ? WHERE session_id = ? AND question != ''`, cardID, sessionID)
 	return err
 }

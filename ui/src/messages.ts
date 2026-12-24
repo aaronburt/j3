@@ -234,7 +234,7 @@ export function toChatItems(rows: MessageJSON[]): ChatItem[] {
   for (const row of rows) {
     if (row.role === "user") {
       const attachments = payloadAttachments(row.payload);
-      items.push({ type: "user", id: row.id, at: row.created_at, text: row.text, attachments });
+      items.push({ type: "user", id: row.id, at: row.created_at, text: row.text, attachments, ...(row.card_answer ? { answer: row.card_answer } : {}) });
       continue;
     }
     if (row.role === "assistant") {
@@ -252,7 +252,9 @@ export function toChatItems(rows: MessageJSON[]): ChatItem[] {
     }
     if (row.role === "tool") {
       const item = row.tool_call_id ? tools.get(row.tool_call_id) : undefined;
-      if (item) {
+      if (item && row.card) {
+        items[items.indexOf(item)] = { type: "card", id: item.id, card: row.card };
+      } else if (item) {
         fillToolOutput(item, row.text);
       }
     }

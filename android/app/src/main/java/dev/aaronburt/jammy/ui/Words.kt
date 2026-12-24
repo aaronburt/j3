@@ -38,6 +38,7 @@ private val tools = mapOf(
     "skill_save" to ToolWords("Saved a skill", "Saving a skill", "Save a skill"),
     "session_search" to ToolWords("Searched past chats", "Searching past chats", "Search past chats"),
     "subagent_run" to ToolWords("Started subagents", "Running subagents", "Start subagents"),
+    "show_card" to ToolWords("Showed a card", "Making a card", "Show a card"),
     "goal_list" to ToolWords("Checked saved goals", "Checking saved goals", "Check saved goals"),
     "goal_create" to ToolWords("Saved a goal", "Saving a goal", "Save a goal"),
     "goal_update" to ToolWords("Changed a goal", "Changing a goal", "Change a goal"),

@@ -31,20 +31,22 @@ type goalNoteJSON struct {
 }
 
 type goalJSON struct {
-	ID              string           `json:"id"`
-	Title           string           `json:"title"`
-	Objective       string           `json:"objective"`
-	Instructions    string           `json:"instructions"`
-	Plan            []store.GoalStep `json:"plan"`
-	Schedule        string           `json:"schedule"`
-	Status          string           `json:"status"`
-	Question        string           `json:"question"`
-	SessionID       string           `json:"session_id"`
-	NextCheckAt     *time.Time       `json:"next_check_at"`
-	ResumeAt        *time.Time       `json:"resume_at"`
-	LastCheckAt     *time.Time       `json:"last_check_at"`
-	LastCheckStatus string           `json:"last_check_status"`
-	Notes           []goalNoteJSON   `json:"notes"`
+	ID           string           `json:"id"`
+	Title        string           `json:"title"`
+	Objective    string           `json:"objective"`
+	Instructions string           `json:"instructions"`
+	Plan         []store.GoalStep `json:"plan"`
+	Schedule     string           `json:"schedule"`
+	Status       string           `json:"status"`
+	Question     string           `json:"question"`
+	// Card asks Question, in the goal's chat. It is left out when there is none.
+	Card            *agent.CardView `json:"card,omitempty"`
+	SessionID       string          `json:"session_id"`
+	NextCheckAt     *time.Time      `json:"next_check_at"`
+	ResumeAt        *time.Time      `json:"resume_at"`
+	LastCheckAt     *time.Time      `json:"last_check_at"`
+	LastCheckStatus string          `json:"last_check_status"`
+	Notes           []goalNoteJSON  `json:"notes"`
 }
 
 // goalRequest changes only the fields that are present.
@@ -93,6 +95,13 @@ func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error)
 		Status: g.Status, Question: g.Question, SessionID: g.SessionID,
 		NextCheckAt: g.NextCheckAt, ResumeAt: g.ContinuesAt(), LastCheckAt: g.LastCheckAt, LastCheckStatus: g.LastCheckStatus,
 		Notes: make([]goalNoteJSON, len(notes)),
+	}
+	if g.Question != "" && g.CardID != "" {
+		rows, err := s.Store.Messages(ctx, g.SessionID, 0)
+		if err != nil {
+			return goalJSON{}, err
+		}
+		out.Card = agent.GoalCard(g, rows)
 	}
 	if out.Plan == nil {
 		out.Plan = []store.GoalStep{}

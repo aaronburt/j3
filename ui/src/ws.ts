@@ -1,4 +1,4 @@
-import type { AttachmentJSON } from "./api";
+import type { AttachmentJSON, CardAnswer, CardJSON } from "./api";
 
 type EventFields = {
   session_id?: string;
@@ -12,6 +12,8 @@ type EventFields = {
   tokens_in?: number;
   tokens_out?: number;
   cost_usd?: number;
+  card?: CardJSON;
+  card_answer?: CardAnswer;
 };
 
 export type ServerEvent =
@@ -41,6 +43,7 @@ export type ServerEvent =
 
 export type ClientMessage =
   | { type: "prompt_send"; session_id: string; prompt: string; goal?: boolean; attachments?: AttachmentJSON[] }
+  | { type: "card_answer"; session_id: string; answer: CardAnswer; change: boolean }
   | { type: "turn_cancel"; session_id?: string }
   | { type: "session_watch"; session_id: string }
   | { type: "approval_reply"; tool_call_id: string; approve: boolean }
@@ -133,7 +136,7 @@ export class Socket {
   send(msg: ClientMessage): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify(msg));
-    if (msg.type === "prompt_send") this.sent.add(msg.session_id);
+    if (msg.type === "prompt_send" || msg.type === "card_answer") this.sent.add(msg.session_id);
   }
 
   onEvent(handler: (event: ServerEvent) => void): () => void {

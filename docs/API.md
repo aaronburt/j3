@@ -71,6 +71,34 @@ Session cookie only; API keys get `403`. `current` is the current password
 `tool` message has that id in `tool_call_id`. A user message may carry
 `payload.attachments[]` of `{name, path, content_type}`.
 
+### Cards
+
+Jammy can answer with one of three fixed cards, which the client draws itself.
+All text in a card was written by the model: show it as plain text. The `tool`
+message of the call that made one has `card`, as does its `tool_output` event:
+
+```json
+{"id": "call_1", "kind": "question", "title": "Which days suit you?", "detail": "",
+ "options": [{"label": "Weekdays"}, {"label": "Weekends", "detail": "Sat and Sun"}],
+ "state": "open", "can_change": false}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `question`, `form` or `summary`. Draw the card in place of the tool call. |
+| `options[]` | Question: `{label, detail?}`. |
+| `fields[]` | Form: `{label, type, value, min, max, step, unit?, choices?}`. `type` is `date`, `number`, `slider` or `pick`; `value` is Jammy's guess, as a string. |
+| `warning`, `sections[]` | Summary: something to check first, and `{heading, text}` shown on request. |
+| `state` | `open`, `answered`, `chat` (answered by a typed message) or `closed` (a newer card replaced it). A summary has none. |
+| `answer`, `can_change` | What was answered, and whether it may still be changed. |
+
+Answer with `card_answer`: `answer` is `{card, option}` (counted from 1),
+`{card, text}` for the user's own words, or `{card, values}` with one string per
+field in order. Send `change: true` to replace an earlier answer. A refused
+answer gets an `error` event. The accepted one is stored as a user message with
+`card_answer`, echoed by `user_message` with `card_answer`: when the card is in
+the chat, show the answer on it and not as a bubble.
+
 ## Files
 
 `POST /api/uploads` takes `multipart/form-data` with a `file` field (10 MB at
@@ -94,6 +122,7 @@ Client to server:
 | `turn_cancel` | `session_id` |
 | `session_watch` | `session_id`. Replays the running turn's partial text and pending approvals; sends nothing when idle. |
 | `approval_reply` | `tool_call_id`, `approve` |
+| `card_answer` | `session_id`, `answer`, `change?`. See Cards. A `chat` key may send it. |
 | `pty_attach`, `pty_input`, `pty_resize`, `pty_detach` | `id`, plus `data` or `cols` and `rows` |
 
 Server to client. Events for all chats arrive on every socket, so filter by
@@ -102,9 +131,9 @@ Server to client. Events for all chats arrive on every socket, so filter by
 | `type` | Meaning and fields |
 | --- | --- |
 | `turn_started`, `turn_done` | `turn_done` has `text: "cancelled"` after a stop. |
-| `user_message` | A prompt was accepted (`text`). |
+| `user_message` | A prompt was accepted (`text`, and `card_answer` if it answered a card). |
 | `token_delta` | The next piece of the reply (`text`). |
-| `tool_start`, `tool_output`, `tool_end` | `tool_call_id`, `name`, `arguments`, `text`. |
+| `tool_start`, `tool_output`, `tool_end` | `tool_call_id`, `name`, `arguments`, `text`; `tool_output` may carry `card`. |
 | `approval_required` | `tool_call_id`, `name`, `text` (preview), `reason?`. |
 | `approval_resolved` | `tool_call_id`, `text` is `approved` or `denied`. |
 | `approvals_changed` | Reload `GET /api/approvals`. |
@@ -152,6 +181,8 @@ returns to the foreground: `PUT /api/timezone` `{"detected": "Europe/London"}`.
 ## Goals, apps and activity
 
 `/api/goals`, `/api/apps` and `GET /api/activity` back those three screens.
+A goal's `card`, when present, asks its `question`; answer it with `card_answer`
+to the goal's `session_id`.
 A goal's `objective` is the short text its card shows. `instructions` is how its
 check-ins should work: clients offer it when editing and leave it off the card.
 `resume_at` is when the heartbeat may carry on with a goal's open steps before

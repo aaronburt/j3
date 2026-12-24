@@ -190,6 +190,7 @@ var DefaultApprovals = map[string]string{
 	"browser_click":      "ask",
 	"browser_fill":       "ask",
 	"attach_file":        "auto",
+	"show_card":          "auto",
 	"vision_analyze":     "auto",
 	"ocr_extract":        "auto",
 	"audio_transcribe":   "auto",

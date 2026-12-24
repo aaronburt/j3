@@ -184,7 +184,7 @@ PRAGMA user_version = 1;`); err != nil {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 14 {
+	if version != 16 {
 		t.Fatalf("user_version %d", version)
 	}
 	if err := s.LogEgress(ctx, "browser", "new.test", "GET", false); err != nil {
@@ -302,7 +302,7 @@ func TestMarkingGoalChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The statement that marks them, run again over these rows.
-	sqlText, err := migrationFS.ReadFile("migrations/014_suggestions.sql")
+	sqlText, err := migrationFS.ReadFile("migrations/016_suggestions.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

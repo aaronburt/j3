@@ -95,14 +95,17 @@ private fun GoalCard(goal: Goal, actions: Actions) {
                     }
                 }
             }
-            if (goal.question.isNotEmpty()) {
+            val card = goal.card
+            if (card != null) {
+                ReplyCard(card, { answer, change -> actions.answerCard(goal.sessionId, answer, change) }, onGoal = true)
+            } else if (goal.question.isNotEmpty()) {
                 Text("Jammy needs your answer", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 Text(goal.question, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             Checkins(goal.notes)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (goal.sessionId.isNotEmpty()) {
-                    if (goal.question.isNotEmpty()) Button(onClick = { actions.openChat(goal.sessionId) }) { Text("Reply") }
+                    if (goal.question.isNotEmpty() && goal.card == null) Button(onClick = { actions.openChat(goal.sessionId) }) { Text("Reply") }
                     else TextButton(onClick = { actions.openChat(goal.sessionId) }) { Text("Open chat") }
                 }
                 if (goal.status == "active") TextButton(onClick = { actions.checkGoal(goal.id) }) { Text("Check now") }

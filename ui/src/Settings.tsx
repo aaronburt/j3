@@ -66,6 +66,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "goal_create", fallback: "ask" },
   { name: "goal_update", fallback: "ask" },
   { name: "goal_progress", fallback: "auto" },
+  { name: "show_card", fallback: "auto" },
   { name: "schedule_create", fallback: "ask" },
   { name: "schedule_delete", fallback: "ask" },
 ];

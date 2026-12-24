@@ -5,6 +5,7 @@ import dev.aaronburt.jammy.chat.Transcript
 import dev.aaronburt.jammy.net.ActivityEntry
 import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Attachment
+import dev.aaronburt.jammy.net.CardAnswer
 import dev.aaronburt.jammy.net.Goal
 import dev.aaronburt.jammy.net.Intro
 import dev.aaronburt.jammy.net.Job
@@ -106,6 +107,8 @@ interface Actions {
     fun stop() {}
     fun answer(item: ChatItem.Approval, approve: Boolean) {}
     fun answerInbox(id: String, approve: Boolean) {}
+    /** False if the answer could not be sent, so the card stays open. */
+    fun answerCard(sessionId: String, answer: CardAnswer, change: Boolean): Boolean = false
     fun attach() {}
     fun removeAttachment(attachment: Attachment) {}
     fun saveFile(attachment: Attachment) {}

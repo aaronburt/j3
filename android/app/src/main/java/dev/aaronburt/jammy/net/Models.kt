@@ -50,6 +50,57 @@ data class Message(
     val text: String = "",
     val payload: JsonElement? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
+    /** Set on the result of a call that showed a card. */
+    val card: Card? = null,
+    /** Set on a user message that answered one. */
+    @SerialName("card_answer") val cardAnswer: CardAnswer? = null,
+)
+
+@Serializable
+data class CardOption(val label: String = "", val detail: String = "")
+
+/** One line of a form card. [value] is Jammy's guess, in the form an answer takes. */
+@Serializable
+data class CardField(
+    val label: String = "",
+    /** date, number, slider or pick. */
+    val type: String = "",
+    val value: String = "",
+    val min: Double = 0.0,
+    val max: Double = 0.0,
+    val step: Double = 1.0,
+    val unit: String = "",
+    val choices: List<String> = emptyList(),
+)
+
+@Serializable
+data class CardSection(val heading: String = "", val text: String = "")
+
+/** Holds one of [option] (from 1), [text] the user typed, or a form's [values] in order. */
+@Serializable
+data class CardAnswer(
+    val card: String,
+    val option: Int? = null,
+    val text: String? = null,
+    val values: List<String>? = null,
+)
+
+/** A fixed template that Jammy filled in. */
+@Serializable
+data class Card(
+    val id: String,
+    /** question, form or summary. */
+    val kind: String = "",
+    val title: String = "",
+    val detail: String = "",
+    val options: List<CardOption> = emptyList(),
+    val fields: List<CardField> = emptyList(),
+    val warning: String = "",
+    val sections: List<CardSection> = emptyList(),
+    /** Empty for a summary, else open, answered, chat or closed. */
+    val state: String = "",
+    val answer: CardAnswer? = null,
+    @SerialName("can_change") val canChange: Boolean = false,
 )
 
 @Serializable
@@ -141,6 +192,8 @@ data class ServerEvent(
     @SerialName("tool_call_id") val toolCallId: String = "",
     val name: String = "",
     val arguments: String = "",
+    val card: Card? = null,
+    @SerialName("card_answer") val cardAnswer: CardAnswer? = null,
 )
 
 /** A client-to-server message on /ws. */
@@ -153,6 +206,8 @@ data class ClientMessage(
     val attachments: List<Attachment>? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
     val approve: Boolean? = null,
+    val answer: CardAnswer? = null,
+    val change: Boolean? = null,
 )
 
 @Serializable
@@ -183,6 +238,8 @@ data class Goal(
     val status: String = "active",
     /** What Jammy is waiting to be told, or empty. */
     val question: String = "",
+    /** Asks [question], when there is a card for it. */
+    val card: Card? = null,
     @SerialName("session_id") val sessionId: String = "",
     /** Oldest first. */
     val notes: List<GoalNote> = emptyList(),

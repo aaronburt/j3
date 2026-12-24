@@ -38,6 +38,10 @@ type messageJSON struct {
 	TokensOut  int             `json:"tokens_out"`
 	CostUSD    float64         `json:"cost_usd"`
 	CreatedAt  time.Time       `json:"created_at"`
+	// Card is set on the result of a show_card call.
+	Card *agent.CardView `json:"card,omitempty"`
+	// CardAnswer is set on a user message that answers a card still in the chat.
+	CardAnswer *agent.CardAnswer `json:"card_answer,omitempty"`
 }
 
 type searchHitJSON struct {
@@ -226,9 +230,22 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	cards := map[string]*agent.CardView{}
+	for _, c := range agent.Cards(rows) {
+		cards[c.ID] = c
+	}
 	out := make([]messageJSON, len(rows))
 	for i, m := range rows {
-		out[i] = messageJSON{m.ID, m.Role, m.Text, json.RawMessage(m.PayloadJSON), m.ToolCallID, m.TokensIn, m.TokensOut, m.CostUSD, m.CreatedAt}
+		out[i] = messageJSON{ID: m.ID, Role: m.Role, Text: m.Text, Payload: json.RawMessage(m.PayloadJSON), ToolCallID: m.ToolCallID,
+			TokensIn: m.TokensIn, TokensOut: m.TokensOut, CostUSD: m.CostUSD, CreatedAt: m.CreatedAt}
+		switch m.Role {
+		case "tool":
+			out[i].Card = cards[m.ToolCallID]
+		case "user":
+			if ans := agent.AnswerOf(m); ans != nil && cards[ans.Card] != nil {
+				out[i].CardAnswer = ans
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

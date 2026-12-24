@@ -38,6 +38,10 @@ fun chatRows(items: List<ChatItem>): List<ChatRow> {
                     rows += ChatRow.Answered(at, item)
                 }
             }
+            // An answer to a card shows on the card.
+            is ChatItem.User -> {
+                if (item.answer == null) rows += ChatRow.Said(at, item)
+            }
             else -> rows += ChatRow.Said(at, item)
         }
     }
