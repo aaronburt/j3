@@ -168,6 +168,8 @@ export type SettingsJSON = {
   heartbeat_minutes: number;
   custom_introductions: boolean;
   reasoning_effort: string;
+  /** Reasoning in goals' chats: highest, auto (as reasoning_effort) or a level. */
+  goal_reasoning: string;
   compact_limit: number;
   media?: MediaConfig;
   classifier_model?: string;
@@ -186,6 +188,7 @@ export type SettingsUpdate = {
   heartbeat_minutes?: number;
   custom_introductions?: boolean;
   reasoning_effort?: string;
+  goal_reasoning?: string;
   compact_limit?: number;
   media?: MediaConfig;
   classifier_model?: string;

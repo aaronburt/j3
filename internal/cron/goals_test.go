@@ -265,9 +265,12 @@ func TestHeartbeatFollowsTheStateACheckinEndedIn(t *testing.T) {
 func TestHeartbeatCallsNothingWhenThereIsNothingToDo(t *testing.T) {
 	past := time.Now().Add(-time.Minute).UTC()
 	for name, edit := range map[string]func(*store.Goal){
-		"paused":          func(g *store.Goal) { g.Status = store.GoalPaused },
-		"only when asked": func(g *store.Goal) { g.Schedule = "" },
-		"no resume time":  func(g *store.Goal) { g.ResumeAt = nil },
+		"paused": func(g *store.Goal) { g.Status = store.GoalPaused },
+		"waits for time": func(g *store.Goal) {
+			at := time.Now().Add(time.Hour).UTC()
+			g.State, g.ResumeAt = store.StateWaiting, &at
+		},
+		"no resume time": func(g *store.Goal) { g.ResumeAt = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, f, st, delivered := goalHarness(t, "")
@@ -280,6 +283,47 @@ func TestHeartbeatCallsNothingWhenThereIsNothingToDo(t *testing.T) {
 				t.Fatal("ran")
 			}
 		})
+	}
+}
+
+func TestWakeStartsOnlyWhatCanGoOnNow(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, f, st, delivered := goalHarness(t, "")
+	runs := countRuns(f, st, func(g *store.Goal) { g.State, g.Question = store.StateNeedsUser, "Which?" })
+	// Neither a schedule nor the heartbeat is needed.
+	beatGoal(t, g, st, &past)
+	if _, err := st.MutateGoal(context.Background(), "g", func(x *store.Goal) (string, error) { x.Schedule, x.NextCheckAt = "", nil; return "", nil }); err != nil {
+		t.Fatal(err)
+	}
+	g.Wake("another")
+	if len(runs) != 0 {
+		t.Fatal("woke a different goal")
+	}
+	g.Wake("g")
+	<-runs
+	wait(t, delivered)
+	for ; ; time.Sleep(time.Millisecond) {
+		g.mu.Lock()
+		n := len(g.running)
+		g.mu.Unlock()
+		if n == 0 {
+			break
+		}
+	}
+	g.Wake("g")
+	if len(runs) != 0 {
+		t.Fatal("woke a goal that waits for the user")
+	}
+}
+
+func TestFinishedPlanAsksWhetherTheGoalIsDone(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	g, f, st, delivered := goalHarness(t, "")
+	countRuns(f, st, func(g *store.Goal) { g.Plan[0].Done, g.Plan[1].Done = true, true })
+	beatGoal(t, g, st, &past)
+	g.Beat()
+	if got := wait(t, delivered).Goal; got.State != store.StateNeedsUser || got.Question != finishedQuestion || got.ResumeAt != nil {
+		t.Fatalf("%+v", got)
 	}
 }
 

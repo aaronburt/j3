@@ -185,12 +185,18 @@ A goal's `card`, when present, asks its `question`; answer it with `card_answer`
 to the goal's `session_id`.
 A goal's `objective` is the short text its card shows. `instructions` is how its
 check-ins should work: clients offer it when editing and leave it off the card.
-`resume_at` is when the heartbeat may carry on with a goal's open steps before
+Each step of its `plan` has `text` and `done`, and when Jammy gave them, `proof`
+(what shows that a ticked step is finished) or `waiting_on` (`user`, `date` or
+`other`) with `blocked` (why an open step could not be finished at the last look).
+Creating a goal, or changing what it is for, starts a check-in at once.
+`resume_at` is when Jammy may carry on with a goal's open steps before
 `next_check_at`, or null when it will not. `notes` is its progress log, oldest
 first: `steps` are the plan steps an entry finished, `checkin_at` is the same for
 every entry of one check-in (null outside one), and the entry that ends a
 check-in has a `summary` of what was done and understood. `heartbeat_minutes` in
-`/api/settings` sets how often that is looked at; 0 is off.
+`/api/settings` sets how often that is looked at; 0 is off. `goal_reasoning` there is the
+reasoning level in goals' chats: `highest` (the most the model offers, the
+default), `auto` (follow `reasoning_effort`), `low`, `medium` or `high`.
 
 A session with `goal: true` is a goal's own chat, including one whose goal was
 deleted. Leave it out of the list of chats; search still finds its messages.

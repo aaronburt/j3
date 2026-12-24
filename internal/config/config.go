@@ -138,12 +138,16 @@ type RuntimeConfig struct {
 	GoalMaxExtensions int `json:"goal_max_extensions,omitempty"`
 	// HeartbeatMinutes is how often core looks for goals that can go on before
 	// their next scheduled check-in. Nil means the default and 0 turns it off.
-	HeartbeatMinutes    *int        `json:"heartbeat_minutes,omitempty"`
-	CustomIntroductions bool        `json:"custom_introductions,omitempty"`
-	ReasoningEffort     string      `json:"reasoning_effort,omitempty"`
-	CompactLimit        int         `json:"compact_limit,omitempty"`
-	Media               MediaConfig `json:"media,omitempty"`
-	ClassifierModel     string      `json:"classifier_model,omitempty"`
+	HeartbeatMinutes    *int   `json:"heartbeat_minutes,omitempty"`
+	CustomIntroductions bool   `json:"custom_introductions,omitempty"`
+	ReasoningEffort     string `json:"reasoning_effort,omitempty"`
+	// GoalReasoning is the reasoning level in saved goals' chats: "" or
+	// "highest" for the most the model offers, "auto" to follow
+	// ReasoningEffort, or a level.
+	GoalReasoning   string      `json:"goal_reasoning,omitempty"`
+	CompactLimit    int         `json:"compact_limit,omitempty"`
+	Media           MediaConfig `json:"media,omitempty"`
+	ClassifierModel string      `json:"classifier_model,omitempty"`
 	// ClassifierReasoning is the reasoning level for classifier calls: "" or
 	// "auto" (provider default), "off", "low", "medium" or "high". Ignored for
 	// models that do not support reasoning.
@@ -216,6 +220,17 @@ var DefaultApprovals = map[string]string{
 	"goal_create":     "ask",
 	"goal_update":     "ask",
 	"goal_progress":   "auto",
+}
+
+// GoalReasoningHighest is the default GoalReasoning.
+const GoalReasoningHighest = "highest"
+
+// GoalReasoningEffort returns the effective GoalReasoning.
+func (rc *RuntimeConfig) GoalReasoningEffort() string {
+	if rc == nil || rc.GoalReasoning == "" {
+		return GoalReasoningHighest
+	}
+	return rc.GoalReasoning
 }
 
 func (rc *RuntimeConfig) Policy(tool string) string {

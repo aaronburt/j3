@@ -145,3 +145,19 @@ func TestResolveCostPrecedence(t *testing.T) {
 		t.Fatalf("unknown cost = %v, want 0", got)
 	}
 }
+
+func TestTopEffort(t *testing.T) {
+	for want, m := range map[string]ProviderModel{
+		"max":   {SupportsReasoning: true, ReasoningEfforts: []string{"low", "max", "high"}},
+		"xhigh": {SupportsReasoning: true, ReasoningEfforts: []string{"none", "high", "XHigh"}},
+		"high":  {SupportsReasoning: true},
+		"":      {ReasoningEfforts: []string{"high"}},
+	} {
+		if got := topEffort(m); got != want {
+			t.Errorf("%+v: %q, want %q", m, got, want)
+		}
+	}
+	if got := topEffort(ProviderModel{SupportsReasoning: true, ReasoningEfforts: []string{"none"}}); got != "" {
+		t.Errorf("only none: %q", got)
+	}
+}
