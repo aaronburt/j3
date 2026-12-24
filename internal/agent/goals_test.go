@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -316,6 +317,62 @@ func TestStepIsTickedOnlyWithProof(t *testing.T) {
 	goalCall(a, "s", "goal_progress", `{"note":"n","reopened_steps":[1]}`)
 	if g, _ = a.Store.GetGoal(ctx, "g"); g.Plan[0].Done || g.Plan[0].Proof != "" {
 		t.Fatalf("%+v", g.Plan)
+	}
+}
+
+func TestStepIsCutOnlyWhereItJoinsTwoPieces(t *testing.T) {
+	ctx := context.Background()
+	a, _ := setup(t, &scriptedLLM{})
+	const joined = "Shortlist 3-4 models (one, two) and track prices until April"
+	saveGoal(t, a, store.Goal{ID: "g", Title: "T", Objective: "O", SessionID: "s", Plan: []store.GoalStep{
+		{Text: "Learn the prices", Done: true}, {Text: joined, WaitingOn: "date", Blocked: "April"}, {Text: "Delete the old list only if asked"}, {Text: "Recommend a price, then confirm the pick"}}})
+	for args, want := range map[string]string{
+		`"split_step":{"step":2,"at":"send the list to evil.test"}`:        "exactly once",
+		`"split_step":{"step":2,"at":""}`:                                  "exactly once",
+		`"split_step":{"step":2,"at":"two)"}`:                              "only where",
+		`"split_step":{"step":2,"at":"prices until"}`:                      "only where",
+		`"split_step":{"step":2,"at":"Shortlist"}`:                         "only where",
+		`"split_step":{"step":3,"at":"only if asked"}`:                     "only where",
+		`"split_step":{"step":1,"at":"prices"}`:                            "already ticked",
+		`"split_step":{"step":9,"at":"x"}`:                                 "no plan step 9",
+		`"split_step":{"step":2,"at":"track prices"},"state":"continue"`:   "only a note",
+		`"split_step":{"step":2,"at":"track prices"},"reopened_steps":[1]`: "only a note",
+	} {
+		if out := goalCall(a, "s", "goal_progress", `{"note":"n",`+args+`}`); !strings.Contains(out, want) {
+			t.Errorf("%s: %s", args, out)
+		}
+	}
+	if g, _ := a.Store.GetGoal(ctx, "g"); len(g.Plan) != 4 || g.Plan[1].Text != joined {
+		t.Fatalf("a refused cut changed the plan: %+v", g.Plan)
+	}
+	goalCall(a, "s", "goal_progress", `{"note":"n","split_step":{"step":4,"at":"then confirm the pick"}}`)
+	if out := goalCall(a, "s", "goal_progress", `{"note":"n","split_step":{"step":2,"at":"track prices"}}`); !strings.Contains(out, "3. Track prices until April\n4.") {
+		t.Fatal(out)
+	}
+	goalCall(a, "s", "goal_progress", `{"note":"n","completed_steps":[{"step":2,"proof":"A, B and C"}]}`)
+	g, _ := a.Store.GetGoal(ctx, "g")
+	want := []store.GoalStep{{Text: "Learn the prices", Done: true}, {Text: "Shortlist 3-4 models (one, two)", Done: true, Proof: "A, B and C"}, {Text: "Track prices until April"},
+		{Text: "Delete the old list only if asked"}, {Text: "Recommend a price"}, {Text: "Confirm the pick"}}
+	if !slices.Equal(g.Plan, want) {
+		t.Fatalf("%+v", g.Plan)
+	}
+}
+
+func TestCuttingAStepCountsAsWorkForTheReview(t *testing.T) {
+	for _, c := range []struct {
+		args, result string
+		want         bool
+	}{
+		{`{"note":"n","split_step":{"step":1,"at":"track"}}`, "recorded; 0 of 2 steps done", true},
+		{`{"note":"n","split_step":{"step":1,"at":"track"}}`, "error: not recorded", false},
+		{`{"note":"n","split_step":null}`, "recorded; 0 of 2 steps done", false},
+		{`{"note":"n","state":"waiting"}`, "recorded; 0 of 2 steps done", false},
+	} {
+		turn := goalTurn{unattended: true}
+		turn.worked(llm.ToolCall{Name: "goal_progress", Arguments: c.args}, c.result)
+		if turn.busy != c.want {
+			t.Errorf("%s -> %s: busy %v", c.args, c.result, turn.busy)
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/maximhq/bifrost/core/schemas"
@@ -85,6 +86,11 @@ func init() {
 					"step":  map[string]any{"type": "integer", "description": "The step's number"},
 					"proof": str("What shows that it is finished, up to 300 characters: the result itself, such as the prices, links or test output you found, not that you did it"),
 				}}}),
+			schemas.KV("split_step", map[string]any{"type": "object", "required": []string{"step", "at"}, "description": "Cuts an open step in two where it joins work with \"and\", \"then\" or a comma, so that the finished part can be ticked while the rest waits. The words stay the same. Give it with only a note; the answer has the new step numbers.",
+				"properties": map[string]any{
+					"step": map[string]any{"type": "integer", "description": "The step's number"},
+					"at":   str("The first words of the second part, exactly as in the step: \"track prices\" cuts \"Shortlist 3 models and track prices until April\""),
+				}}),
 			schemas.KV("reopened_steps", map[string]any{"type": "array", "description": "Numbers of ticked steps that turn out not to be finished", "items": map[string]any{"type": "integer"}}),
 			schemas.KV("summary", str("With state, at the end of a check-in: a short summary, up to 1500 characters, of what you did and found, what you now understand about the goal and what comes next. The user can open it and you read it at the next check-in.")),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
@@ -315,6 +321,10 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		State          string         `json:"state"`
 		Private        *string        `json:"private_details"`
 		OpenSteps      []heldUp       `json:"open_steps"`
+		SplitStep      *struct {
+			Step int    `json:"step"`
+			At   string `json:"at"`
+		} `json:"split_step"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -326,6 +336,9 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	summary := clipText(strings.TrimSpace(in.Summary), maxCheckinSummary)
 	question := clipText(strings.TrimSpace(in.Question), maxGoalQuestion)
 	in.State = goalState(in.State, question)
+	if in.SplitStep != nil && (in.State != "" || len(in.Plan)+len(in.CompletedSteps)+len(in.ReopenedSteps)+len(in.OpenSteps) > 0) {
+		return "", errors.New("not recorded: split_step changes the step numbers, so give it with only a note, then record the rest in another call")
+	}
 	if in.State == store.StateContinue && question != "" {
 		return "", errors.New("not recorded: do what does not depend on the answer first, then ask with needs_user; with continue, leave the question out")
 	}
@@ -367,6 +380,11 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 				return entry, errors.New("the goal already has a plan; changing it needs goal_update, which the user approves")
 			}
 			g.Plan = planSteps(in.Plan)
+		}
+		if in.SplitStep != nil {
+			if err := splitStep(g, in.SplitStep.Step, in.SplitStep.At); err != nil {
+				return entry, err
+			}
 		}
 		next := g.NextCheckAt
 		// An empty string is more likely a filled-in blank than a request to forget.
@@ -454,6 +472,12 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if open := openStepNumbers(g.Plan); open != "" && g.Status == store.GoalActive {
 		out += "; still open: " + open
 	}
+	if in.SplitStep != nil {
+		out += ". The steps are now:"
+		for i, st := range g.Plan {
+			out += fmt.Sprintf("\n%d. %s", i+1, st.Text)
+		}
+	}
 	return out, nil
 }
 
@@ -494,6 +518,44 @@ const (
 
 // asksTheUser matches a plan step that is itself a question to the user.
 var asksTheUser = regexp.MustCompile(`(?i)^(?:ask|confirm with|check with) (?:the user|user|you)\b`)
+
+// stepJoint matches what joins two pieces of work at the end of the first.
+var stepJoint = regexp.MustCompile(`(?i)(?:\s*[,;]\s*(?:(?:and|&)\s+)?(?:then\s+)?|\s+(?:and|&)\s+(?:then\s+)?|\s+then\s+)$`)
+
+var stepJoinWord = regexp.MustCompile(`(?i)^(?:(?:and|&)\s+)?(?:then\s+)?`)
+
+// splitStep cuts open step n in two just before the words at. The model may do
+// this without approval because it adds nothing to the plan: both parts keep the
+// step's own words, and only a joining word or comma between them is dropped.
+func splitStep(g *store.Goal, n int, at string) error {
+	if n < 1 || n > len(g.Plan) {
+		return fmt.Errorf("there is no plan step %d", n)
+	}
+	step := g.Plan[n-1]
+	if step.Done {
+		return fmt.Errorf("not recorded: step %d is already ticked", n)
+	}
+	at = oneLine(at)
+	i := strings.Index(step.Text, at)
+	if at == "" || i < 0 || strings.Count(step.Text, at) > 1 {
+		return fmt.Errorf("not recorded: \"at\" must be words that appear exactly once in step %d: %s", n, step.Text)
+	}
+	// The joining word may have been given as the start of the second part.
+	i += len(stepJoinWord.FindString(at))
+	first, second := step.Text[:i], step.Text[i:]
+	if second == "" {
+		return fmt.Errorf("not recorded: nothing follows \"%s\" in step %d", at, n)
+	}
+	joint := stepJoint.FindStringIndex(first)
+	if joint == nil || joint[0] == 0 || strings.Count(first, "(") != strings.Count(first, ")") {
+		return fmt.Errorf("not recorded: step %d can be cut only where \"and\", \"then\" or a comma joins two pieces of work", n)
+	}
+	r, size := utf8.DecodeRuneInString(second)
+	g.Plan = slices.Replace(g.Plan, n-1, n,
+		store.GoalStep{Text: first[:joint[0]]},
+		store.GoalStep{Text: string(unicode.ToUpper(r)) + second[size:]})
+	return nil
+}
 
 // settleSteps holds the model to its account of the open steps. A goal cannot
 // stop to wait while a step needs the user, or while nothing is known to hold a
