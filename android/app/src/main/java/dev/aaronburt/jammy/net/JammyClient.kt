@@ -207,6 +207,12 @@ class JammyClient(
     suspend fun activity(before: String = ""): ActivityPage =
         get("api/activity", ActivityPage.serializer(), if (before.isEmpty()) emptyMap() else mapOf("before" to before))
 
+    suspend fun intro(): Intro = get("api/intro", Intro.serializer())
+
+    /** Has other suggestions written now. */
+    suspend fun refreshIntro(): Intro =
+        execute(request("api/intro").post(empty).build()) { ApiJson.decodeFromString(Intro.serializer(), it.body.string()) }
+
     suspend fun apps(): List<PinnedApp> = get("api/apps", ListSerializer(PinnedApp.serializer()))
 
     /** An app's page, with its saved data in it. */

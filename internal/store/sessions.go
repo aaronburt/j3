@@ -17,6 +17,7 @@ type Session struct {
 	CompactionSummary string
 	CompactedBeforeID int64
 	ParentID          string // owning chat for subagent sessions, else empty
+	Goal              bool   // the chat a goal's check-ins run in, kept when the goal is deleted
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
@@ -40,13 +41,13 @@ type SearchHit struct {
 	Snippet   string
 }
 
-const sessionCols = `id, title, provider, model, working_dir, compaction_summary, compacted_before_id, parent_id, created_at, updated_at`
+const sessionCols = `id, title, provider, model, working_dir, compaction_summary, compacted_before_id, parent_id, goal, created_at, updated_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSession(r scanner) (Session, error) {
 	var s Session
-	err := r.Scan(&s.ID, &s.Title, &s.Provider, &s.Model, &s.WorkingDir, &s.CompactionSummary, &s.CompactedBeforeID, &s.ParentID, &s.CreatedAt, &s.UpdatedAt)
+	err := r.Scan(&s.ID, &s.Title, &s.Provider, &s.Model, &s.WorkingDir, &s.CompactionSummary, &s.CompactedBeforeID, &s.ParentID, &s.Goal, &s.CreatedAt, &s.UpdatedAt)
 	return s, err
 }
 
@@ -55,8 +56,8 @@ func (s *Store) CreateSession(ctx context.Context, sess Session) error {
 		sess.WorkingDir = "/workspace"
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions (id, title, provider, model, working_dir, parent_id) VALUES (?, ?, ?, ?, ?, ?)`,
-		sess.ID, sess.Title, sess.Provider, sess.Model, sess.WorkingDir, sess.ParentID)
+		`INSERT INTO sessions (id, title, provider, model, working_dir, parent_id, goal) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.Title, sess.Provider, sess.Model, sess.WorkingDir, sess.ParentID, sess.Goal)
 	return err
 }
 
@@ -79,6 +80,17 @@ func (s *Store) ListSessions(ctx context.Context) ([]Session, error) {
 		out = append(out, sess)
 	}
 	return out, rows.Err()
+}
+
+// LastUserText returns the user's newest message in the session, or "".
+func (s *Store) LastUserText(ctx context.Context, sessionID string) (string, error) {
+	var text string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT content_text FROM messages WHERE session_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1`, sessionID).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
 }
 
 func (s *Store) RenameSession(ctx context.Context, id, title string) error {

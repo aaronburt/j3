@@ -38,11 +38,14 @@ func TestAppEndpoints(t *testing.T) {
 	}
 
 	base := ts.URL + "/api/apps/" + first.ID
-	if resp, out := doRequest(t, client, "PUT", base+"/state", `{"state":{"x":"</script><script>alert(1)"}}`); resp.StatusCode != http.StatusNoContent {
+	if resp, out := doRequest(t, client, "PUT", base+"/state", `{"state":{"x":"</script><script>alert(1)"}}`); resp.StatusCode != http.StatusOK || !strings.Contains(string(out), `"state_rev":1`) {
 		t.Fatal(resp.Status, string(out))
 	}
 	if resp, _ := doRequest(t, client, "PUT", base+"/state", `{"state":"`+strings.Repeat("x", 70<<10)+`"}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatal("oversized state", resp.Status)
+	}
+	if resp, out := doRequest(t, client, "PUT", base+"/state", `{"state":1,"base":0}`); resp.StatusCode != http.StatusConflict {
+		t.Fatal("stale state", resp.Status, string(out))
 	}
 	resp, out = doRequest(t, client, "GET", base+"/page", "")
 	page := string(out)
@@ -80,7 +83,7 @@ func TestAppEndpoints(t *testing.T) {
 }
 
 func TestAppBridgeThemesThePage(t *testing.T) {
-	got := withAppBridge("<!doctype html><style>html{background:red}</style>", "{}")
+	got := withAppBridge("<!doctype html><style>html{background:red}</style>", "{}", 0)
 	// The page's own style comes after Jammy's defaults, so it wins.
 	base, own := strings.Index(got, appBaseStyle), strings.Index(got, "background:red")
 	if !strings.Contains(got, appThemeScript+"</script>") || base < 0 || own < base {
@@ -89,7 +92,7 @@ func TestAppBridgeThemesThePage(t *testing.T) {
 }
 
 func TestAppBridgeWithoutDoctypeOrState(t *testing.T) {
-	got := withAppBridge("<p>x</p>", "")
+	got := withAppBridge("<p>x</p>", "", 0)
 	if !strings.HasPrefix(got, "<!DOCTYPE html><script>window.jammy=Object.freeze({state:null,") || !strings.HasSuffix(got, "<p>x</p>") {
 		t.Fatal(got)
 	}

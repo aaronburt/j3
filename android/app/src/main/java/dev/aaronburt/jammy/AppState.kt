@@ -7,6 +7,7 @@ import dev.aaronburt.jammy.net.Approval
 import dev.aaronburt.jammy.net.Attachment
 import dev.aaronburt.jammy.net.CardAnswer
 import dev.aaronburt.jammy.net.Goal
+import dev.aaronburt.jammy.net.Intro
 import dev.aaronburt.jammy.net.Job
 import dev.aaronburt.jammy.net.JobInput
 import dev.aaronburt.jammy.net.PinnedApp
@@ -63,6 +64,9 @@ data class AppState(
     val apps: List<PinnedApp> = emptyList(),
     val page: PageState? = null,
     val goals: List<Goal> = emptyList(),
+    /** What the server suggests on Home, and whether other suggestions are being written. */
+    val intro: Intro = Intro(),
+    val suggesting: Boolean = false,
     val activity: List<ActivityEntry> = emptyList(),
     /** The cursor for older activity, or empty at the end. */
     val activityNext: String = "",
@@ -88,6 +92,7 @@ interface Actions {
     fun search(query: String) {}
     fun newChat() {}
     fun setAsk(text: String) {}
+    fun moreSuggestions() {}
     /** Opens a new chat and sends it what is in the ask box. */
     fun startChat() {}
     fun checkGoal(id: String) {}

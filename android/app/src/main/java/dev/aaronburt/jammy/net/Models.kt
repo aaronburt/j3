@@ -21,6 +21,26 @@ data class Session(
     @SerialName("parent_id") val parentId: String? = null,
     @SerialName("cost_usd") val costUsd: Double = 0.0,
     @SerialName("updated_at") val updatedAt: String = "",
+    /** A goal's own chat, which is listed with the goal and not among the chats. */
+    val goal: Boolean = false,
+)
+
+/** A card on Home: a chat to go back to, a request for the ask box, or a pinned app. */
+@Serializable
+data class Suggestion(
+    val kind: String = "",
+    val title: String = "",
+    val why: String = "",
+    val prompt: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    @SerialName("app_id") val appId: String = "",
+)
+
+/** `enabled` is false when Jammy is not set to write suggestions. */
+@Serializable
+data class Intro(
+    val enabled: Boolean = false,
+    val suggestions: List<Suggestion> = emptyList(),
 )
 
 @Serializable

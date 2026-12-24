@@ -26,6 +26,9 @@ const (
 // ErrAppInput marks an error caused by the caller's input.
 var ErrAppInput = errors.New("invalid app")
 
+// ErrAppStale means the page saved over data it had not seen.
+var ErrAppStale = errors.New("this app has newer saved data")
+
 func appErr(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrAppInput}, args...)...)
 }
@@ -37,6 +40,8 @@ type App struct {
 	Name         string
 	HTML         string
 	State        string
+	StateRev     int64 // goes up with every save
+	Card         bool  // simple enough to use on its card, without opening it
 	Rev          int
 	CronID       string
 	Instructions string
@@ -48,13 +53,13 @@ type App struct {
 	LastStatus   string
 }
 
-const appSelect = `SELECT a.id, a.name, %s, a.state, a.rev, a.cron_id, a.instructions, a.created_at, a.updated_at,
+const appSelect = `SELECT a.id, a.name, %s, a.state, a.state_rev, a.card, a.rev, a.cron_id, a.instructions, a.created_at, a.updated_at,
 	COALESCE(j.schedule, ''), COALESCE(j.enabled = 0, 0), j.last_run_at, COALESCE(j.last_status, '')
 	FROM apps a LEFT JOIN cron_jobs j ON j.id = a.cron_id`
 
 func scanApp(r scanner) (App, error) {
 	var a App
-	err := r.Scan(&a.ID, &a.Name, &a.HTML, &a.State, &a.Rev, &a.CronID, &a.Instructions, &a.CreatedAt, &a.UpdatedAt,
+	err := r.Scan(&a.ID, &a.Name, &a.HTML, &a.State, &a.StateRev, &a.Card, &a.Rev, &a.CronID, &a.Instructions, &a.CreatedAt, &a.UpdatedAt,
 		&a.Schedule, &a.Paused, &a.LastRunAt, &a.LastStatus)
 	return a, err
 }
@@ -145,19 +150,30 @@ func (s *Store) SaveApp(ctx context.Context, id, newID, name, html string) (App,
 	return s.GetApp(ctx, id)
 }
 
-// SetAppState replaces the data the app's page saved. state must be JSON.
-func (s *Store) SetAppState(ctx context.Context, id, state string) error {
+// SetAppCard says whether the app is simple enough to use on its card.
+func (s *Store) SetAppCard(ctx context.Context, id string, card bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE apps SET card = ? WHERE id = ?`, card, id)
+	return err
+}
+
+// SetAppState replaces the data the app's page saved and returns its new
+// revision. state must be JSON. With a base, the revision the page last saw,
+// it fails with ErrAppStale if something else has saved since.
+func (s *Store) SetAppState(ctx context.Context, id, state string, base *int64) (int64, error) {
 	if len(state) > MaxAppStateBytes || !json.Valid([]byte(state)) {
-		return appErr("state must be JSON of at most %d KB", MaxAppStateBytes>>10)
+		return 0, appErr("state must be JSON of at most %d KB", MaxAppStateBytes>>10)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE apps SET state = ? WHERE id = ?`, state, id)
-	if err != nil {
-		return err
+	var rev int64
+	err := s.db.QueryRowContext(ctx,
+		`UPDATE apps SET state = ?1, state_rev = state_rev + 1 WHERE id = ?2 AND (?3 IS NULL OR state_rev = ?3) RETURNING state_rev`,
+		state, id, base).Scan(&rev)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return rev, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return errors.Join(err, ErrNotFound)
+	if _, err := s.GetApp(ctx, id); err != nil {
+		return 0, err
 	}
-	return nil
+	return 0, ErrAppStale
 }
 
 // refreshPrompt tells a scheduled run how to update the app. The scheduler

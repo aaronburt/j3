@@ -1,15 +1,15 @@
-import type { Intro } from "./intro";
 import { Jar } from "./icons";
+import type { LiveIntro } from "./intro";
+import { Suggestions, type SuggestionActions } from "./Suggestions";
 
-type Props = {
-  intro: Intro;
+type Props = SuggestionActions & {
+  intro: LiveIntro;
   level: "h1" | "h2";
-  onStarter: (prompt: string) => void;
 };
 
-/** The greeting and starters. Home and an empty chat share it, so it holds still between the two. */
-export function Hello({ intro, level: Heading, onStarter }: Props) {
-  const { title, highlight, starters } = intro;
+/** The greeting and suggestions. Home and an empty chat share it, so it holds still between the two. */
+export function Hello({ intro, level: Heading, ...actions }: Props) {
+  const { title, highlight } = intro;
   const at = highlight ? title.indexOf(highlight) : -1;
   return (
     <>
@@ -27,13 +27,7 @@ export function Hello({ intro, level: Heading, onStarter }: Props) {
           )}
         </Heading>
       </div>
-      <div className="starters">
-        {starters.map((s) => (
-          <button key={s.title} type="button" className="starter" title={s.prompt} onClick={() => onStarter(s.prompt)}>
-            {s.title}
-          </button>
-        ))}
-      </div>
+      <Suggestions intro={intro} {...actions} />
     </>
   );
 }

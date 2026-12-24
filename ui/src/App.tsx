@@ -86,7 +86,7 @@ function dropPendingChats(all: Record<string, ChatItem[]>): Record<string, ChatI
 function toSession(s: SessionJSON): SessionRow {
   const when = relativeTime(s.updated_at) || "now";
   const meta = s.provider ? `${when} · ${s.provider}` : when;
-  return { id: s.id, title: s.title, meta, snippet: "", parentId: s.parent_id || undefined, provider: s.provider, model: s.model };
+  return { id: s.id, title: s.title, meta, snippet: "", parentId: s.parent_id || undefined, provider: s.provider, model: s.model, goal: s.goal };
 }
 
 function sessionIdFromHash(): string {
@@ -162,7 +162,11 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({});
-  const goalSessions = useMemo(() => new Set(goals.map((g) => g.session_id)), [goals]);
+  // Chats that are listed with the goals, including those of goals since deleted.
+  const goalSessions = useMemo(
+    () => new Set([...goals.map((g) => g.session_id), ...state.sessions.filter((s) => s.goal).map((s) => s.id)]),
+    [goals, state.sessions],
+  );
   // A goal's own chat opens beside the goals, wherever it was asked for.
   const goalChat = page === "chat" ? goals.find((g) => g.session_id === sessionId) : undefined;
   if (goalChat) {
@@ -291,7 +295,7 @@ export function App() {
         setSessionId((current) => {
           if (current && sessions.some((s) => s.id === current)) return current;
           if (linked && sessions.some((s) => s.id === linked)) return linked;
-          return sessions[0]?.id || "";
+          return sessions.find((s) => !s.goal)?.id || "";
         });
       },
       () => {
@@ -812,6 +816,8 @@ export function App() {
               toggleTerminal={() => setTerminal(!terminal)}
               closeTerminal={() => setTerminal(false)}
               recentSessions={wide ? [] : recentSessions}
+              apps={apps}
+              onOpenApp={openApp}
               onPickSession={pickSession}
               toolVisibility={toolPrefs.toolVisibility}
               queued={queued}

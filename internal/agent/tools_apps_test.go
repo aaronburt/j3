@@ -32,7 +32,21 @@ func TestAppTools(t *testing.T) {
 		t.Fatal(apps, err)
 	}
 	id := apps[0].ID
-	if err := a.Store.SetAppState(ctx, id, `{"n":1}`); err != nil {
+	if apps[0].Card {
+		t.Fatal("an app is not a card unless it says so")
+	}
+	card := func(args string, want bool) {
+		if out := call("app_save", args); strings.HasPrefix(out, "error:") {
+			t.Fatal(out)
+		}
+		if app, err := a.Store.GetApp(ctx, id); err != nil || app.Card != want {
+			t.Fatal(app.Card, err)
+		}
+	}
+	card(`{"name":"Tracker","path":"/workspace/t.html","card":true}`, true)
+	card(`{"name":"Tracker","path":"/workspace/t.html"}`, true) // left out, it stays
+	card(`{"name":"Tracker","path":"/workspace/t.html","card":false}`, false)
+	if _, err := a.Store.SetAppState(ctx, id, `{"n":1}`, nil); err != nil {
 		t.Fatal(err)
 	}
 

@@ -58,7 +58,7 @@ Session cookie only; API keys get `403`. `current` is the current password
 
 | Request | Returns |
 | --- | --- |
-| `GET /api/sessions` | `[{id, title, provider, model, parent_id?, tokens_in, tokens_out, cost_usd, updated_at}]` |
+| `GET /api/sessions` | `[{id, title, provider, model, parent_id?, goal?, tokens_in, tokens_out, cost_usd, updated_at}]` |
 | `POST /api/sessions` | A new chat. Optional `{title, provider, model}`. |
 | `PATCH /api/sessions/{id}` | Change `title`, `provider` or `model`. |
 | `DELETE /api/sessions/{id}` | Deletes the chat and stops its turn. |
@@ -191,6 +191,25 @@ first: `steps` are the plan steps an entry finished, `checkin_at` is the same fo
 every entry of one check-in (null outside one), and the entry that ends a
 check-in has a `summary` of what was done and understood. `heartbeat_minutes` in
 `/api/settings` sets how often that is looked at; 0 is off.
+
+A session with `goal: true` is a goal's own chat, including one whose goal was
+deleted. Leave it out of the list of chats; search still finds its messages.
+
+An app with `card: true` is simple enough to use on its card. Its saved data has
+a revision, `state_rev`, which the page served to a browser carries as
+`jammyRev` in each save message. `PUT /api/apps/{id}/state` takes
+`{state, base?}` and answers `{state_rev}`; with a `base` that is no longer the
+saved revision it answers 409 and keeps what is there. The page also posts
+`{jammyHeight}`; the web UI uses a card app only when that is at most 400.
+
+## Home suggestions
+
+`GET /api/intro` returns `{enabled, title, highlight, suggestions}`. `enabled` is
+false when custom intros are off, and the client then shows its own. A suggestion
+is `{kind, title, why?}` with `session_id` (kind `chat`), `prompt` (kind `idea`,
+to put in the message box for the user to send) or `app_id` (kind `app`). They
+are written again every few hours. `POST /api/intro` writes others now and
+answers 502 if it cannot.
 
 ## Voice
 

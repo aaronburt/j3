@@ -993,8 +993,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
         <div className="px-4 py-3.5 font-bold">Custom introductions</div>
         <Row>
           <div className="flex min-w-0 flex-1 flex-col">
-            <span className="font-semibold">AI welcome titles</span>
-            <span className="text-xs text-muted">Personalises the empty chat title from memory, generated once per day.</span>
+            <span className="font-semibold">AI welcome and suggestions</span>
+            <span className="text-xs text-muted">Writes the welcome title and suggestions from your memory, chats, apps and goals, every few hours.</span>
           </div>
           <button
             type="button"

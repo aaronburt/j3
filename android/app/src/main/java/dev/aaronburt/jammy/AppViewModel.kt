@@ -377,6 +377,7 @@ class AppViewModel @JvmOverloads constructor(
         loadJobs()
         loadApps()
         loadGoals()
+        loadIntro()
         if (state.value.tab == Tab.ACTIVITY) loadActivity()
         act { current -> current.settings().let { s -> _state.update { it.copy(providers = s.providers.orEmpty()) } } }
     }
@@ -485,6 +486,7 @@ class AppViewModel @JvmOverloads constructor(
                 loadApprovals()
                 loadGoals()
                 loadApps()
+                loadIntro()
             }
             Tab.CHATS -> loadSessions()
             Tab.GOALS -> {
@@ -502,6 +504,24 @@ class AppViewModel @JvmOverloads constructor(
             block(it)
         } catch (e: ApiException) {
             if (e.status != 404) throw e
+        }
+    }
+
+    private fun loadIntro() = optional { current ->
+        val intro = current.intro()
+        _state.update { it.copy(intro = intro) }
+    }
+
+    override fun moreSuggestions() {
+        if (state.value.suggesting) return
+        _state.update { it.copy(suggesting = true) }
+        act { current ->
+            try {
+                val intro = current.refreshIntro()
+                _state.update { it.copy(intro = intro) }
+            } finally {
+                _state.update { it.copy(suggesting = false) }
+            }
         }
     }
 

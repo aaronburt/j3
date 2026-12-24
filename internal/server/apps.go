@@ -19,6 +19,7 @@ type appJSON struct {
 	ID           string     `json:"id"`
 	Name         string     `json:"name"`
 	Rev          int        `json:"rev"`
+	Card         bool       `json:"card"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 	Schedule     string     `json:"schedule"`
 	Instructions string     `json:"instructions"`
@@ -29,7 +30,7 @@ type appJSON struct {
 }
 
 func toAppJSON(a store.App) appJSON {
-	j := appJSON{ID: a.ID, Name: a.Name, Rev: a.Rev, UpdatedAt: a.UpdatedAt, Schedule: a.Schedule,
+	j := appJSON{ID: a.ID, Name: a.Name, Rev: a.Rev, Card: a.Card, UpdatedAt: a.UpdatedAt, Schedule: a.Schedule,
 		Paused: a.Paused, LastRunAt: a.LastRunAt, LastStatus: a.LastStatus}
 	// A job deleted from Scheduled jobs leaves a dangling id behind.
 	if a.Schedule != "" {
@@ -45,6 +46,8 @@ func appError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, store.ErrAppInput):
 		status = http.StatusBadRequest
+	case errors.Is(err, store.ErrAppStale):
+		status = http.StatusConflict
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
@@ -196,21 +199,24 @@ func (s *Server) putAppSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 // putAppState stores what the app's page asked to keep. The UI relays it
-// from the sandboxed frame; the page itself has no access to the API.
+// from the sandboxed frame; the page itself has no access to the API. base is
+// the revision the page last saw; without one the save always wins.
 func (s *Server) putAppState(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, store.MaxAppStateBytes+1024)
 	var req struct {
 		State json.RawMessage `json:"state"`
+		Base  *int64          `json:"base"`
 	}
 	if err := json.NewDecoder(body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := s.Store.SetAppState(r.Context(), r.PathValue("id"), string(req.State)); err != nil {
+	rev, err := s.Store.SetAppState(r.Context(), r.PathValue("id"), string(req.State), req.Base)
+	if err != nil {
 		appError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]int64{"state_rev": rev})
 }
 
 // getAppPage serves an app's page under the same sandbox as HTML uploads,
@@ -221,7 +227,7 @@ func (s *Server) getAppPage(w http.ResponseWriter, r *http.Request) {
 		appError(w, err)
 		return
 	}
-	page := withAppBridge(a.HTML, a.State)
+	page := withAppBridge(a.HTML, a.State, a.StateRev)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", htmlUploadCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -238,6 +244,13 @@ const appThemeScript = `(function(){function paint(m){var t=m&&m.jammyTheme;if(!
 	`r.style.setProperty("--jammy-backdrop","transparent");if(t.scheme==="light"||t.scheme==="dark")r.style.colorScheme=t.scheme}` +
 	`try{paint(JSON.parse(window.name))}catch(e){}addEventListener("message",function(e){if(e.source===parent)paint(e.data)})})()`
 
+// appHeightScript tells the frame around the page how tall its content is, so a
+// simple app's card can fit it.
+const appHeightScript = `(function(){if(parent===window)return;var last=0;function tell(){var d=document.documentElement,b=document.body;if(!b)return;` +
+	`var h=d.scrollWidth>d.clientWidth+1?1e4:d.scrollHeight>d.clientHeight?d.scrollHeight:Math.ceil(b.getBoundingClientRect().bottom+(parseFloat(getComputedStyle(b).marginBottom)||0));` +
+	`if(h!==last){last=h;parent.postMessage({jammyHeight:h},"*")}}` +
+	`addEventListener("load",function(){tell();new ResizeObserver(tell).observe(document.body)})})()`
+
 // appBaseStyle is what a page looks like until its own styles say otherwise,
 // which they do by coming later with the same low specificity.
 const appBaseStyle = "<style>html{color-scheme:light dark;background:var(--jammy-backdrop,Canvas);color:var(--jammy-fg,CanvasText);" +
@@ -246,7 +259,7 @@ const appBaseStyle = "<style>html{color-scheme:light dark;background:var(--jammy
 // withAppBridge inserts window.jammy after the doctype (so the page keeps its
 // rendering mode). state is stored JSON and is escaped so it cannot close the
 // script element.
-func withAppBridge(html, state string) string {
+func withAppBridge(html, state string, stateRev int64) string {
 	if !json.Valid([]byte(state)) {
 		state = "null"
 	}
@@ -262,7 +275,7 @@ func withAppBridge(html, state string) string {
 		}
 	}
 	bridge := "<script>window.jammy=Object.freeze({state:" + safe.String() +
-		",save:function(v){parent.postMessage({jammyState:v},\"*\")}});" + appThemeScript + "</script>" + appBaseStyle
+		",save:function(v){parent.postMessage({jammyState:v,jammyRev:" + strconv.FormatInt(stateRev, 10) + "},\"*\")}});" + appHeightScript + ";" + appThemeScript + "</script>" + appBaseStyle
 	trimmed := strings.TrimLeft(html, " \t\r\n\ufeff")
 	if len(trimmed) > 9 && strings.EqualFold(trimmed[:9], "<!doctype") {
 		if end := strings.IndexByte(trimmed, '>'); end >= 0 {

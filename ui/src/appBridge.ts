@@ -3,7 +3,8 @@
 
 export const maxAppStateBytes = 64 * 1024;
 
-export type BridgeValue = { state: unknown; error?: undefined } | { state?: undefined; error: string };
+/** `rev` is the revision of the saved data the page loaded with. */
+export type BridgeValue = { state: unknown; rev?: number; error?: undefined } | { state?: undefined; rev?: undefined; error: string };
 
 // appBridgeValue reads a message from the app frame; null means ignore it.
 export function appBridgeValue(data: unknown): BridgeValue | null {
@@ -16,7 +17,18 @@ export function appBridgeValue(data: unknown): BridgeValue | null {
   }
   if (json === undefined) return { error: "This app tried to save something that is not JSON." };
   if (new TextEncoder().encode(json).length > maxAppStateBytes) return { error: "This app has too much data to save (over 64 KB)." };
-  return { state: JSON.parse(json) as unknown };
+  const rev = (data as { jammyRev?: unknown }).jammyRev;
+  return { state: JSON.parse(json) as unknown, rev: typeof rev === "number" ? rev : undefined };
+}
+
+/** The tallest a simple app may be on its card. A taller one has to be opened. */
+export const maxCardHeight = 400;
+
+// appHeight reads how tall the page says it is; null means ignore the message.
+export function appHeight(data: unknown): number | null {
+  if (data === null || typeof data !== "object" || !("jammyHeight" in data)) return null;
+  const height = (data as { jammyHeight: unknown }).jammyHeight;
+  return typeof height === "number" && Number.isFinite(height) && height > 0 ? Math.ceil(height) : null;
 }
 
 // createSaver sends one save at a time and only the newest waiting value, so a
