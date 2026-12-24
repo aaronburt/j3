@@ -1,5 +1,6 @@
 package dev.aaronburt.jammy.update
 
+import dev.aaronburt.jammy.BuildConfig
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -21,8 +22,8 @@ private const val MAX_TEXT = 1L * 1024 * 1024
  * in to the person's server is ever sent to GitHub.
  */
 class GitHubReleases(
-    private val latestUrl: String = "https://api.github.com/repos/aaronburt/j3/releases/latest",
-    private val assetPrefix: String = "https://github.com/aaronburt/j3/releases/download/",
+    private val latestUrl: String = BuildConfig.UPDATE_URL,
+    private val assetPrefix: String = BuildConfig.UPDATE_ASSETS,
     private val http: OkHttpClient = OkHttpClient(),
 ) {
     @Serializable
