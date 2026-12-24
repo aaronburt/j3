@@ -222,6 +222,20 @@ nothing. A key with the chat scope may call it.
 `POST /api/speech` takes `{"text": "...", "voice": "..."}` and streams back
 audio from the audio output model in Settings (503 if none is set).
 
+## Updates
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/update` | `{current, enabled, latest?, newer?, busy?, status?}`. `enabled` is whether the optional updater is running; the rest is filled in only then. `busy` counts chats being answered. `?refresh=1` asks GitHub again (otherwise hourly). |
+| `POST /api/update` `{force?}` | Starts an update to the newest release. `409` with `busy` while a chat is being answered, unless `force` is true; `409` if one is already running or the updater is off. Full access only. |
+
+`status` is `{phase, result?, message?, from?, to?, started_at?, finished_at?}`.
+`phase` is `idle`, `preparing`, `pulling`, `backing_up`, `restarting`,
+`checking` or `rolling_back`. Once it is `idle` again, `result` is `updated`,
+`up_to_date`, `refused` (nothing changed), `rolled_back` or `failed`, and
+`message` is a sentence for the owner. Jammy restarts part way through, so keep
+polling through failed requests.
+
 ## Settings and administration
 
 `/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/heartbeat`, `/api/memory`,

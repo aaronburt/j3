@@ -44,10 +44,10 @@ Refactor Jammy (a self-hosted, Hermes-style autonomous AI assistant) from a mult
 **Do NOT build**
 - Stealth or fingerprint spoofing in the browser, CAPTCHA or bot-challenge solving, or proxy rotation to get past bot protection
 - Custom Dockerfiles, forks or patches for `jammy-search` / `jammy-browser`: use the upstream images with config only
-- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search`, `jammy-browser` and the optional `jammy-ssh` (§5.9).
+- Sidecar containers (LiteLLM, Pydantic AI, firewall, Node/Nginx). The only extra containers are `jammy-search`, `jammy-browser` and the optional `jammy-ssh` (§5.9) and `jammy-updater` (§5.10).
 - Postgres, Redis, vector DBs or embeddings (SQLite FTS5 + Markdown only)
 - gRPC, Protobuf, SSH (use JSON/NDJSON HTTP + WS over the Unix socket)
-- Docker socket mounts
+- Docker socket mounts, except in the optional `jammy-updater` (§5.10)
 - RBAC, multiple users, OAuth/OIDC, Kubernetes/Helm (one owner; see §7 Auth)
 - TLS MITM / custom CA in the proxy (hostname allowlisting on `CONNECT` only)
 - cgroup management for exec cleanup
@@ -289,6 +289,14 @@ Side feature: the agent can run commands on machines the user has explicitly tru
 - **Hostile output:** gateway replies are untrusted. Login lists are sanitised and capped; command output is capped (1 MiB per stream from gossh-mcp, then 16 KB to the model), wrapped in `<untrusted_remote_output>` and never granted authority. gossh-mcp enforces the command timeout (60 s default, 600 s max) and kills the remote process group.
 - **UI:** Settings → Trusted SSH hosts shows each login and its approval setting, or how to turn the feature on when it is off. Keys, host keys and the host list are managed in `gossh/gossh.json`, not in Jammy.
 - **Non-goals (v1):** interactive PTY, SFTP, jump hosts, password auth, editing logins from the UI.
+
+### 10. Updating from Jammy (optional `jammy-updater` container; `cmd/jammy-updater`, `internal/updater/`, `internal/server/update.go`)
+Decision (Dec 2026, Aaron): the owner can update the instance without signing in to the server, through a small separate helper. Core itself never gets the Docker socket.
+- **Container:** our small Go program on the official `docker:cli` image, compose profile `update` (off by default). `network_mode: none`, `read_only`, `cap_drop: [ALL]` plus `CHOWN, DAC_OVERRIDE, FOWNER` to copy core's data, `no-new-privileges`. Mounts the Docker socket, the compose folder (`:ro`), `jammy_data`, `jammy_backup` and `jammy_update`.
+- **Interface:** HTTP over a unix socket in `jammy_update`, which only core also mounts (`:ro`). `GET /status` and `POST /update`, which reads no input, so a compromised core can at most start an update to the newest release. The workspace, browser and search containers cannot reach it.
+- **Update:** `docker compose pull` for core and workspace; refuse if nothing is newer, the release needs a new compose file (`io.jammy.stack` image label), `JAMMY_VERSION` is pinned, core was built from source, or the running settings differ from the compose file. Then stop core, copy `/data` to the backup volume, `up -d --no-deps` the two services, and wait for `jammy-core healthcheck`. On failure, restore the data, retag the old images and start them. An update interrupted by a restart is undone the same way. The updater never updates itself or other services.
+- **Core:** checks GitHub for the newest release (only while the updater answers), and exposes `GET`/`POST /api/update` (full access). No agent tool.
+- **Limits:** anything Jammy does between the new release starting and a rollback is lost from its data. Only one backup is kept.
 
 ## 6. Phased Checklist
 

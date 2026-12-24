@@ -209,8 +209,37 @@ func resetLogin() error {
 	return server.ResetLogin(context.Background(), db)
 }
 
+// version is the release, such as "1.41", set at build time. A build from
+// source has none.
+var version = "dev"
+
+// healthcheck asks the running core how it is. The updater runs it inside the
+// container, which has no shell or curl.
+func healthcheck(listen string) int {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return ipc.HealthDown
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	res, err := client.Get("http://" + net.JoinHostPort("127.0.0.1", port) + "/api/health")
+	if err != nil {
+		return ipc.HealthDown
+	}
+	res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+		return ipc.HealthOK
+	case http.StatusServiceUnavailable:
+		return ipc.HealthDegraded
+	}
+	return ipc.HealthDown
+}
+
 func main() {
 	if len(os.Args) > 1 {
+		if os.Args[1] == "healthcheck" {
+			os.Exit(healthcheck(env("JAMMY_LISTEN_ADDR", ":8080")))
+		}
 		if os.Args[1] != "reset-login" {
 			log.Fatalf("unknown command %q", os.Args[1])
 		}
@@ -304,6 +333,8 @@ func main() {
 		BrowserCDP:      cfgEnv.BrowserCDP,
 		PTY:             workspace.DialPTY,
 		SyncProviders:   llmClient.SyncProviders,
+		Version:         version,
+		Updater:         server.NewUpdater(env("JAMMY_UPDATER_SOCKET", "/run/jammy-update/updater.sock")),
 	}
 	auditHook := func(e proxy.Event) {
 		audit.record(e)

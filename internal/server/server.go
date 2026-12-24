@@ -47,6 +47,11 @@ type Server struct {
 	PTY             func(ctx context.Context, id string) (*websocket.Conn, error)
 	// PingInterval overrides wsPingInterval.
 	PingInterval time.Duration
+	// Version is this release, or "dev" for a build from source.
+	Version string
+	// Updater reaches the optional jammy-updater container. Nil without one.
+	Updater  *Updater
+	releases releaseCache
 
 	authOnce     sync.Once
 	logins       *loginLimiter
@@ -122,6 +127,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/providers/{name}", s.putProvider)
 	mux.HandleFunc("DELETE /api/providers/{name}", s.deleteProvider)
 	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /api/update", s.getUpdate)
+	mux.HandleFunc("POST /api/update", s.postUpdate)
 	mux.HandleFunc("GET /api/search", s.search)
 	mux.HandleFunc("GET /api/egress/allowlist", s.listEgressAllowlist)
 	mux.HandleFunc("POST /api/egress/allowlist", s.addEgressAllowlist)

@@ -26,6 +26,13 @@ type liveRegistry struct {
 	turns map[string]*liveTurn
 }
 
+// count is how many turns are in progress.
+func (r *liveRegistry) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.turns)
+}
+
 func (r *liveRegistry) begin(sessionID string, cancel context.CancelFunc) *liveTurn {
 	r.mu.Lock()
 	defer r.mu.Unlock()

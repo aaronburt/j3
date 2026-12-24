@@ -2,8 +2,8 @@ name: Release
 
 # Versions are Major.Minor only (v1.0, v1.1, ...). Every push to main (i.e. every
 # merged PR) takes the highest existing vX.Y tag, bumps the minor (v1.0 if there
-# is none), tags the commit, publishes the jammy-core and jammy-workspace images
-# to GHCR (linux/amd64 + linux/arm64) as X.Y, X and latest, and creates a GitHub
+# is none), tags the commit, publishes the jammy-core, jammy-workspace and
+# jammy-updater images to GHCR (linux/amd64 + linux/arm64) as X.Y, X and latest, and creates a GitHub
 # release with the Android APK attached.
 #
 # Major bumps are a manual decision: run this workflow by hand with bump=major
@@ -94,6 +94,8 @@ jobs:
             dockerfile: docker/Dockerfile.core
           - image: jammy-workspace
             dockerfile: docker/Dockerfile.workspace
+          - image: jammy-updater
+            dockerfile: docker/Dockerfile.updater
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -103,12 +105,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # "1.41" from "v1.41", for the image tag and the version built into it.
+      - id: version
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          number="${TAG#v}"
+          echo "number=${number:-dev}" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
           tags: |
             type=raw,value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.tag != '' }}
+            type=raw,value=${{ steps.version.outputs.number }},enable=${{ needs.version.outputs.tag != '' }}
             type=raw,value=latest,enable=${{ needs.version.outputs.tag != '' }}
             type=sha,enable=${{ needs.version.outputs.tag == '' }}
       - uses: docker/build-push-action@v7
@@ -119,6 +129,7 @@ jobs:
           push: ${{ needs.version.outputs.tag != '' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.version.outputs.number }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 

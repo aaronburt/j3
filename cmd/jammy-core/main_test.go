@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"github.com/aaronburt/j3/internal/ipc"
 )
 
 func TestBrowserProxyAddr(t *testing.T) {
@@ -125,5 +128,30 @@ func TestValidateProxyAddr(t *testing.T) {
 	t.Setenv("JAMMY_PROXY_ADDR", "0.0.0.0:3128")
 	if _, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128"); err == nil {
 		t.Fatal("expected error for unspecified host")
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/health" {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[int]int{200: ipc.HealthOK, 503: ipc.HealthDegraded, 403: ipc.HealthDown} {
+		status = code
+		if got := healthcheck(":" + port); got != want {
+			t.Errorf("%d: got %d, want %d", code, got, want)
+		}
+	}
+	srv.Close()
+	if got := healthcheck(":" + port); got != ipc.HealthDown {
+		t.Errorf("closed: got %d", got)
 	}
 }

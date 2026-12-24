@@ -1,0 +1,19 @@
+# The optional updater: a small Go program on top of the official Docker CLI
+# image, which brings `docker compose`. Base images are pinned by digest.
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:c86144cee9ad7147914f483dad1b52a6442f6330eb5f092b9647d1719822990c AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/jammy-updater ./cmd/jammy-updater
+
+FROM docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+COPY --from=build /out/jammy-updater /usr/local/bin/jammy-updater
+# Root, because it needs the Docker socket and to copy core's data.
+ENV HOME=/tmp
+ARG VERSION=dev
+LABEL io.jammy.version=$VERSION
+ENTRYPOINT ["/usr/local/bin/jammy-updater"]
