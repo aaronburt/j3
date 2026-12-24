@@ -99,6 +99,9 @@ if ! wait_version 1.2 90; then
 	shot no-silent-update
 	fail "1.2 did not install by itself, still $(installed)"
 fi
+# The new version is listed before Android has finished replacing the old one,
+# and an app opened then is closed again.
+sleep 15
 launch
 wait_for "Ask Jammy anything" 60 || fail "not signed in after updating"
 shot updated
