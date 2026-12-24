@@ -217,12 +217,12 @@ func TestParseClassifierReply(t *testing.T) {
 }
 
 func TestSafeShellCommandRejectsLSBypass(t *testing.T) {
-	if !safeShellCommand("ls -la src") {
+	if _, ok := simpleCommand("ls -la src"); !ok {
 		t.Fatal("expected relative ls to be safe")
 	}
 	for _, cmd := range []string{`ls "/etc"`, `ls '/root'`, `ls symlink/..`, `ls /etc`, `ls ../secret`} {
-		if safeShellCommand(cmd) {
-			t.Errorf("expected %q to be rejected by safeShellCommand", cmd)
+		if _, ok := simpleCommand(cmd); ok {
+			t.Errorf("expected %q to be rejected by simpleCommand", cmd)
 		}
 	}
 }

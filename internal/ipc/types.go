@@ -11,7 +11,10 @@ const (
 )
 
 type ExecRequest struct {
-	Command    string            `json:"command"`
+	Command string `json:"command"`
+	// Argv, when set, is run directly in place of Command: no shell, so no
+	// profile, alias or function can change what the words mean.
+	Argv       []string          `json:"argv,omitempty"`
 	Cwd        string            `json:"cwd,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
 	TimeoutSec int               `json:"timeout_sec,omitempty"`
