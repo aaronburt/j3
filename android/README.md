@@ -82,9 +82,9 @@ approval to "ask" first.
 ## Updates
 
 A released app checks GitHub for a new release when it is opened, offers it on
-Home, and installs it (Settings, App updates). Android asks the first time, once
-you have allowed Jammy to install apps; on Android 12 or later, later updates
-should install without asking. Only releases that change `android/` are offered.
+Home, and installs it (Settings, App updates). You allow Jammy to install apps
+once. On Android 12 or later an app updating itself should then need no prompt;
+where Android does ask, the app shows its prompt. Only releases that change `android/` are offered.
 The download is checked against the release's `SHA256SUMS`, and Android refuses
 one signed with a different key. Builds you make yourself do not check.
 

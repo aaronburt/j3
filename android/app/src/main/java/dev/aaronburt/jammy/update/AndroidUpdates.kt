@@ -55,7 +55,7 @@ class AndroidUpdates(private val context: Context, private val releases: GitHubR
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
-        // Honoured once Jammy has installed itself before; until then Android asks.
+        // Android may still ask, and then InstallReceiver passes its prompt on.
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(params)
         try {
