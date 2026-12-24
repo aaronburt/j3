@@ -36,6 +36,7 @@ type settingsJSON struct {
 	HeartbeatMinutes    int                `json:"heartbeat_minutes"`
 	CustomIntroductions bool               `json:"custom_introductions"`
 	ReasoningEffort     string             `json:"reasoning_effort"`
+	GoalReasoning       string             `json:"goal_reasoning"`
 	CompactLimit        int                `json:"compact_limit"`
 	Media               config.MediaConfig `json:"media"`
 	ClassifierModel     string             `json:"classifier_model"`
@@ -54,6 +55,7 @@ type settingsUpdate struct {
 	HeartbeatMinutes    *int                `json:"heartbeat_minutes"`
 	CustomIntroductions *bool               `json:"custom_introductions"`
 	ReasoningEffort     *string             `json:"reasoning_effort"`
+	GoalReasoning       *string             `json:"goal_reasoning"`
 	CompactLimit        *int                `json:"compact_limit"`
 	Media               *config.MediaConfig `json:"media"`
 	ClassifierModel     *string             `json:"classifier_model"`
@@ -181,6 +183,7 @@ func settingsFrom(rc *config.RuntimeConfig) settingsJSON {
 		HeartbeatMinutes:    rc.Heartbeat(),
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     reasoningEffort,
+		GoalReasoning:       rc.GoalReasoningEffort(),
 		CompactLimit:        rc.CompactLimit,
 		Media:               media,
 		ClassifierModel:     rc.ClassifierModel,
@@ -202,6 +205,7 @@ func cloneRuntime(rc *config.RuntimeConfig) *config.RuntimeConfig {
 		HeartbeatMinutes:    rc.HeartbeatMinutes,
 		CustomIntroductions: rc.CustomIntroductions,
 		ReasoningEffort:     rc.ReasoningEffort,
+		GoalReasoning:       rc.GoalReasoning,
 		CompactLimit:        rc.CompactLimit,
 		Media:               rc.Media,
 		ClassifierModel:     rc.ClassifierModel,
@@ -288,6 +292,13 @@ func applySettings(rc *config.RuntimeConfig, req *settingsUpdate) error {
 	}
 	if req.CustomIntroductions != nil {
 		rc.CustomIntroductions = *req.CustomIntroductions
+	}
+	if req.GoalReasoning != nil {
+		v := strings.TrimSpace(*req.GoalReasoning)
+		if _, ok := validReasoningEffort(v); !ok && v != config.GoalReasoningHighest {
+			return fmt.Errorf("invalid goal reasoning %q", v)
+		}
+		rc.GoalReasoning = v
 	}
 	if req.ReasoningEffort != nil {
 		v, ok := validReasoningEffort(*req.ReasoningEffort)

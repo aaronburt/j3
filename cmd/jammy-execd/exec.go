@@ -83,6 +83,15 @@ func newExecID() string {
 	return hex.EncodeToString(b)
 }
 
+// command builds the process for req. Argv is looked up in /usr/bin by name,
+// never through PATH, which the workspace can change.
+func command(req ipc.ExecRequest) *exec.Cmd {
+	if len(req.Argv) == 0 {
+		return exec.Command("bash", "-lc", req.Command)
+	}
+	return exec.Command("/usr/bin/"+filepath.Base(req.Argv[0]), req.Argv[1:]...)
+}
+
 func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 	var req ipc.ExecRequest
 	if !decode(w, r, &req) {
@@ -127,7 +136,7 @@ func (d *daemon) exec(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	cmd := exec.Command("bash", "-lc", req.Command)
+	cmd := command(req)
 	cmd.Dir = cwd
 	env := os.Environ()
 	for k, v := range req.Env {

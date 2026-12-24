@@ -89,7 +89,7 @@ export function GoalForm({ goal, onSaved, onCancel }: { goal?: GoalJSON; onSaved
             <option value="daily">Daily</option>
             <option value="weekdays">Weekdays</option>
             <option value="weekly">Weekly</option>
-            <option value="manual">Only when I ask</option>
+            <option value="manual">No regular check-ins</option>
             <option value="custom">Custom (cron)</option>
           </select>
         </label>

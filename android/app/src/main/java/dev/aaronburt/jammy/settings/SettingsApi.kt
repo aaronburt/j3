@@ -43,6 +43,7 @@ data class ServerSettings(
     @SerialName("heartbeat_minutes") val heartbeatMinutes: Int = 0,
     @SerialName("custom_introductions") val customIntroductions: Boolean = false,
     @SerialName("reasoning_effort") val reasoningEffort: String = "",
+    @SerialName("goal_reasoning") val goalReasoning: String = "highest",
     @SerialName("compact_limit") val compactLimit: Int = 0,
     val media: Media? = null,
     @SerialName("classifier_model") val classifierModel: String? = null,

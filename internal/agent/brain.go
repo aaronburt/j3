@@ -23,7 +23,28 @@ const (
 )
 
 // defaultHeartbeat is HEARTBEAT.md until the user edits it.
-const defaultHeartbeat = `When you wake to work on one of my goals:
+const defaultHeartbeat = `Planning a goal:
+- Ask me for what you need before you save it, not in a step for later.
+- Make each step one thing that can be finished and ticked off. Never join work that can be done now to something that waits.
+- Get to a useful answer or recommendation first. If it is worth watching afterwards, make "keep watching" its own last step.
+
+Working on a goal:
+- Every step counts as not done until you have proof, such as the prices, links or test results you found.
+- Go through every unfinished step each time. Tick it off if you can prove it is done, otherwise finish it now.
+- Do not be lazy. Keep going until the work is really done, not until it looks good enough. If one search or site fails, try others.
+- Never say that there is nothing to report, or that you are waiting, without having looked again this time.
+- Give me your best answer so far, with what it is based on, even while some of it is still uncertain.
+- If nothing can be done yet, wait as long as makes sense before looking again.
+
+Asking me:
+- If something is unclear and my answer would change the result, first do everything that does not depend on it, then ask me. For anything smaller, make a sensible assumption, say what it is and carry on.
+- Ask closed questions: a choice of 2 to 4 answers with your recommendation first, or a short form filled in with your best guesses.
+- Ask for everything you need in one go, and never ask again for what I have already told you.
+`
+
+// oldHeartbeat is the default of earlier versions, which covered check-ins
+// only. A file that still says this was saved without being changed.
+const oldHeartbeat = `When you wake to work on one of my goals:
 - Do everything that can be done now, not just the next step.
 - Come to me only when you cannot go on without me, or have a result worth telling me.
 - If nothing can be done yet, wait as long as makes sense before looking again.
@@ -121,12 +142,17 @@ func (b *Brain) SetSoul(s string) error {
 
 func (b *Brain) heartbeatPath() string { return filepath.Join(b.Dir, heartbeatName) }
 
-// Heartbeat returns HEARTBEAT.md, the user's instructions for goal check-ins.
+// Heartbeat returns HEARTBEAT.md, the user's instructions for planning and
+// working on goals.
 // Like SOUL.md, no tool writes it.
 func (b *Brain) Heartbeat() (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return readOr(b.heartbeatPath(), defaultHeartbeat)
+	s, err := readOr(b.heartbeatPath(), defaultHeartbeat)
+	if strings.TrimSpace(normalizeNewlines(s)) == strings.TrimSpace(oldHeartbeat) {
+		s = defaultHeartbeat
+	}
+	return s, err
 }
 
 func (b *Brain) SetHeartbeat(s string) error {

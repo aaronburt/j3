@@ -85,8 +85,40 @@ func (a *Agent) reasoningEffort() string {
 	return ""
 }
 
-func (a *Agent) reasoningEffortLabel() string {
-	if effort := a.reasoningEffort(); effort != "" {
+type topReasoningLLM interface {
+	TopReasoningEffort(ctx context.Context, provider, model string) string
+}
+
+// turnReasoning is the effort for a turn in sess. A saved goal's chat has a
+// setting of its own, which is the most the model offers until the user
+// chooses otherwise.
+func (a *Agent) turnReasoning(ctx context.Context, sess store.Session) string {
+	if a.Config == nil || a.Store == nil || !a.hasGoal(ctx, sess.ID) {
+		return a.reasoningEffort()
+	}
+	switch v := a.Config.Load().GoalReasoningEffort(); v {
+	case config.GoalReasoningHighest:
+		if l, ok := a.LLM.(topReasoningLLM); ok {
+			if effort := l.TopReasoningEffort(ctx, sess.Provider, sess.Model); effort != "" {
+				return effort
+			}
+		}
+		return a.reasoningEffort()
+	case "auto":
+		return a.reasoningEffort()
+	default:
+		return v
+	}
+}
+
+func (a *Agent) wakeGoal(id string) {
+	if a.WakeGoal != nil {
+		a.WakeGoal(id)
+	}
+}
+
+func reasoningLabel(effort string) string {
+	if effort != "" {
 		return effort
 	}
 	return "auto (provider default)"
@@ -192,7 +224,9 @@ type Agent struct {
 	// HTTPClient overrides the SSRF-safe client used by http_request (tests).
 	HTTPClient *http.Client
 	// Scheduler runs scheduled jobs; nil hides the schedule_* tools.
-	Scheduler     Scheduler
+	Scheduler Scheduler
+	// WakeGoal, when set, starts work on a goal that has something to do now.
+	WakeGoal      func(id string)
 	ContextTokens int
 	sourceMu      sync.Mutex
 	sourced       map[string]map[string]struct{}
@@ -853,7 +887,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			cancelStep()
 		}
 		var streamed strings.Builder
-		turn, err := streamTurn(stepCtx, a.LLM, sess.Provider, sess.Model, a.reasoningEffort(), a.request(ctx, sess, hist.msgs), tools, func(d string) {
+		turn, err := streamTurn(stepCtx, a.LLM, sess.Provider, sess.Model, a.turnReasoning(ctx, sess), goal.addNotice(a.request(ctx, sess, hist.msgs)), tools, func(d string) {
 			streamed.WriteString(d)
 			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
 		})
@@ -899,8 +933,12 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 
 		if len(turn.ToolCalls) == 0 {
 			if !opts.subagent && !run.hasPending() {
-				if err := a.closeGoalTurn(ctx, sess, goal, turn.Text, emit); err != nil {
+				again, err := a.closeGoalTurn(ctx, sess, goal, turn.Text, emit)
+				if err != nil {
 					return err
+				}
+				if again {
+					continue
 				}
 			}
 			if !a.finishRun(sessionID, run) {
@@ -934,6 +972,7 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 				})
 				result = a.RunTool(toolCtx, tc.Name, tc.Arguments, sess.WorkingDir)
 				goal.saw(tc, result)
+				goal.worked(tc, result)
 			}
 			if err := ctx.Err(); err != nil {
 				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)

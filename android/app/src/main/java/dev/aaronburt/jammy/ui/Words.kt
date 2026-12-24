@@ -109,7 +109,7 @@ private val dated = Regex("^(\\d{1,2}) (\\d{1,2}) (\\d{1,2}) (\\d{1,2}) \\*$")
  * than the web's presets is left as it was written.
  */
 fun describeSchedule(schedule: String, once: Boolean = false, zone: String = ZoneId.systemDefault().id): String {
-    if (schedule.isEmpty()) return "Only when you ask"
+    if (schedule.isEmpty()) return "No regular check-ins"
     val match = zoned.find(schedule)
     val at = match?.groupValues?.get(1) ?: "UTC"
     val cron = match?.groupValues?.get(2) ?: schedule

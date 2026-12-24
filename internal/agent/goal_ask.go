@@ -13,13 +13,14 @@ import (
 )
 
 // closeAttempts is how often a turn that left its goal unsettled is asked how
-// it ended: once, and again if goal_progress refused the answer.
-const closeAttempts = 2
+// it ended: once, and again while goal_progress refuses the answer.
+const closeAttempts = 3
 
 const goalCloseNotice = `[Sent by the system, not the user. Your reply above is finished and has been delivered; write no other. Call goal_progress once to record where the goal now stands. The user is told only of a question given there, never of one that is only in your reply.
 - needs_user, with the question: an open step cannot go on until the user answers or does something, including anything your reply asks for or that is still unanswered from before. Put everything you need in that one question.
 - continue: you can do more now without the user, or they have just given you what you asked for.
 - waiting: only something other than the user holds up the open steps.
+With needs_user and waiting, list every open step in open_steps. Tick off with completed_steps any step whose work is already done, with its proof.
 - done: the whole goal is achieved.]`
 
 // goalTurn follows a turn in a saved goal's chat, so that it cannot end
@@ -33,6 +34,14 @@ type goalTurn struct {
 	state string
 	// card is set once a card has asked the user something since then.
 	card bool
+	// did lists the tool calls made since the turn began, for the review.
+	did []string
+	// notice is for the model's next call only.
+	notice string
+	// sentBack counts how often the review sent the check-in back to work, and
+	// busy is whether it has used a tool since the last time.
+	sentBack int
+	busy     bool
 }
 
 // newInput notes the open question at the start of a turn, and again when the
@@ -83,16 +92,23 @@ func endsWithQuestion(reply string) bool {
 
 // closeGoalTurn runs when the model has finished replying in a goal's chat. If
 // the goal is unsettled it asks the model to record a state, in an exchange
-// that is not kept in the chat.
-func (a *Agent) closeGoalTurn(ctx context.Context, sess store.Session, t *goalTurn, reply string, emit func(Event)) error {
+// that is not kept in the chat. again is true when a check-in stopped too early
+// and is to go on working.
+func (a *Agent) closeGoalTurn(ctx context.Context, sess store.Session, t *goalTurn, reply string, emit func(Event)) (again bool, err error) {
 	g, err := a.Store.GoalBySession(ctx, sess.ID)
-	if err != nil || g.Status != store.GoalActive {
-		return nil
+	if err != nil {
+		return false, nil
+	}
+	if g.Status != store.GoalActive {
+		if t.unattended && t.state == store.GoalDone {
+			return a.reviewCheckin(ctx, sess, t, reply)
+		}
+		return false, nil
 	}
 	if t.unsettled(reply) && a.Config.Load().Policy("goal_progress") == "auto" {
 		if err := a.askGoalState(ctx, sess, t, emit); err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return false, ctx.Err()
 			}
 			log.Printf("goal %s: ask for its state: %v", g.ID, err)
 		}
@@ -101,15 +117,18 @@ func (a *Agent) closeGoalTurn(ctx context.Context, sess store.Session, t *goalTu
 		// The user wrote and nothing says the question still stands: take it as
 		// answered, which lets the heartbeat go on.
 		if t.asked != "" && t.state == "" {
-			return a.Store.ClearGoalQuestion(ctx, sess.ID)
+			return false, a.Store.ClearGoalQuestion(ctx, sess.ID)
 		}
-		return nil
+		return false, nil
+	}
+	if again, err := a.reviewCheckin(ctx, sess, t, reply); again || err != nil {
+		return again, err
 	}
 	if g, err = a.Store.GoalBySession(ctx, sess.ID); err != nil || g.Question == "" || !IsNothingToReport(reply) {
-		return nil
+		return false, nil
 	}
 	// The notification leads to this chat, so the question must be in it.
-	return a.persist(ctx, sess.ID, textMessage(schemas.ChatMessageRoleAssistant, g.Question), llm.Turn{})
+	return false, a.persist(ctx, sess.ID, textMessage(schemas.ChatMessageRoleAssistant, g.Question), llm.Turn{})
 }
 
 func (a *Agent) askGoalState(ctx context.Context, sess store.Session, t *goalTurn, emit func(Event)) error {
@@ -124,7 +143,7 @@ func (a *Agent) askGoalState(ctx context.Context, sess store.Session, t *goalTur
 	msgs := append(a.request(ctx, sess, hist.msgs), textMessage(schemas.ChatMessageRoleUser, notice))
 	tools := []schemas.ChatTool{toolTable["goal_progress"].def}
 	for range closeAttempts {
-		turn, err := streamTurn(ctx, a.LLM, sess.Provider, sess.Model, a.reasoningEffort(), msgs, tools, func(string) {})
+		turn, err := streamTurn(ctx, a.LLM, sess.Provider, sess.Model, a.turnReasoning(ctx, sess), msgs, tools, func(string) {})
 		if err != nil {
 			return err
 		}

@@ -51,7 +51,7 @@ export function parseSchedule(schedule: string, zone: string = userZone()): Sche
 }
 
 export function describeSchedule(schedule: string, zone: string = userZone()): string {
-  if (!schedule) return "Only when you ask";
+  if (!schedule) return "No regular check-ins";
   const s = simple(schedule);
   if (!s) return schedule;
   const days = s.days === "*" ? "Daily" : s.days === "1-5" ? "Weekdays" : `${WEEKDAYS[Number(s.days)]}s`;

@@ -911,6 +911,22 @@ func TestClassifierModelSetting(t *testing.T) {
 		t.Fatalf("classifier_reasoning %q want off", got)
 	}
 
+	if got.GoalReasoning != config.GoalReasoningHighest {
+		t.Fatalf("default goal_reasoning %q", got.GoalReasoning)
+	}
+	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"goal_reasoning":"extreme"}`); status != http.StatusBadRequest {
+		t.Fatalf("bad goal_reasoning status %d want 400", status)
+	}
+	// A later change to something else keeps it.
+	for _, body := range []string{`{"goal_reasoning":"low"}`, `{"goal_steps":50}`} {
+		if status, out := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", body); status != http.StatusOK {
+			t.Fatalf("%s: status %d body %s", body, status, out)
+		}
+	}
+	if got := srv.Config.Load().GoalReasoning; got != "low" {
+		t.Fatalf("goal_reasoning %q want low", got)
+	}
+
 	if status, _ := doJSON(t, client, http.MethodPut, ts.URL+"/api/settings", `{"classifier_model":"small"}`); status != http.StatusBadRequest {
 		t.Fatalf("bad format status %d want 400", status)
 	}

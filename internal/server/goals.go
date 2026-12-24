@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,8 @@ const goalNotesShown = 40
 // GoalControl starts a goal check-in on demand.
 type GoalControl interface {
 	CheckNow(id string) error
+	// Wake starts work on the goal if it has something to do now.
+	Wake(id string)
 }
 
 type goalNoteJSON struct {
@@ -75,7 +78,16 @@ func (req goalRequest) apply(g *store.Goal) {
 		g.Instructions = *req.Instructions
 	}
 	if req.Plan != nil {
-		g.Plan = *req.Plan
+		// What the assistant noted on a step stays while its text does. Proof goes
+		// with the tick it was given for.
+		old := g.Plan
+		g.Plan = make([]store.GoalStep, len(*req.Plan))
+		for i, st := range *req.Plan {
+			g.Plan[i] = store.GoalStep{Text: st.Text, Done: st.Done}
+			if j := slices.IndexFunc(old, func(o store.GoalStep) bool { return o.Text == st.Text && o.Done == st.Done }); j >= 0 {
+				g.Plan[i] = old[j]
+			}
+		}
 	}
 	if req.Schedule != nil {
 		g.Schedule = *req.Schedule
@@ -110,6 +122,24 @@ func (s *Server) toGoalJSON(ctx context.Context, g store.Goal) (goalJSON, error)
 		out.Notes[i] = goalNoteJSON{n.ID, n.Note, n.Summary, append([]string{}, n.Steps...), n.CheckinAt, n.CreatedAt}
 	}
 	return out, nil
+}
+
+// wakeGoal starts work on g now rather than at the next heartbeat.
+func (s *Server) wakeGoal(g store.Goal) {
+	if s.Goals != nil && g.ContinuesAt() != nil {
+		s.Goals.Wake(g.ID)
+	}
+}
+
+// wakeGoalOf does so for the goal of a chat whose turn has just ended: the user
+// may have answered what it was waiting for.
+func (s *Server) wakeGoalOf(sessionID string) {
+	if s.Store == nil {
+		return
+	}
+	if g, err := s.Store.GoalBySession(context.Background(), sessionID); err == nil {
+		s.wakeGoal(g)
+	}
 }
 
 func (s *Server) writeGoal(w http.ResponseWriter, r *http.Request, status int, g store.Goal) {
@@ -175,6 +205,7 @@ func (s *Server) createGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.publishSessionsChanged(g.SessionID)
+	s.wakeGoal(g)
 	s.writeGoal(w, r, http.StatusCreated, g)
 }
 
@@ -184,6 +215,7 @@ func (s *Server) updateGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var invalid error
+	revived := false
 	zone := s.userZone(r)
 	g, err := s.Store.MutateGoal(r.Context(), r.PathValue("id"), func(g *store.Goal) (string, error) {
 		before, now := *g, time.Now().UTC()
@@ -198,7 +230,7 @@ func (s *Server) updateGoal(w http.ResponseWriter, r *http.Request) {
 		if g.Schedule == strings.TrimSpace(before.Schedule) && g.Status == before.Status {
 			g.NextCheckAt = before.NextCheckAt
 		}
-		agent.ReviveGoal(before, g, now)
+		revived = agent.ReviveGoal(before, g, now)
 		return "", nil
 	})
 	switch {
@@ -209,6 +241,9 @@ func (s *Server) updateGoal(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	default:
+		if revived {
+			s.wakeGoal(g)
+		}
 		s.writeGoal(w, r, http.StatusOK, g)
 	}
 }

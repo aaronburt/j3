@@ -32,7 +32,7 @@ describe("goal schedules", () => {
   });
 
   it("describes schedules", () => {
-    expect(describeSchedule("", zone)).toBe("Only when you ask");
+    expect(describeSchedule("", zone)).toBe("No regular check-ins");
     expect(describeSchedule(`CRON_TZ=${zone} 5 9 * * 1`, zone)).toBe("Mondays at 09:05");
     expect(describeSchedule("0 9 * * *", zone)).toBe("Daily at 09:00 UTC");
     expect(describeSchedule("*/15 * * * *", zone)).toBe("*/15 * * * *");

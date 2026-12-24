@@ -80,7 +80,11 @@ func init() {
 	toolTable["goal_progress"] = tool{
 		def: def("goal_progress", "Record progress on the saved goal that this chat tracks. "+goalPrivacy, []string{"note"},
 			schemas.KV("note", str("What was done or learned since the last entry, in one to three sentences; put long material in the chat or a workspace file")),
-			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "Numbers of the plan steps now finished; this ticks them off", "items": map[string]any{"type": "integer"}}),
+			schemas.KV("completed_steps", map[string]any{"type": "array", "description": "The plan steps now finished, each with its proof; this ticks them off",
+				"items": map[string]any{"type": "object", "required": []string{"step", "proof"}, "properties": map[string]any{
+					"step":  map[string]any{"type": "integer", "description": "The step's number"},
+					"proof": str("What shows that it is finished, up to 300 characters: the result itself, such as the prices, links or test output you found, not that you did it"),
+				}}}),
 			schemas.KV("reopened_steps", map[string]any{"type": "array", "description": "Numbers of ticked steps that turn out not to be finished", "items": map[string]any{"type": "integer"}}),
 			schemas.KV("summary", str("With state, at the end of a check-in: a short summary, up to 1500 characters, of what you did and found, what you now understand about the goal and what comes next. The user can open it and you read it at the next check-in.")),
 			schemas.KV("plan", stringList("Initial plan; accepted only while the goal has none")),
@@ -88,7 +92,13 @@ func init() {
 			schemas.KV("state", map[string]any{"type": "string", "enum": []string{store.StateContinue, store.StateNeedsUser, store.StateWaiting, store.GoalDone},
 				"description": "How this check-in ends; give it in your last call. continue: more can be done now, so wake again shortly. needs_user: no progress is possible until the user answers the question. waiting: something else blocks the open steps. done: the whole goal is achieved; stops check-ins."}),
 			schemas.KV("question", str("With needs_user: what the user must answer or do")),
-			schemas.KV("wait_hours", map[string]any{"type": "number", "description": "With waiting: how long until looking again is worth it. 0.5 is 30 minutes, 24 a day, 168 a week. Leave out to wait for the next scheduled check-in."})),
+			schemas.KV("open_steps", map[string]any{"type": "array", "description": "With needs_user and waiting: every plan step still open, and what holds it up. A step that nothing holds up is to be done now instead.",
+				"items": map[string]any{"type": "object", "required": []string{"step", "waiting_on", "why"}, "properties": map[string]any{
+					"step":       map[string]any{"type": "integer", "description": "The step's number"},
+					"waiting_on": map[string]any{"type": "string", "enum": []string{waitingOnUser, waitingOnDate, waitingOnOther}, "description": "user: something the user must answer or do. date: a time that has not come. other: anything else, such as an earlier open step."},
+					"why":        str("What exactly it waits for, in a few words the user can read, such as \"the January sales\""),
+				}}}),
+			schemas.KV("wait_hours", map[string]any{"type": "number", "description": "With waiting: how long until looking again is worth it. 0.5 is 30 minutes, 24 a day, 168 a week. May be left out only when a scheduled check-in comes within a week."})),
 		run: goalProgress,
 	}
 	toolOrder = append(toolOrder, "goal_list", "goal_create", "goal_update", "goal_progress")
@@ -114,15 +124,17 @@ func planSteps(texts []string) []store.GoalStep {
 // ReplacePlan returns the new plan, keeping the done mark of any step whose
 // text is unchanged.
 func ReplacePlan(old []store.GoalStep, texts []string) []store.GoalStep {
-	done := map[string]bool{}
+	done := map[string]store.GoalStep{}
 	for _, st := range old {
 		if st.Done {
-			done[st.Text] = true
+			done[st.Text] = st
 		}
 	}
 	out := planSteps(texts)
 	for i := range out {
-		out[i].Done = done[strings.Join(strings.Fields(out[i].Text), " ")]
+		if st, ok := done[strings.Join(strings.Fields(out[i].Text), " ")]; ok {
+			out[i] = st
+		}
 	}
 	return out
 }
@@ -194,10 +206,9 @@ func goalCreate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		return "", err
 	}
 	next := describeNext(g, zone)
-	if a.Config != nil && g.ContinuesAt() != nil {
-		if every := a.Config.Load().Heartbeat(); every > 0 {
-			next = fmt.Sprintf("work starts within %d minutes, %s", every, next)
-		}
+	if g.ContinuesAt() != nil {
+		next = "work on it starts now, " + next
+		a.wakeGoal(g.ID)
 	}
 	return fmt.Sprintf("saved goal %s (%s); check-ins run in the chat %q and it is listed on the Goals page", g.ID, next, goalSessionPrefix+g.Title), nil
 }
@@ -221,7 +232,7 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 			return "", err
 		}
 	}
-	zone := a.userZone(ctx)
+	zone, revived := a.userZone(ctx), false
 	g, err := a.Store.MutateGoal(ctx, in.GoalID, func(g *store.Goal) (string, error) {
 		before, now := *g, time.Now().UTC()
 		if in.Title != nil {
@@ -267,7 +278,7 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 		if err := NormalizeGoal(g, now); err != nil {
 			return "", err
 		}
-		ReviveGoal(before, g, now)
+		revived = ReviveGoal(before, g, now)
 		return "", nil
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -275,6 +286,9 @@ func goalUpdate(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (s
 	}
 	if err != nil {
 		return "", err
+	}
+	if revived {
+		a.wakeGoal(g.ID)
 	}
 	return fmt.Sprintf("updated goal %s: %s, %s", g.ID, g.Status, describeNext(g, zone)), nil
 }
@@ -291,15 +305,16 @@ func goalState(state, question string) string {
 
 func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
 	var in struct {
-		Note           string   `json:"note"`
-		Summary        string   `json:"summary"`
-		CompletedSteps []int    `json:"completed_steps"`
-		ReopenedSteps  []int    `json:"reopened_steps"`
-		Plan           []string `json:"plan"`
-		Question       string   `json:"question"`
-		WaitHours      float64  `json:"wait_hours"`
-		State          string   `json:"state"`
-		Private        *string  `json:"private_details"`
+		Note           string         `json:"note"`
+		Summary        string         `json:"summary"`
+		CompletedSteps []finishedStep `json:"completed_steps"`
+		ReopenedSteps  []int          `json:"reopened_steps"`
+		Plan           []string       `json:"plan"`
+		Question       string         `json:"question"`
+		WaitHours      float64        `json:"wait_hours"`
+		State          string         `json:"state"`
+		Private        *string        `json:"private_details"`
+		OpenSteps      []heldUp       `json:"open_steps"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
@@ -358,7 +373,14 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 		if in.Private != nil && strings.TrimSpace(*in.Private) != "" {
 			g.PrivateDetails = *in.Private
 		}
-		if err := privateLeak(g.PrivateDetails, append([]string{note, summary, in.Question}, in.Plan...)...); err != nil {
+		shown := append([]string{note, summary, in.Question}, in.Plan...)
+		for _, s := range in.CompletedSteps {
+			shown = append(shown, s.Proof)
+		}
+		for _, h := range in.OpenSteps {
+			shown = append(shown, h.Why)
+		}
+		if err := privateLeak(g.PrivateDetails, shown...); err != nil {
 			return entry, err
 		}
 		now := time.Now().UTC()
@@ -387,22 +409,35 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 			g.NextCheckAt = next
 		}
 		// Numbers refer to the plan after blank steps are dropped.
-		for _, n := range slices.Concat(in.CompletedSteps, in.ReopenedSteps) {
+		for _, n := range in.ReopenedSteps {
 			if n < 1 || n > len(g.Plan) {
 				return entry, fmt.Errorf("there is no plan step %d", n)
 			}
+			g.Plan[n-1].Done, g.Plan[n-1].Proof = false, ""
 		}
-		for _, n := range in.ReopenedSteps {
-			g.Plan[n-1].Done = false
-		}
-		for _, n := range in.CompletedSteps {
-			if st := &g.Plan[n-1]; !st.Done {
-				st.Done = true
-				entry.Steps = append(entry.Steps, st.Text)
+		for _, s := range in.CompletedSteps {
+			if s.Step < 1 || s.Step > len(g.Plan) {
+				return entry, fmt.Errorf("there is no plan step %d", s.Step)
 			}
+			st := &g.Plan[s.Step-1]
+			if st.Done {
+				continue
+			}
+			proof := clipText(oneLine(s.Proof), maxGoalProof)
+			if proof == "" {
+				return entry, fmt.Errorf("not recorded: step %d is ticked off only with proof, so give completed_steps as [{\"step\":%d,\"proof\":\"what you found that shows it is finished\"}]", s.Step, s.Step)
+			}
+			*st = store.GoalStep{Text: st.Text, Done: true, Proof: proof}
+			entry.Steps = append(entry.Steps, st.Text)
 		}
 		if open := openStepNumbers(g.Plan); entry.CheckinAt != nil && in.State == store.GoalDone && open != "" {
 			return entry, fmt.Errorf("not recorded: the goal is not done while steps %s are open; tick off what is finished with completed_steps, or give another state", open)
+		}
+		if err := settleSteps(g, in.State, in.OpenSteps); err != nil {
+			return entry, err
+		}
+		if in.State == store.StateWaiting && g.ResumeAt == nil && (g.NextCheckAt == nil || g.NextCheckAt.Sub(now) > maxSilentWait) {
+			return entry, errors.New("not recorded: no check-in comes within a week, so say with wait_hours when to look again")
 		}
 		return entry, nil
 	})
@@ -419,10 +454,94 @@ func goalProgress(ctx context.Context, a *Agent, raw json.RawMessage, _ string) 
 	if open := openStepNumbers(g.Plan); open != "" && g.Status == store.GoalActive {
 		out += "; still open: " + open
 	}
-	if g.Status == store.GoalActive && g.Schedule == "" && (in.State == store.StateContinue || in.WaitHours > 0) {
-		out += "; this goal is worked on only when the user asks, so you will not be woken: do now what can be done"
-	}
 	return out, nil
+}
+
+// finishedStep is a step the model ticks off.
+type finishedStep struct {
+	Step  int    `json:"step"`
+	Proof string `json:"proof"`
+}
+
+// UnmarshalJSON also reads a bare step number, so that the refusal it leads to
+// can say what is missing.
+func (s *finishedStep) UnmarshalJSON(raw []byte) error {
+	if json.Unmarshal(raw, &s.Step) == nil {
+		return nil
+	}
+	type plain finishedStep
+	return json.Unmarshal(raw, (*plain)(s))
+}
+
+// heldUp is the model's account of one step that it leaves open.
+type heldUp struct {
+	Step      int    `json:"step"`
+	WaitingOn string `json:"waiting_on"`
+	Why       string `json:"why"`
+}
+
+const (
+	waitingOnUser  = "user"
+	waitingOnDate  = "date"
+	waitingOnOther = "other"
+
+	maxGoalProof = 300
+	maxHeldUpWhy = 200
+	// maxSilentWait is the longest a goal waits for its schedule without having
+	// said when to look again.
+	maxSilentWait = 7 * 24 * time.Hour
+)
+
+// asksTheUser matches a plan step that is itself a question to the user.
+var asksTheUser = regexp.MustCompile(`(?i)^(?:ask|confirm with|check with) (?:the user|user|you)\b`)
+
+// settleSteps holds the model to its account of the open steps. A goal cannot
+// stop to wait while a step needs the user, or while nothing is known to hold a
+// step up, however sure the model is that there is nothing to do.
+func settleSteps(g *store.Goal, state string, held []heldUp) error {
+	if state == "" || state == store.GoalDone {
+		return nil
+	}
+	open := openStepNumbers(g.Plan)
+	if len(g.Plan) > 0 && open == "" && state != store.StateNeedsUser {
+		return errors.New("not recorded: every step is ticked, so give done if the goal is achieved, or reopen a step that is not finished")
+	}
+	for i := range g.Plan {
+		g.Plan[i].WaitingOn, g.Plan[i].Blocked = "", ""
+	}
+	if state == store.StateContinue || open == "" {
+		return nil
+	}
+	for _, h := range held {
+		if h.Step < 1 || h.Step > len(g.Plan) {
+			return fmt.Errorf("there is no plan step %d", h.Step)
+		}
+		switch h.WaitingOn {
+		case waitingOnUser, waitingOnDate, waitingOnOther:
+		default:
+			return errors.New("not recorded: waiting_on must be user, date or other")
+		}
+		if st := &g.Plan[h.Step-1]; !st.Done {
+			st.WaitingOn, st.Blocked = h.WaitingOn, clipText(oneLine(h.Why), maxHeldUpWhy)
+		}
+	}
+	var missing, onUser []string
+	for i, st := range g.Plan {
+		switch {
+		case st.Done:
+		case st.Blocked == "":
+			missing = append(missing, strconv.Itoa(i+1))
+		case st.WaitingOn == waitingOnUser || asksTheUser.MatchString(st.Text):
+			onUser = append(onUser, strconv.Itoa(i+1))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("not recorded: steps %s are open and unaccounted for. Tick each one off if its work is done, do it now if you can, or say in open_steps what holds it up", strings.Join(missing, ", "))
+	}
+	if state == store.StateWaiting && len(onUser) > 0 {
+		return fmt.Errorf("not recorded: steps %s need the user, so this is not waiting. Tick a step off if they have already answered it; otherwise ask, with a closed question on a card where you can, and give needs_user with the question", strings.Join(onUser, ", "))
+	}
+	return nil
 }
 
 // openStepNumbers lists the unfinished steps, numbered as the model sees them.

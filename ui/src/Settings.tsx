@@ -740,6 +740,25 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           <div className="text-xs text-muted">
             A /goal run keeps working until the job is done. When it hits the step cap, the classifier decides whether to add more steps, up to the maximum number of extensions.
           </div>
+          <label htmlFor="goal-reasoning" className="text-[11px] font-bold uppercase tracking-wider text-muted">
+            Goal reasoning
+          </label>
+          <select
+            id="goal-reasoning"
+            value={settings.goal_reasoning}
+            onChange={(e) => {
+              const value = e.target.value;
+              void mutate(() => putSettings({ goal_reasoning: value }));
+            }}
+            className={cx(inputClass, "font-mono")}
+          >
+            <option value="highest">Highest the model offers</option>
+            <option value="auto">Same as reasoning effort</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+          <div className="text-xs text-muted">How hard Jammy thinks when it works on your saved goals.</div>
           <div className="text-[11px] font-bold uppercase tracking-wider text-muted">Goal heartbeat</div>
           <label className="flex items-center justify-between gap-3 text-sm">
             Minutes between heartbeats
@@ -755,7 +774,7 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
             />
           </label>
           <div className="text-xs text-muted">
-            How often Jammy looks for goals it can carry on with before their next check-in. The model runs only when there is one. 0 turns it off. What it is told each time is in HEARTBEAT.md, under Memory.
+            How often Jammy looks for goals it can carry on with before their next check-in. The model runs only when there is one. 0 turns it off. The rules it follows are in HEARTBEAT.md, under Memory.
           </div>
           <label htmlFor="fb" className="text-[11px] font-bold uppercase tracking-wider text-muted">
             Fallback order

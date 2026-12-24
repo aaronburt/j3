@@ -100,7 +100,7 @@ class RedesignTest {
         assertEquals("Once, 22 Dec at 14:30", words("30 14 22 12 *", once = true))
         assertEquals("*/5 * * * *", words("*/5 * * * *"))
         assertEquals("Every day at 09:00 (UTC)", describeSchedule("0 9 * * *", zone = zone))
-        assertEquals("Only when you ask", describeSchedule(""))
+        assertEquals("No regular check-ins", describeSchedule(""))
     }
 
     @Test

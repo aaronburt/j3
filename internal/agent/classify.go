@@ -68,40 +68,6 @@ func workspacePath(cwd, raw string) bool {
 	return full == cwd || strings.HasPrefix(full, prefix)
 }
 
-func safeShellCommand(command string) bool {
-	command = strings.TrimSpace(command)
-	if command == "" || strings.ContainsAny(command, ";&|`$><()\n\r") {
-		return false
-	}
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return false
-	}
-	switch fields[0] {
-	case "echo", "printf":
-		return true
-	case "pwd", "whoami", "date", "uname":
-		for _, arg := range fields[1:] {
-			if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
-				return false
-			}
-		}
-		return true
-	case "ls":
-		if strings.ContainsAny(command, `"'`) {
-			return false
-		}
-		for _, arg := range fields[1:] {
-			if strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, "~") || arg == ".." || strings.HasPrefix(arg, "../") || strings.HasSuffix(arg, "/..") || strings.Contains(arg, "/../") {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
-	}
-}
-
 const (
 	classifierUserMessages = 6
 	classifierSummaryRunes = 1500
@@ -232,7 +198,7 @@ func (a *Agent) deterministicApproval(sess store.Session, sessionID string, tc l
 		if shellDanger.MatchString(args.Command) {
 			return "deny", "command matches a blocked destructive pattern", true
 		}
-		if safeShellCommand(args.Command) {
+		if _, ok := simpleCommand(args.Command); ok {
 			return "approve", "safe read-only shell command", true
 		}
 		return "", "", false

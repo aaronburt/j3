@@ -44,6 +44,18 @@ fun ChatSettingsPage(state: SettingsState, model: SettingsModel) {
     Limit(model, "/goal: initial step cap", "goal_steps", settings.goalSteps, 1000)
     Limit(model, "/goal: steps added per extension", "goal_extend_steps", settings.goalExtendSteps, 200)
     Limit(model, "/goal: maximum extensions", "goal_max_extensions", settings.goalMaxExtensions, 100)
+    ChoiceRow(
+        "Goal reasoning",
+        settings.goalReasoning,
+        listOf(
+            "highest" to "Highest the model offers",
+            "auto" to "Same as reasoning effort",
+            "low" to "Low",
+            "medium" to "Medium",
+            "high" to "High",
+        ),
+        note = "How hard Jammy thinks when it works on your saved goals.",
+    ) { model.change { put("goal_reasoning", it) } }
     TextRow(
         "Goal heartbeat (minutes)",
         settings.heartbeatMinutes.toString(),
@@ -106,7 +118,7 @@ fun ApprovalsPage(state: SettingsState, model: SettingsModel) {
 @Composable
 fun BrainPage(state: SettingsState, model: SettingsModel) {
     SettingRow("SOUL.md", "The default persona. Only you can edit it.") { model.open(Page.SOUL) }
-    SettingRow("HEARTBEAT.md", "What Jammy is told each time it wakes to work on a goal") { model.open(Page.HEARTBEAT) }
+    SettingRow("HEARTBEAT.md", "The rules Jammy follows when it plans and works on your goals") { model.open(Page.HEARTBEAT) }
     SettingRow("MEMORY.md", "What Jammy remembers about you") { model.open(Page.MEMORY) }
     SectionTitle("Skills")
     val skills = state.skills ?: return

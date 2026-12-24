@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -371,6 +372,40 @@ func (c *Client) ModelSupportsReasoning(ctx context.Context, provider, model str
 		}
 	}
 	return false
+}
+
+// effortLadder is every reasoning level that providers name, lowest first.
+var effortLadder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// TopReasoningEffort returns the highest reasoning level the model offers, or
+// "" when the provider's model list does not say that it reasons.
+func (c *Client) TopReasoningEffort(ctx context.Context, provider, model string) string {
+	models, err := c.ListProviderModels(ctx, provider, false)
+	if err != nil {
+		return ""
+	}
+	for _, m := range models {
+		if modelNameMatches(m.ID, model) {
+			return topEffort(m)
+		}
+	}
+	return ""
+}
+
+func topEffort(m ProviderModel) string {
+	if !m.SupportsReasoning {
+		return ""
+	}
+	for _, level := range slices.Backward(effortLadder) {
+		if slices.ContainsFunc(m.ReasoningEfforts, func(e string) bool { return strings.EqualFold(e, level) }) {
+			return level
+		}
+	}
+	if len(m.ReasoningEfforts) > 0 {
+		return ""
+	}
+	// It reasons, but the list does not say how far: every provider takes high.
+	return "high"
 }
 
 func (c *Client) ListProviderModels(ctx context.Context, provider string, refresh bool) ([]ProviderModel, error) {

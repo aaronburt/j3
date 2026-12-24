@@ -355,6 +355,7 @@ func main() {
 	goals.Deliver = srv.DeliverCheckin
 	goals.Tidy = ag.TidyGoals
 	srv.Goals = goals
+	ag.WakeGoal = goals.Wake
 	goals.Start(ctx)
 	defer goals.Stop()
 	proxyAddr, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128")

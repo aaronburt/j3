@@ -244,7 +244,7 @@ export function Brain() {
           <div className="font-bold">HEARTBEAT.md</div>
           <Pill>read-only to the agent</Pill>
         </div>
-        <div className="text-[13px] text-muted">What Jammy is told each time it wakes to work on a goal. Only you can edit this.</div>
+        <div className="text-[13px] text-muted">The rules Jammy follows when it plans and works on your goals, and when it asks you something. Only you can edit this.</div>
         <textarea aria-label="HEARTBEAT.md" rows={10} value={heartbeat} onChange={(e) => setHeartbeat(e.target.value)} className={cx(inputClass, "font-mono")} />
         <div className="flex items-center gap-2.5">
           <IconButton icon="save" label="Save" tone="primary" onClick={saveHeartbeat} />
