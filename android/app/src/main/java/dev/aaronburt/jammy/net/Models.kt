@@ -211,7 +211,15 @@ data class ClientMessage(
 )
 
 @Serializable
-data class GoalStep(val text: String = "", val done: Boolean = false)
+data class GoalStep(
+    val text: String = "",
+    val done: Boolean = false,
+    /** What showed Jammy that a ticked step is finished. */
+    val proof: String = "",
+    /** What held an open step up at the last look: user, date or other. */
+    @SerialName("waiting_on") val waitingOn: String = "",
+    val blocked: String = "",
+)
 
 /** An entry in a goal's log. Older servers send only the note. */
 @Serializable
@@ -240,6 +248,17 @@ data class Goal(
     val question: String = "",
     /** Asks [question], when there is a card for it. */
     val card: Card? = null,
+    /** A date (2027-05-31), none, or empty while nobody has said. Null from an older server. */
+    val deadline: String? = null,
+    /** Where the date comes from, in a few words. */
+    @SerialName("deadline_why") val deadlineWhy: String = "",
+    /** Jammy's best answer so far, in one line, and what it rests on. */
+    val answer: String = "",
+    @SerialName("answer_detail") val answerDetail: String = "",
+    @SerialName("next_check_at") val nextCheckAt: String? = null,
+    /** When Jammy may carry on before the next regular check-in, if it will. */
+    @SerialName("resume_at") val resumeAt: String? = null,
+    @SerialName("last_check_status") val lastCheckStatus: String = "",
     @SerialName("session_id") val sessionId: String = "",
     /** Oldest first. */
     val notes: List<GoalNote> = emptyList(),

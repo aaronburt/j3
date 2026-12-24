@@ -795,7 +795,15 @@ export async function testNotification(): Promise<void> {
   await request<void>("POST", "/api/notifications/test");
 }
 
-export type GoalStep = { text: string; done: boolean };
+export type GoalStep = {
+  text: string;
+  done: boolean;
+  /** What showed Jammy that a ticked step is finished. */
+  proof?: string;
+  /** Who or what held an open step up at the last look, and why. */
+  waiting_on?: "user" | "date" | "other";
+  blocked?: string;
+};
 
 export type GoalStatus = "active" | "paused" | "done";
 
@@ -824,6 +832,14 @@ export type GoalJSON = {
   question: string;
   /** The card that asks question, if there is one. */
   card?: CardJSON;
+  /** A date (YYYY-MM-DD), "none", or empty while nobody has said. */
+  deadline: string;
+  /** Where the date comes from, in a few words. */
+  deadline_why: string;
+  /** Jammy's best answer so far, in one line, and what it rests on. */
+  answer: string;
+  answer_detail: string;
+  answered_at: string | null;
   session_id: string;
   next_check_at: string | null;
   /** When the heartbeat may carry on with the open steps, if it will. */
@@ -833,7 +849,7 @@ export type GoalJSON = {
   notes: GoalNoteJSON[];
 };
 
-export type GoalInput = { title?: string; objective?: string; instructions?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus };
+export type GoalInput = { title?: string; objective?: string; instructions?: string; plan?: GoalStep[]; schedule?: string; status?: GoalStatus; deadline?: string };
 
 export async function listGoals(): Promise<GoalJSON[]> {
   return request<GoalJSON[]>("GET", "/api/goals");

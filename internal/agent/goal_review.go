@@ -36,7 +36,7 @@ Reply "work" when something specific is left that it could do now without the us
 - an open step that joins work it has finished, or could do now, to work that has to wait, such as "make a shortlist and track prices until April": tell it to cut the step in two with split_step in goal_progress and tick off the finished part;
 - "nothing to report" or "waiting" without having looked for anything in this check-in, unless every open step waits for a date still to come or for the user;
 - a step ticked off with proof that does not show it is finished, or a goal called done that is not;
-- an answer or recommendation that it could give with what it has found, but left out of its report;
+- an answer or recommendation that it could give with what it has found, but left out of its report, or an "Answer so far" that what it found has overtaken;
 - a question to the user that it could answer itself, or that the user has already answered.
 Reply "stop" when the goal is done, or when every open step really does wait for the user, a date or something else outside its control. Do not ask for polish, for a repeat of work it already did, or for anything the goal does not need.
 Reply with ONLY a JSON object: {"decision":"work"|"stop","todo":"with work: exactly what to do next, naming the steps"}.`
@@ -127,7 +127,7 @@ func (a *Agent) earlyStop(ctx context.Context, sess store.Session, g store.Goal,
 		calls = append([]string{fmt.Sprintf("(%d earlier calls left out)", len(calls)-reviewedCalls)}, calls[len(calls)-reviewedCalls:]...)
 	}
 	payload, err := json.Marshal(map[string]any{
-		"goal":               goalRecord(g, notes),
+		"goal":               goalRecord(g, notes, a.userZone(ctx)),
 		"instructions":       g.Instructions,
 		"standing_rules":     a.goalRules(),
 		"ended_with_state":   state,

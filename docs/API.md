@@ -188,7 +188,11 @@ check-ins should work: clients offer it when editing and leave it off the card.
 Each step of its `plan` has `text` and `done`, and when Jammy gave them, `proof`
 (what shows that a ticked step is finished) or `waiting_on` (`user`, `date` or
 `other`) with `blocked` (why an open step could not be finished at the last look).
-Creating a goal, or changing what it is for, starts a check-in at once.
+`deadline` is a date (`YYYY-MM-DD`), `none` when the user wants no end date, or empty
+while nobody has said; it can be written, which clears `deadline_why`, a few words
+on where the date came from. `answer`, `answer_detail` and `answered_at` are Jammy's
+best answer so far and when it changed; they are empty until there is one.
+Creating a goal, or changing what it is for or its deadline, starts a check-in at once.
 `resume_at` is when Jammy may carry on with a goal's open steps before
 `next_check_at`, or null when it will not. `notes` is its progress log, oldest
 first: `steps` are the plan steps an entry finished, `checkin_at` is the same for

@@ -36,5 +36,7 @@ describe("goal schedules", () => {
     expect(describeSchedule(`CRON_TZ=${zone} 5 9 * * 1`, zone)).toBe("Mondays at 09:05");
     expect(describeSchedule("0 9 * * *", zone)).toBe("Daily at 09:00 UTC");
     expect(describeSchedule("*/15 * * * *", zone)).toBe("*/15 * * * *");
+    expect(describeSchedule(`CRON_TZ=${zone} 0 9 1 * *`, zone)).toBe("Monthly on the 1st at 09:00");
+    expect(describeSchedule("30 8 12 * *", zone)).toBe("Monthly on the 12th at 08:30 UTC");
   });
 });

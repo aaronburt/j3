@@ -42,6 +42,13 @@ const (
 	goalSessionPrefix = "Goal: "
 
 	maxGoalWaitHours = 365 * 24
+
+	maxDeadlineWhy    = 80
+	maxGoalAnswer     = 120
+	maxGoalAnswerMore = 500
+	// deadlineHour is when, on the day of its deadline, a goal that would
+	// otherwise wait longer is looked at.
+	deadlineHour = 9
 )
 
 var (
@@ -75,6 +82,14 @@ func NormalizeGoal(g *store.Goal, now time.Time) error {
 	g.Schedule = strings.TrimSpace(g.Schedule)
 	g.PrivateDetails = strings.TrimSpace(g.PrivateDetails)
 	g.Instructions = strings.TrimSpace(g.Instructions)
+	g.Deadline = strings.TrimSpace(g.Deadline)
+	if g.Deadline != "" && g.Deadline != store.NoDeadline {
+		if _, err := time.Parse(time.DateOnly, g.Deadline); err != nil {
+			return errors.New("deadline must be a date as YYYY-MM-DD, \"none\" or empty")
+		}
+	} else {
+		g.DeadlineWhy = ""
+	}
 	if utf8.RuneCountInString(g.Instructions) > maxGoalObjective {
 		return fmt.Errorf("instructions must be at most %d characters", maxGoalObjective)
 	}
@@ -125,9 +140,56 @@ func NormalizeGoal(g *store.Goal, now time.Time) error {
 	return nil
 }
 
+// deadlineDay is the start of the goal's deadline in the user's zone. ok is
+// false when it has no date.
+func deadlineDay(g store.Goal, zone string) (day time.Time, ok bool) {
+	day, err := time.ParseInLocation(time.DateOnly, g.Deadline, inZone(time.Now(), zone).Location())
+	return day, err == nil
+}
+
+// daysLeft counts the days from today to the deadline; it is negative once the
+// deadline has passed.
+func daysLeft(day, now time.Time) int {
+	now = now.In(day.Location())
+	utc := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
+	return int(utc(day).Sub(utc(now)).Hours() / 24)
+}
+
+// deadlineLine tells the model where the goal stands against its deadline.
+func deadlineLine(g store.Goal, zone string) string {
+	if g.Deadline == store.NoDeadline {
+		return "Deadline: none, as the user wants"
+	}
+	day, ok := deadlineDay(g, zone)
+	if !ok {
+		return "Deadline: not known"
+	}
+	line := "Deadline: " + g.Deadline
+	if g.DeadlineWhy != "" {
+		line += " (" + g.DeadlineWhy + ")"
+	}
+	switch n := daysLeft(day, time.Now()); {
+	case n < 0:
+		return fmt.Sprintf("%s, which passed %d days ago", line, -n)
+	case n == 0:
+		return line + ", which is today"
+	default:
+		return fmt.Sprintf("%s, %d days from now", line, n)
+	}
+}
+
+// setDeadline takes a deadline the model gives. It must not be in the past.
+func setDeadline(g *store.Goal, deadline, why, zone string) error {
+	g.Deadline, g.DeadlineWhy = strings.ToLower(strings.TrimSpace(deadline)), clipText(oneLine(why), maxDeadlineWhy)
+	if day, ok := deadlineDay(*g, zone); ok && daysLeft(day, time.Now()) < 0 {
+		return errors.New("not saved: that deadline has already passed")
+	}
+	return nil
+}
+
 // ReviveGoal lets the heartbeat pick g up when a change from before gave it
-// something new to do: a new or reopened goal or step, other instructions or
-// another schedule. Ticking steps off or renaming the goal does not. It reports
+// something new to do: a new or reopened goal or step, other instructions,
+// another schedule or another deadline. Ticking steps off or renaming the goal does not. It reports
 // whether there was something new.
 func ReviveGoal(before store.Goal, g *store.Goal, now time.Time) bool {
 	if g.Status != store.GoalActive {
@@ -139,7 +201,7 @@ func ReviveGoal(before store.Goal, g *store.Goal, now time.Time) bool {
 	}
 	newStep := slices.ContainsFunc(g.Plan, func(st store.GoalStep) bool { return !st.Done && !wasOpen[st.Text] })
 	if newStep || before.Status != g.Status || before.Objective != g.Objective ||
-		before.Instructions != g.Instructions || before.Schedule != g.Schedule {
+		before.Instructions != g.Instructions || before.Schedule != g.Schedule || before.Deadline != g.Deadline {
 		g.ResumeAt = &now
 		return true
 	}
@@ -164,9 +226,13 @@ func GoalCheckinPrompt(g store.Goal) string {
 }
 
 // goalRecord renders a goal for the model.
-func goalRecord(g store.Goal, notes []store.GoalNote) string {
+func goalRecord(g store.Goal, notes []store.GoalNote, zone string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Title: %s\nStatus: %s\nObjective: %s\n", g.Title, g.Status, g.Objective)
+	b.WriteString(deadlineLine(g, zone) + "\n")
+	if g.Answer != "" {
+		fmt.Fprintf(&b, "Answer so far: %s\n", strings.TrimSpace(g.Answer+". "+g.AnswerDetail))
+	}
 	if g.PrivateDetails != "" {
 		fmt.Fprintf(&b, "Private details (shown on no screen; use them for the work, and repeat them only if the user asks): %s\n", g.PrivateDetails)
 	}
@@ -262,7 +328,7 @@ func (a *Agent) goalContext(ctx context.Context, sessionID string) string {
 	if err != nil {
 		return ""
 	}
-	record := goalRecordClose.ReplaceAllString(goalRecord(g, notes), `<\/goal_record>`)
+	record := goalRecordClose.ReplaceAllString(goalRecord(g, notes, a.userZone(ctx)), `<\/goal_record>`)
 	instructions := ""
 	if g.Instructions != "" {
 		// Unlike the record, these were saved with the user's approval.
@@ -279,6 +345,8 @@ func (a *Agent) goalContext(ctx context.Context, sessionID string) string {
 		"On a check-in, work through the plan, not just its next step: take every unticked step in turn" + unfinished + ", tick it off if its work is already done, and otherwise finish it now, researching until you are satisfied with the answer. What held a step up last time may have changed, so look again. Tick each off with goal_progress (completed_steps, with proof) as you finish it: you keep the plan up to date, not the user. " +
 		"If part of a step is finished, or can be finished now, and the rest has to wait, first cut it in two with split_step, then tick off the finished part. " +
 		"Do not hold a finished result back for later: if the goal names a date for reporting, report what you have now as well. Your final reply is sent to the user, so a step that reports or recommends something is done by putting it in that reply. " +
+		"Work towards the deadline. If it is not known, give goal_progress one that follows from what the user has said, such as the day before something they need it for; if nothing does, ask them for it with needs_user, in the same question as anything else you need, and give wait_hours too so that the work goes on meanwhile. If it has passed, tell the user and ask for a new date or whether to stop. " +
+		"Once you have something useful to say, keep the goal's `answer` up to date: it is your best answer so far and the first thing on the goal's page. " +
 		"Leave a step open only when it cannot be done yet, such as watching for something that has not happened or waiting on the user. " +
 		"End every check-in by giving a state in your last goal_progress call, which decides when you run again: " +
 		"\"continue\" if there is more you can do now, and you are woken again shortly; " +

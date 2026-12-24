@@ -22,6 +22,9 @@ const (
 	// CheckRunning is a goal's LastCheckStatus while a check-in is under way.
 	CheckRunning = "running"
 
+	// NoDeadline is the Deadline of a goal the user wants no end date for.
+	NoDeadline = "none"
+
 	// maxGoalNotes bounds a goal's progress log; the oldest entries are dropped.
 	maxGoalNotes = 200
 )
@@ -68,6 +71,16 @@ type Goal struct {
 	ResumeAt *time.Time
 	// CardID is the card in the goal's chat that asks Question, or "".
 	CardID string
+	// Deadline is the day the user wants the goal reached by (YYYY-MM-DD),
+	// NoDeadline when they said it has none, or empty while nobody has said.
+	Deadline string
+	// DeadlineWhy says in a few words where the date comes from.
+	DeadlineWhy string
+	// Answer is the best answer so far in one line, AnswerDetail what it rests
+	// on, and AnsweredAt when either last changed.
+	Answer       string
+	AnswerDetail string
+	AnsweredAt   *time.Time
 }
 
 // OpenSteps reports whether the plan has work left, or is still to be drafted.
@@ -99,14 +112,15 @@ type GoalNote struct {
 	CreatedAt time.Time
 }
 
-const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy, state, resume_at, card_id`
+const goalCols = `id, title, objective, plan_json, schedule, status, question, session_id, next_check_at, last_check_at, last_check_status, created_at, updated_at, private_details, instructions, needs_tidy, state, resume_at, card_id, deadline, deadline_why, answer, answer_detail, answered_at`
 
 func scanGoal(r scanner) (Goal, error) {
 	var g Goal
 	var plan string
 	err := r.Scan(&g.ID, &g.Title, &g.Objective, &plan, &g.Schedule, &g.Status, &g.Question, &g.SessionID,
 		&g.NextCheckAt, &g.LastCheckAt, &g.LastCheckStatus, &g.CreatedAt, &g.UpdatedAt, &g.PrivateDetails,
-		&g.Instructions, &g.NeedsTidy, &g.State, &g.ResumeAt, &g.CardID)
+		&g.Instructions, &g.NeedsTidy, &g.State, &g.ResumeAt, &g.CardID,
+		&g.Deadline, &g.DeadlineWhy, &g.Answer, &g.AnswerDetail, &g.AnsweredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
@@ -133,8 +147,8 @@ func (s *Store) CreateGoal(ctx context.Context, g Goal) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details, instructions, resume_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails, g.Instructions, g.ResumeAt)
+		`INSERT INTO goals (id, title, objective, plan_json, schedule, status, session_id, next_check_at, private_details, instructions, resume_at, deadline, deadline_why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.Title, g.Objective, plan, g.Schedule, g.Status, g.SessionID, g.NextCheckAt, g.PrivateDetails, g.Instructions, g.ResumeAt, g.Deadline, g.DeadlineWhy)
 	return err
 }
 
@@ -196,10 +210,12 @@ func (s *Store) RecordGoal(ctx context.Context, id string, change func(g *Goal) 
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE goals SET title = ?, objective = ?, plan_json = ?, schedule = ?, status = ?, question = ?, session_id = ?,
 		   next_check_at = ?, last_check_at = ?, last_check_status = ?, private_details = ?, instructions = ?, needs_tidy = ?, state = ?, resume_at = ?, card_id = ?,
+		   deadline = ?, deadline_why = ?, answer = ?, answer_detail = ?, answered_at = ?,
 		   updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		g.Title, g.Objective, plan, g.Schedule, g.Status, g.Question, g.SessionID,
 		g.NextCheckAt, g.LastCheckAt, g.LastCheckStatus, g.PrivateDetails,
-		g.Instructions, g.NeedsTidy, g.State, g.ResumeAt, g.CardID, id); err != nil {
+		g.Instructions, g.NeedsTidy, g.State, g.ResumeAt, g.CardID,
+		g.Deadline, g.DeadlineWhy, g.Answer, g.AnswerDetail, g.AnsweredAt, id); err != nil {
 		return Goal{}, err
 	}
 	if note.Note != "" {

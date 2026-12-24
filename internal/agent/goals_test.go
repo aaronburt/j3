@@ -17,6 +17,9 @@ func saveGoal(t *testing.T, a *Agent, g store.Goal) {
 	if g.Status == "" {
 		g.Status = store.GoalActive
 	}
+	if g.Deadline == "" {
+		g.Deadline = store.NoDeadline
+	}
 	if err := a.Store.CreateGoal(context.Background(), g); err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +323,99 @@ func TestStepIsTickedOnlyWithProof(t *testing.T) {
 	}
 }
 
+func TestGoalDeadline(t *testing.T) {
+	ctx := context.Background()
+	a, _ := setup(t, &scriptedLLM{})
+	day := func(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format(time.DateOnly) }
+	get := func() store.Goal {
+		t.Helper()
+		g, err := a.Store.GetGoal(ctx, "g")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	refused := func(name, args, want string) {
+		t.Helper()
+		if out := goalCall(a, "s", name, args); !strings.Contains(out, want) {
+			t.Fatalf("%s: %s", args, out)
+		}
+	}
+	if err := a.Store.CreateGoal(ctx, store.Goal{ID: "g", Title: "T", Objective: "O", SessionID: "s", Status: store.GoalActive, Plan: []store.GoalStep{{Text: "Watch the price"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.goalContext(ctx, "s"); !strings.Contains(got, "Deadline: not known") {
+		t.Fatal(got)
+	}
+	const wait = `"state":"waiting","wait_hours":1000,"open_steps":[{"step":1,"waiting_on":"date","why":"the sales"}]}`
+	// A goal nobody gave a date cannot just go to sleep.
+	refused("goal_progress", `{"note":"n",`+wait, "no deadline")
+	refused("goal_progress", `{"note":"n","deadline":"soon"}`, "YYYY-MM-DD")
+	refused("goal_progress", `{"note":"n","deadline":"`+day(-2)+`"}`, "already passed")
+	if g := get(); g.Deadline != "" || g.State != "" {
+		t.Fatalf("%+v", g)
+	}
+	// It is asked for while the rest goes on.
+	goalCall(a, "s", "goal_progress", `{"note":"n","state":"needs_user","question":"By when?","wait_hours":48,"open_steps":[{"step":1,"waiting_on":"date","why":"the sales"}]}`)
+	if g := get(); g.Question != "By when?" || g.ContinuesAt() == nil {
+		t.Fatalf("%+v", g)
+	}
+	// The wait stops at the deadline.
+	refused("goal_progress", `{"note":"n","deadline":"`+day(10)+`","deadline_why":"before summer",`+wait, "recorded")
+	g := get()
+	if g.Deadline != day(10) || g.DeadlineWhy != "before summer" || g.ResumeAt == nil || g.ResumeAt.Format("2006-01-02 15:04") != day(10)+" 09:00" {
+		t.Fatalf("%+v %v", g, g.ResumeAt)
+	}
+	if got := a.goalContext(ctx, "s"); !strings.Contains(got, "(before summer), 10 days from now") {
+		t.Fatal(got)
+	}
+	// Moving it takes the user's approval, and repeating it is no change.
+	refused("goal_progress", `{"note":"n","deadline":"`+day(20)+`"}`, "needs goal_update")
+	refused("goal_progress", `{"note":"n","deadline":"`+day(10)+`"}`, "recorded")
+	refused("goal_update", `{"goal_id":"g","deadline":"none"}`, "updated")
+	if g := get(); g.Deadline != store.NoDeadline || g.DeadlineWhy != "" {
+		t.Fatalf("%+v", g)
+	}
+	if got := a.preview(ctx, llm.ToolCall{Name: "goal_update", Arguments: `{"goal_id":"g","deadline":"2030-05-31"}`}); !strings.Contains(got, "Deadline: 2030-05-31") {
+		t.Fatal(got)
+	}
+
+	if got := deadlineLine(store.Goal{Deadline: day(-3)}, ""); !strings.Contains(got, "passed 3 days ago") {
+		t.Fatal(got)
+	}
+	// Days are the user's: at 23:30 UTC it is already tomorrow in Tokyo.
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := daysLeft(time.Date(2027, 5, 31, 0, 0, 0, 0, tokyo), time.Date(2027, 5, 29, 23, 30, 0, 0, time.UTC)); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+func TestGoalAnswerSoFar(t *testing.T) {
+	ctx := context.Background()
+	a, _ := setup(t, &scriptedLLM{})
+	saveGoal(t, a, store.Goal{ID: "g", Title: "T", Objective: "O", SessionID: "s", PrivateDetails: "Weighs 90 kg", Plan: []store.GoalStep{{Text: "Pick one"}}})
+	if out := goalCall(a, "s", "goal_progress", `{"note":"n","answer":{"headline":"Fine at 90kg"}}`); !strings.Contains(out, "private_details") {
+		t.Fatal(out)
+	}
+	goalCall(a, "s", "goal_progress", `{"note":"n","answer":{"headline":" Get the\nsmall one ","detail":"It is the quietest."}}`)
+	g, _ := a.Store.GetGoal(ctx, "g")
+	if g.Answer != "Get the small one" || g.AnswerDetail != "It is the quietest." || g.AnsweredAt == nil {
+		t.Fatalf("%+v", g)
+	}
+	// Saying the same again, or nothing, leaves it and its time alone.
+	goalCall(a, "s", "goal_progress", `{"note":"n","answer":{"headline":"Get the small one","detail":"It is the quietest."}}`)
+	goalCall(a, "s", "goal_progress", `{"note":"n","answer":{"headline":" "}}`)
+	if again, _ := a.Store.GetGoal(ctx, "g"); again.Answer != g.Answer || !again.AnsweredAt.Equal(*g.AnsweredAt) {
+		t.Fatalf("%+v", again)
+	}
+	if got := a.goalContext(ctx, "s"); !strings.Contains(got, "Answer so far: Get the small one. It is the quietest.") {
+		t.Fatal(got)
+	}
+}
+
 func TestStepIsCutOnlyWhereItJoinsTwoPieces(t *testing.T) {
 	ctx := context.Background()
 	a, _ := setup(t, &scriptedLLM{})
@@ -564,7 +660,7 @@ func TestGoalRecordKeepsOnlyTheLatestSummaries(t *testing.T) {
 	for _, s := range []string{"first", "", "second", "third", "fourth"} {
 		notes = append(notes, store.GoalNote{Note: "n", Summary: s})
 	}
-	got := goalRecord(store.Goal{Title: "T"}, notes)
+	got := goalRecord(store.Goal{Title: "T"}, notes, "")
 	if strings.Contains(got, "first") || !strings.Contains(got, "second") || !strings.Contains(got, "fourth") {
 		t.Fatal(got)
 	}
