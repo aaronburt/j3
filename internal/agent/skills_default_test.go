@@ -1,10 +1,8 @@
 package agent
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -75,19 +73,5 @@ func TestSeedSkills(t *testing.T) {
 	seed()
 	if read("youtube-transcript") != edited {
 		t.Fatal("overwrote an edited default")
-	}
-}
-
-func TestSkillIndexStaysShort(t *testing.T) {
-	var skills []Skill
-	for i := range maxDescribedSkills {
-		skills = append(skills, Skill{Name: fmt.Sprintf("shipped-%d", i), Description: "Long words.", Shipped: true})
-	}
-	if got := skillIndex(skills); !strings.Contains(got, "- shipped-0: Long words.") {
-		t.Fatalf("few skills should be described:\n%s", got)
-	}
-	got := skillIndex(append(skills, Skill{Name: "mine", Description: "My own."}))
-	if !strings.Contains(got, "- mine: My own.") || !strings.Contains(got, "shipped-0, shipped-1") || strings.Contains(got, "Long words.") {
-		t.Fatalf("many skills should list defaults by name:\n%s", got)
 	}
 }

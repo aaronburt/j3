@@ -12,14 +12,40 @@ A link with no question means: summarise the video.
 2. Save this as `/tmp/yt_transcript.py` with `file_write`:
 
 ```python
-import json, sys
+import json, re, sys
 import yt_dlp
 
-opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
+messages = []
+
+
+class Log:
+    def debug(self, message):
+        pass
+
+    info = debug
+
+    def warning(self, message):
+        messages.append(message)
+
+    error = warning
+
+
+def stop_if_refused(*more):
+    for message in messages + [str(m) for m in more]:
+        if re.search(r"not a bot|HTTP Error 429|Too Many Requests", message):
+            sys.exit("REFUSED: YouTube turned this down as a bot. Stop and tell the user. Do not try another way.")
+
+
+opts = {"quiet": True, "logger": Log(), "skip_download": True, "noplaylist": True,
         "ignore_no_formats_error": True,
         "extractor_args": {"youtube": {"skip": ["hls", "dash"]}}}
 with yt_dlp.YoutubeDL(opts) as ydl:
-    info = ydl.extract_info(sys.argv[1], download=False)
+    try:
+        info = ydl.extract_info(sys.argv[1], download=False)
+    except yt_dlp.utils.DownloadError as e:
+        stop_if_refused(e)
+        raise
+    stop_if_refused()
     for key in ("title", "channel", "upload_date", "duration_string", "description"):
         print(f"{key}: {str(info.get(key))[:600]}")
     manual = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"}
@@ -31,10 +57,14 @@ with yt_dlp.YoutubeDL(opts) as ydl:
     tracks += [(auto, k) for k in auto if k.endswith("-orig")]
     tracks += [(manual, k) for k in manual]
     if not tracks:
-        sys.exit("NO CAPTIONS: this video has none")
+        sys.exit("NO CAPTIONS: none came back for this video")
     source, lang = tracks[0]
     url = next(f["url"] for f in source[lang] if f["ext"] == "json3")
-    events = json.load(ydl.urlopen(url))["events"]
+    try:
+        events = json.load(ydl.urlopen(url))["events"]
+    except Exception as e:
+        stop_if_refused(e)
+        raise
 
 parts, part = [], ""
 for e in events:
@@ -67,7 +97,9 @@ print(f"files: /tmp/transcript-{info['id']}-01.txt to -{len(parts):02}.txt")
 
 ## When it does not work
 
+Run the script as written, once. Do not edit it, change the player client, or fetch the captions some other way.
+
 - `403` from the proxy or a failed `CONNECT`: the workspace is not allowed to reach YouTube. Ask the user to allow `www.youtube.com` (Settings, Activity, Network), then run it again.
-- "Sign in to confirm you're not a bot", "429" or any other sign that YouTube is refusing you as a bot: stop. Do not try another tool, client, proxy, mirror, third-party transcript site or cookies. Tell the user YouTube refused.
-- `NO CAPTIONS`, or a private, members-only or age-restricted video: say so. Do not download the video or audio unless the user asks.
+- `REFUSED`, "Sign in to confirm you're not a bot" or "429": YouTube is refusing you as a bot. Stop. No other tool, client, proxy, mirror, transcript site or cookies, and do not run it again. Tell the user YouTube refused.
+- `NO CAPTIONS`, or a private, members-only or age-restricted video: say so and stop. Do not look for the transcript on other sites, and do not download the video or audio, unless the user asks.
 - Never make up what a video says from its title or from memory.

@@ -65,8 +65,6 @@ type Brain struct {
 type Skill struct {
 	Name        string
 	Description string
-	// Shipped is set for a default skill the user has not changed.
-	Shipped bool
 }
 
 func normalizeNewlines(s string) string {
@@ -286,7 +284,6 @@ func (b *Brain) Skills() ([]Skill, error) {
 			continue
 		}
 		if s, _, ok := parseSkill(e.Name(), string(data)); ok {
-			s.Shipped = isShippedSkill(e.Name(), data)
 			out = append(out, s)
 		}
 	}

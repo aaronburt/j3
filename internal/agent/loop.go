@@ -212,6 +212,9 @@ func (r *steerRun) hasPending() bool {
 }
 
 type Agent struct {
+	// picks remembers the skills chosen for a request, so a turn asks once.
+	picks pickCache
+
 	Store     *store.Store
 	LLM       LLM
 	Workspace Workspace
@@ -457,7 +460,7 @@ func stampMessage(m *schemas.ChatMessage, at time.Time) {
 }
 
 func (a *Agent) request(ctx context.Context, sess store.Session, history []schemas.ChatMessage) []schemas.ChatMessage {
-	return append([]schemas.ChatMessage{textMessage(schemas.ChatMessageRoleSystem, a.system(ctx, sess))}, history...)
+	return append([]schemas.ChatMessage{textMessage(schemas.ChatMessageRoleSystem, a.system(ctx, sess, a.pickSkills(ctx, sess, history)...))}, history...)
 }
 
 func estimateTokens(msgs []schemas.ChatMessage) int {
