@@ -344,6 +344,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		turnsMu.Unlock()
 		go func() {
 			emit(agent.Event{Type: "turn_started", SessionID: m.SessionID})
+			finished := false
 			defer func() {
 				active.cancel()
 				s.endChat(m.SessionID, lt)
@@ -353,6 +354,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				}
 				close(active.done)
 				turnsMu.Unlock()
+				if finished {
+					s.wakeGoalOf(m.SessionID)
+				}
 			}()
 			var err error
 			if m.input != nil {
@@ -369,6 +373,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				emit(agent.Event{Type: "error", SessionID: m.SessionID, Text: err.Error()})
 				emit(agent.Event{Type: "turn_done", SessionID: m.SessionID})
 			}
+			// Stop is not undone by starting the goal again.
+			finished = err == nil && turnCtx.Err() == nil
 			if turnCtx.Err() == nil {
 				s.notifyDetachedReply(m.SessionID, err)
 			}

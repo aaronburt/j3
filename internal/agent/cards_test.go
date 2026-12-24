@@ -273,7 +273,7 @@ func TestCompactionKeepsTheRequestBehindATap(t *testing.T) {
 func TestGoalQuestionCard(t *testing.T) {
 	ctx := context.Background()
 	ask := toolTurn("c1", "show_card", backupCard)
-	record := toolTurn("c2", "goal_progress", `{"note":"n","state":"needs_user","question":"Which backups should go?"}`)
+	record := toolTurn("c2", "goal_progress", `{"note":"n","state":"needs_user","question":"Which backups should go?","open_steps":[{"step":1,"waiting_on":"user","why":"your choice"}]}`)
 	for name, turns := range map[string][]llm.Turn{
 		"card first":     {ask, record, {Text: "Over to you."}},
 		"question first": {record, ask, {Text: "Over to you."}},
@@ -302,7 +302,7 @@ func TestGoalQuestionCard(t *testing.T) {
 			}
 
 			// A later question that is only text has no card.
-			script.turns = []llm.Turn{toolTurn("c5", "goal_progress", `{"note":"n","state":"needs_user","question":"What is it for?"}`), {Text: "?"}}
+			script.turns = []llm.Turn{toolTurn("c5", "goal_progress", `{"note":"n","state":"needs_user","question":"What is it for?","open_steps":[{"step":1,"waiting_on":"user","why":"your answer"}]}`), {Text: "?"}}
 			if err := a.RunUnattended(ctx, "s", "check in", 0, func(Event) {}); err != nil {
 				t.Fatal(err)
 			}

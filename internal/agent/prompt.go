@@ -86,6 +86,11 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 
 	if goal := a.goalContext(ctx, sess.ID); goal != "" {
 		parts = append(parts, goal)
+	} else if unattended, _ := ctx.Value(unattendedKey{}).(bool); !unattended {
+		// Goals are planned in ordinary chats.
+		if rules := a.goalRules(); rules != "" {
+			parts = append(parts, "## Saving goals\nThis is for when you create or change a saved goal, and for nothing else. "+rules)
+		}
 	}
 
 	if sess.CompactionSummary != "" {
@@ -101,7 +106,7 @@ func (a *Agent) system(ctx context.Context, sess store.Session) string {
 	parts = append(parts, fmt.Sprintf(
 		"Current model: %s\nReasoning effort: %s\n%s\nWorking directory: %s\nMessages in the conversation start with a [UTC timestamp] that the system added when each one was sent. Use them to reason about elapsed time. Never write such a timestamp at the start of your own replies.",
 		modelLabel(sess.Provider, sess.Model),
-		a.reasoningEffortLabel(),
+		reasoningLabel(a.turnReasoning(ctx, sess)),
 		clock,
 		sess.WorkingDir,
 	))

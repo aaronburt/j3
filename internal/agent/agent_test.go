@@ -24,11 +24,23 @@ type scriptedLLM struct {
 	calls [][]schemas.ChatMessage
 	refs  []string
 	err   error
+	// reviews answers the reviews of check-ins in order; without one left, the
+	// check-in was right to stop. reviewed holds what each was given.
+	reviews  []string
+	reviewed []string
 }
 
 func (s *scriptedLLM) StreamTurn(ctx context.Context, provider, model string, msgs []schemas.ChatMessage, _ []schemas.ChatTool, onDelta func(string)) (llm.Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if messageText(msgs[0]) == goalReviewPrompt {
+		s.reviewed = append(s.reviewed, messageText(msgs[1]))
+		text := `{"decision":"stop"}`
+		if len(s.reviews) > 0 {
+			text, s.reviews = s.reviews[0], s.reviews[1:]
+		}
+		return llm.Turn{Text: text}, nil
+	}
 	s.calls = append(s.calls, msgs)
 	s.refs = append(s.refs, provider+"/"+model)
 	if s.err != nil {

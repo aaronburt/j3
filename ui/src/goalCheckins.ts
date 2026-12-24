@@ -36,7 +36,7 @@ export function groupCheckins(notes: GoalNoteJSON[]): Checkin[] {
 }
 
 function schedule(goal: GoalJSON): string {
-  if (!goal.schedule) return "Checks in only when you ask";
+  if (!goal.schedule) return "No regular check-ins";
   return `Checks in ${describeSchedule(goal.schedule).replace(/^(Daily|Weekdays)\b/, (w) => w.toLowerCase())}`;
 }
 

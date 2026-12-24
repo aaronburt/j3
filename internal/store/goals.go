@@ -29,6 +29,13 @@ const (
 type GoalStep struct {
 	Text string `json:"text"`
 	Done bool   `json:"done"`
+	// Proof is what the model gave to show that the step is finished. It is
+	// empty on a step the user ticked.
+	Proof string `json:"proof,omitempty"`
+	// WaitingOn and Blocked say who or what held up an open step when it was
+	// last looked at, and why. Both are empty when nothing did.
+	WaitingOn string `json:"waiting_on,omitempty"`
+	Blocked   string `json:"blocked,omitempty"`
 }
 
 // Goal is a saved long-term aim that is checked on over time in its own chat.
@@ -71,7 +78,7 @@ func (g Goal) OpenSteps() bool {
 // ContinuesAt is when the heartbeat will carry on with the goal, or nil if it
 // will not. A goal without a schedule is only worked on when the user asks.
 func (g Goal) ContinuesAt() *time.Time {
-	if g.Status != GoalActive || g.Schedule == "" || !g.OpenSteps() {
+	if g.Status != GoalActive || !g.OpenSteps() {
 		return nil
 	}
 	return g.ResumeAt

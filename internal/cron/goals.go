@@ -23,7 +23,8 @@ const (
 	// checkinNotes is how far back a check-in's own log entries are looked for.
 	checkinNotes = 50
 
-	stuckQuestion = "I have not been able to finish another step. Open the chat to see where I got to, and tell me how you want to go on."
+	stuckQuestion    = "I have not been able to finish another step. Open the chat to see where I got to, and tell me how you want to go on."
+	finishedQuestion = "Every step is ticked off. Is this goal finished, or is there more you want from it?"
 )
 
 // CheckinRunner runs one goal check-in turn. Like Runner, a call that needs
@@ -155,6 +156,9 @@ func (g *Goals) Stop() {
 // recoverInterrupted lets the heartbeat resume check-ins that were cut off when
 // core was killed.
 func (g *Goals) recoverInterrupted(ctx context.Context) {
+	// Held so that a check-in started meanwhile is not taken for a cut-off one.
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	goals, err := g.st.ListGoals(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -163,7 +167,7 @@ func (g *Goals) recoverInterrupted(ctx context.Context) {
 		return
 	}
 	for _, goal := range goals {
-		if goal.LastCheckStatus == store.CheckRunning {
+		if goal.LastCheckStatus == store.CheckRunning && !g.running[goal.ID] {
 			g.settle(goal, statusInterrupted)
 		}
 	}
@@ -214,6 +218,16 @@ func (g *Goals) startWhere(beat bool, due func(store.Goal, time.Time) bool) {
 // CheckNow starts a check-in at the user's request, whatever the schedule says.
 func (g *Goals) CheckNow(id string) error {
 	return g.start(id, false)
+}
+
+// Wake starts work on a goal straight away if it has something to do now, such
+// as one just created or whose question was just answered. If its chat is busy,
+// the heartbeat picks it up later.
+func (g *Goals) Wake(id string) {
+	g.startWhere(true, func(goal store.Goal, now time.Time) bool {
+		at := goal.ContinuesAt()
+		return goal.ID == id && at != nil && !at.After(now)
+	})
 }
 
 // start claims the goal's chat and runs the check-in in the background.
@@ -333,6 +347,14 @@ func (g *Goals) settle(before store.Goal, status string) {
 		progress := doneSteps(*x) > doneSteps(before) || len(before.Plan) == 0 && len(x.Plan) > 0
 		if x.State == store.StateContinue && before.State == store.StateContinue && !progress {
 			x.State, x.Question, x.ResumeAt = store.StateNeedsUser, stuckQuestion, nil
+			return "", nil
+		}
+		if len(x.Plan) > 0 && !x.OpenSteps() && !isError(status) && status != statusInterrupted {
+			// Nothing is left that the heartbeat would go on with.
+			x.State, x.ResumeAt = store.StateNeedsUser, nil
+			if x.Question == "" {
+				x.Question = finishedQuestion
+			}
 			return "", nil
 		}
 		if x.State != "" || x.ResumeAt != nil {

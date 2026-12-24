@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -94,4 +95,60 @@ func TestGoalsAPI(t *testing.T) {
 	}
 	do("DELETE", "/api/goals/"+g.ID, ``, http.StatusNoContent)
 	do("DELETE", "/api/goals/"+g.ID, ``, http.StatusNotFound)
+}
+
+type fakeGoalControl struct{ woken []string }
+
+func (f *fakeGoalControl) CheckNow(string) error { return nil }
+func (f *fakeGoalControl) Wake(id string)        { f.woken = append(f.woken, id) }
+
+func TestGoalWorkStartsAtOnce(t *testing.T) {
+	_, s, st := newTestServerWithStore(t, nil)
+	control := &fakeGoalControl{}
+	s.Goals = control
+	call := func(h http.HandlerFunc, id, body string) goalJSON {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		h(w, r)
+		var g goalJSON
+		if err := json.Unmarshal(w.Body.Bytes(), &g); err != nil || w.Code >= 300 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return g
+	}
+	woken := func(want int, after string) {
+		t.Helper()
+		if len(control.woken) != want {
+			t.Fatalf("%s: woken %v, want %d", after, control.woken, want)
+		}
+	}
+	g := call(s.createGoal, "", `{"title":"T","objective":"O","plan":[{"text":"one"},{"text":"two"}]}`)
+	woken(1, "created with no schedule")
+	call(s.updateGoal, g.ID, `{"title":"U"}`)
+	woken(1, "renamed")
+	call(s.updateGoal, g.ID, `{"objective":"P"}`)
+	woken(2, "new objective")
+
+	if _, err := st.MutateGoal(t.Context(), g.ID, func(x *store.Goal) (string, error) {
+		x.State, x.Question, x.ResumeAt = store.StateNeedsUser, "Which?", nil
+		x.Plan[0].Done, x.Plan[0].Proof = true, "found it"
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.wakeGoalOf(g.SessionID)
+	woken(2, "still waiting for the user")
+	if err := st.ClearGoalQuestion(t.Context(), g.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	s.wakeGoalOf(g.SessionID)
+	woken(3, "answered")
+
+	// The edit form sends only text and ticks.
+	u := call(s.updateGoal, g.ID, `{"plan":[{"text":"one","done":true},{"text":"three"}]}`)
+	if u.Plan[0].Proof != "found it" || u.Plan[1].Proof != "" {
+		t.Fatalf("%+v", u.Plan)
+	}
 }

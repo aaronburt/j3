@@ -49,7 +49,7 @@ describe("goalStatus", () => {
   it("puts what needs the person first", () => {
     expect(goalStatus(goal({ question: "Which?", resume_at: "2999-01-01T00:00:00Z" }))).toEqual({ text: "Needs your answer", urgent: true });
     expect(goalStatus(goal({ resume_at: "2999-01-01T00:00:00Z" })).text).toMatch(/^Waiting until /);
-    expect(goalStatus(goal({ resume_at: "2000-01-01T00:00:00Z" })).text).toBe("Checks in only when you ask");
+    expect(goalStatus(goal({ resume_at: "2000-01-01T00:00:00Z" })).text).toBe("No regular check-ins");
     expect(goalStatus(goal({ status: "done" })).text).toBe("Done");
   });
 });
