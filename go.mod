@@ -3,7 +3,7 @@ module github.com/aaronburt/j3
 go 1.27.4
 
 require (
-	github.com/chromedp/cdproto v0.161.9
+	github.com/chromedp/cdproto v0.162.5
 	github.com/chromedp/chromedp v0.24.8
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
