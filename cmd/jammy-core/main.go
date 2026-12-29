@@ -209,6 +209,47 @@ func resetLogin() error {
 	return server.ResetLogin(context.Background(), db)
 }
 
+// backUpDaily copies the database once a day, checking hourly so that a day on
+// which core was restarted or a copy failed is still covered.
+func backUpDaily(ctx context.Context, db *store.Store, dataDir string) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if err := db.DailyBackup(ctx, dataDir, time.Now()); err != nil && ctx.Err() == nil {
+			log.Printf("database backup: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// restoreBackup is `jammy-core restore-backup [name]`, run while core is
+// stopped. Without a name it lists the backups.
+func restoreBackup(args []string) error {
+	dir := env("JAMMY_DATA_DIR", "/data")
+	if len(args) == 0 {
+		names, err := store.Backups(dir)
+		if err != nil {
+			return err
+		}
+		if len(names) == 0 {
+			fmt.Println("No backups yet.")
+		}
+		for _, n := range names {
+			fmt.Println(n)
+		}
+		return nil
+	}
+	if err := store.Restore(dir, args[0]); err != nil {
+		return err
+	}
+	fmt.Println("Restored. The database it replaced is kept as jammy.db.before-restore. Start jammy-core again.")
+	return nil
+}
+
 // version is the release, such as "1.41", set at build time. A build from
 // source has none.
 var version = "dev"
@@ -239,6 +280,12 @@ func main() {
 	if len(os.Args) > 1 {
 		if os.Args[1] == "healthcheck" {
 			os.Exit(healthcheck(env("JAMMY_LISTEN_ADDR", ":8080")))
+		}
+		if os.Args[1] == "restore-backup" {
+			if err := restoreBackup(os.Args[2:]); err != nil {
+				log.Fatalf("restore-backup: %v", err)
+			}
+			return
 		}
 		if os.Args[1] != "reset-login" {
 			log.Fatalf("unknown command %q", os.Args[1])
@@ -350,17 +397,19 @@ func main() {
 	scheduler.Deliver = srv.DeliverScheduled
 	srv.Cron = scheduler
 	ag.Scheduler = scheduler
-	if err := scheduler.Start(ctx); err != nil {
-		log.Fatal(err)
-	}
-	defer scheduler.Stop()
 	goals := cron.NewGoals(db, srv, runtimeCfg, srv.Hub.Publish)
 	goals.Deliver = srv.DeliverCheckin
 	goals.Tidy = ag.TidyGoals
 	srv.Goals = goals
 	ag.WakeGoal = goals.Wake
+	// Started once everything is wired: an overdue one-off job runs straight away.
+	if err := scheduler.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
+	defer scheduler.Stop()
 	goals.Start(ctx)
 	defer goals.Stop()
+	go backUpDaily(ctx, db, cfgEnv.DataDir)
 	proxyAddr, err := validateProxyAddr("JAMMY_PROXY_ADDR", "172.30.0.2:3128")
 	if err != nil {
 		log.Fatal(err)
