@@ -189,7 +189,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
-	return s.requireAuth(mux)
+	return s.blockCrossOrigin(s.requireAuth(mux))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

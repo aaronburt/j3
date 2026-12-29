@@ -24,6 +24,12 @@ start, so that it never stores a password and the owner can sign it out. Ten
 failed attempts from one address within five minutes return 429 with
 `Retry-After`. Send a `User-Agent`: it names the device in the owner's list.
 
+A browser request that changes something (anything but `GET`, `HEAD` or
+`OPTIONS`) must come from Jammy's own origin or one in `JAMMY_ALLOWED_ORIGINS`,
+or it gets `403`; a sibling subdomain is another origin. Requests with a bearer
+key, and clients that send neither `Sec-Fetch-Site` nor `Origin`, are not
+affected.
+
 ## API keys
 
 A key has one of three scopes. A request outside it gets `403`.

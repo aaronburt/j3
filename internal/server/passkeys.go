@@ -94,10 +94,12 @@ func (s *Server) relyingParty(r *http.Request) (*webauthn.WebAuthn, error) {
 }
 
 func (s *Server) ownOrigin(u *url.URL, host string) bool {
-	if strings.EqualFold(u.Host, host) {
-		return true
-	}
-	// The same pattern matching the WebSocket origin check uses.
+	return strings.EqualFold(u.Host, host) || s.listedOrigin(u)
+}
+
+// listedOrigin reports whether u matches JAMMY_ALLOWED_ORIGINS, using the same
+// pattern matching as the WebSocket origin check.
+func (s *Server) listedOrigin(u *url.URL) bool {
 	for _, pattern := range s.Origins {
 		target := u.Host
 		if strings.Contains(pattern, "://") {
