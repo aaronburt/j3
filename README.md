@@ -58,6 +58,10 @@ To update by hand, run `docker compose pull && docker compose up -d` here
 says a network needs to be recreated, or an old network is still in use, run
 `docker compose down` and then `docker compose up -d`. Your data is kept.
 
+The containers start again after a crash or a server reboot, as long as Docker
+itself starts at boot (`sudo systemctl enable docker`). One you stop by hand
+stays stopped until you run `docker compose up -d`.
+
 The [Android app](android/README.md) is attached to each
 [GitHub release](../../releases/latest).
 
