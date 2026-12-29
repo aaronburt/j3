@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type ChatItem } from "./api";
 import { Icon } from "./icons";
-import { approvalSummary } from "./approvalSummary";
+import { approvalDetail, approvalSummary } from "./approvalSummary";
 import { cx } from "./ui";
 
 function toolRisk(tool: string, diff: string): { label: string; cls: string } {
@@ -18,12 +18,41 @@ function toolRisk(tool: string, diff: string): { label: string; cls: string } {
   return { label: "Review", cls: "risk-low" };
 }
 
-export function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { type: "approval" }>; onDecide: (s: "approved" | "denied") => void }) {
+// How long a newly shown card ignores its buttons, so the second half of a
+// double click cannot answer a request nobody has read.
+const settleMs = 500;
+
+// Lines or characters past which the card's text boxes are likely to scroll.
+const scrollLines = 9;
+const scrollChars = 600;
+
+export function ApprovalCard({
+  item,
+  onDecide,
+  settle = false,
+}: {
+  item: Extract<ChatItem, { type: "approval" }>;
+  onDecide: (s: "approved" | "denied") => void;
+  settle?: boolean;
+}) {
   const risk = toolRisk(item.tool, item.diff);
   const summary = approvalSummary(item.tool, item.diff);
   const high = risk.cls === "risk-high";
   const [open, setOpen] = useState(summary.open || high || !!item.reason);
   const pending = item.state === "pending";
+  const { main, rest } = approvalDetail(item.diff);
+  // A file's text is shown as written, without its argument name.
+  const extra = item.tool === "file_write" && rest.length === 1 ? rest[0].replace(/^content: /, "") : rest.join("\n");
+  const full = extra ? `${main}\n${extra}` : main;
+  const lines = full.split("\n").length;
+  const shownAt = useRef(0);
+  useEffect(() => {
+    shownAt.current = performance.now();
+  }, []);
+  const answer = (s: "approved" | "denied") => {
+    if (settle && performance.now() - shownAt.current < settleMs) return;
+    onDecide(s);
+  };
   return (
     <div className="approval-card compact">
       <div className="approval-line">
@@ -36,10 +65,10 @@ export function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { typ
         {high && <span className={cx("risk", risk.cls)}>{risk.label}</span>}
         {pending && (
           <div className="approval-actions">
-            <button type="button" className="btn danger" onClick={() => onDecide("denied")}>
+            <button type="button" className="btn danger" onClick={() => answer("denied")}>
               Don't allow
             </button>
-            <button type="button" className="btn primary" title="Allow once (Ctrl/⌘+Enter)" onClick={() => onDecide("approved")}>
+            <button type="button" className="btn primary" onClick={() => answer("approved")}>
               Allow once
             </button>
           </div>
@@ -60,7 +89,9 @@ export function ApprovalCard({ item, onDecide }: { item: Extract<ChatItem, { typ
               <b>Classifier:</b> {item.reason}
             </p>
           )}
-          <pre>{item.diff}</pre>
+          <pre>{main}</pre>
+          {extra && <pre>{extra}</pre>}
+          {(lines > scrollLines || full.length > scrollChars) && <p>{lines > 1 ? `${lines} lines` : "Long text"} · scroll to read all</p>}
           {item.state === "denied" && <p>The agent was told "Denied by user".</p>}
           {item.state === "cancelled" && <p>This approval is no longer active.</p>}
         </div>

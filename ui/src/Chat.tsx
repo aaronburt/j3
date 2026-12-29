@@ -664,23 +664,6 @@ export function Chat({
 
   const pendingApprovals = items.filter((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
   const pendingApproval = pendingApprovals.at(0);
-  const hasPendingApproval = Boolean(pendingApproval);
-  const approveOnShortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (!pendingApproval) return;
-    e.preventDefault();
-    decide(pendingApproval, "approved");
-  });
-
-  useEffect(() => {
-    if (!hasPendingApproval) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key !== "Enter" || e.isComposing) return;
-      approveOnShortcut(e);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [hasPendingApproval]);
-
   const fetchModels = (provider: string, refresh = false) => {
     if (!provider) return;
     setModelsLoading(true);
@@ -850,7 +833,7 @@ export function Chat({
       <div className="composer-shell">
         {pendingApproval && (
           <div className="approval-dock">
-            <ApprovalCard key={pendingApproval.toolCallId} item={pendingApproval} onDecide={(s) => decide(pendingApproval, s)} />
+            <ApprovalCard key={pendingApproval.toolCallId} settle item={pendingApproval} onDecide={(s) => decide(pendingApproval, s)} />
             {pendingApprovals.length > 1 && <div className="approval-count">1 of {pendingApprovals.length} waiting</div>}
           </div>
         )}
