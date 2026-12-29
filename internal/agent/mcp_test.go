@@ -85,7 +85,7 @@ func TestMCPToolsIncludedAndRouted(t *testing.T) {
 			output = e.Text
 		}
 	}
-	if output != "[mcp:alpha]\necho: hi" {
+	if output != "<untrusted_mcp_output server=\"alpha\">\necho: hi\n</untrusted_mcp_output>" {
 		t.Fatalf("tool output %q", output)
 	}
 }
@@ -98,7 +98,7 @@ func TestMCPToolTruncatedAndPrefixed(t *testing.T) {
 		MCPServers: []config.MCPServer{{Name: "a", URL: "http://example.com/mcp"}, {Name: "a_b", URL: "http://example.com/mcp"}},
 	})
 	got := a.RunTool(context.Background(), "mcp_a_b_echo_tool", `{"text":"hi"}`, "/workspace")
-	if !strings.HasPrefix(got, "[mcp:a_b]\n") {
+	if !strings.HasPrefix(got, "<untrusted_mcp_output server=\"a_b\">\n") {
 		t.Fatalf("prefix %q", got[:min(len(got), 40)])
 	}
 	if !strings.Contains(got, "bytes omitted") || len(got) >= len(long) {
@@ -127,7 +127,7 @@ func TestMCPToolServerResolvedFromLLM(t *testing.T) {
 	a.Config = config.NewHolder(&config.RuntimeConfig{
 		MCPServers: []config.MCPServer{{Name: "a", URL: "http://example.com/mcp"}, {Name: "a_b", URL: "http://example.com/mcp"}},
 	})
-	if got := a.RunTool(context.Background(), "mcp_a_b_echo_tool", `{}`, "/workspace"); got != "[mcp:a]\nok" {
+	if got := a.RunTool(context.Background(), "mcp_a_b_echo_tool", `{}`, "/workspace"); got != "<untrusted_mcp_output server=\"a\">\nok\n</untrusted_mcp_output>" {
 		t.Fatalf("got %q", got)
 	}
 }

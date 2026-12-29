@@ -34,11 +34,16 @@ type tool struct {
 }
 
 func Truncate(s string) string {
-	if len(s) <= headBytes+tailBytes {
+	return truncateEnds(s, headBytes, tailBytes)
+}
+
+// truncateEnds keeps the first head and last tail bytes of s.
+func truncateEnds(s string, head, tail int) string {
+	if len(s) <= head+tail {
 		return s
 	}
-	omitted := len(s) - headBytes - tailBytes
-	return s[:headBytes] + fmt.Sprintf("\n… %d bytes omitted …\n", omitted) + s[len(s)-tailBytes:]
+	omitted := len(s) - head - tail
+	return s[:head] + fmt.Sprintf("\n… %d bytes omitted …\n", omitted) + s[len(s)-tail:]
 }
 
 func def(name, desc string, required []string, props ...schemas.Pair) schemas.ChatTool {
@@ -299,10 +304,11 @@ func (a *Agent) runMCPTool(ctx context.Context, name, arguments string) (string,
 		return "", false
 	}
 	out, err := mcp.ExecuteMCPTool(ctx, name, arguments)
+	// Secrets are masked before truncating, which could otherwise split one.
 	if err != nil {
-		return "error: " + Truncate(err.Error()), true
+		return "error: " + wrapUntrustedMCPOutput(server, redactSecrets(a.secrets(), err.Error())), true
 	}
-	return "[mcp:" + server + "]\n" + Truncate(out), true
+	return wrapUntrustedMCPOutput(server, redactSecrets(a.secrets(), out)), true
 }
 
 func (a *Agent) RunTool(ctx context.Context, name, arguments, cwd string) string {
