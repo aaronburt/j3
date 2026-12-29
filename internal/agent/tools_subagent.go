@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/maximhq/bifrost/core/schemas"
 
+	"github.com/aaronburt/j3/internal/config"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -34,6 +36,38 @@ func withSubagent(ctx context.Context) context.Context {
 func inSubagent(ctx context.Context) bool {
 	v, _ := ctx.Value(subagentKey{}).(bool)
 	return v
+}
+
+var subagentResultClose = regexp.MustCompile(`(?i)</\s*untrusted_subagent_result\b[^>]*>`)
+
+// wrapSubagentResults marks each report as untrusted: a subagent can repeat
+// what it read. The reports share the tool output budget, so truncation never
+// cuts off a closing tag.
+func wrapSubagentResults(secs map[string]config.Secret, reports []string) string {
+	var b strings.Builder
+	for i, r := range reports {
+		r = truncateEnds(redactSecrets(secs, r), headBytes/len(reports), tailBytes/len(reports))
+		r = subagentResultClose.ReplaceAllString(r, `<\/untrusted_subagent_result>`)
+		fmt.Fprintf(&b, "<untrusted_subagent_result n=\"%d\">\n%s\n</untrusted_subagent_result>\n", i+1, r)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// delegation is what a subagent's tool calls are judged against. Its own
+// history starts with a task the assistant wrote, which must not count as a
+// request from the user.
+type delegation struct {
+	requests []string
+	cards    []string
+	summary  string
+	task     string
+}
+
+type delegationKey struct{}
+
+func delegationFrom(ctx context.Context) (delegation, bool) {
+	d, ok := ctx.Value(delegationKey{}).(delegation)
+	return d, ok
 }
 
 // The tool is registered from init because its run function re-enters the
@@ -95,22 +129,29 @@ func subagentRun(ctx context.Context, a *Agent, raw json.RawMessage, cwd string)
 	if err != nil {
 		return "", err
 	}
+	history, err := a.load(ctx, parent)
+	if err != nil {
+		return "", err
+	}
+	from := delegation{
+		requests: recentUserRequests(history.msgs),
+		cards:    recentCardAnswers(history.msgs),
+		summary:  parent.CompactionSummary,
+	}
 	results := make([]string, len(tasks))
 	var wg sync.WaitGroup
 	for i, task := range tasks {
 		wg.Add(1)
+		d := from
+		d.task = task
 		go func() {
 			defer wg.Done()
-			results[i] = a.runSubagent(ctx, parent, cwd, task, steps)
+			results[i] = a.runSubagent(context.WithValue(ctx, delegationKey{}, d), parent, cwd, task, steps)
 		}()
 	}
 	wg.Wait()
 
-	var b strings.Builder
-	for i, r := range results {
-		fmt.Fprintf(&b, "<subagent_result n=\"%d\">\n%s\n</subagent_result>\n", i+1, r)
-	}
-	return Truncate(strings.TrimRight(b.String(), "\n")), nil
+	return wrapSubagentResults(a.secrets(), results), nil
 }
 
 func (a *Agent) runSubagent(ctx context.Context, parent store.Session, cwd, task string, steps int) string {

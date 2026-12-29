@@ -23,6 +23,13 @@ func wrapUntrustedMCPResource(uri, text string) string {
 	return `<untrusted_mcp_resource source="` + attrEscaper.Replace(uri) + `">` + "\n" + escaped + "\n</untrusted_mcp_resource>"
 }
 
+var mcpOutputClose = regexp.MustCompile(`(?i)</\s*untrusted_mcp_output\b[^>]*>`)
+
+func wrapUntrustedMCPOutput(server, text string) string {
+	escaped := mcpOutputClose.ReplaceAllString(Truncate(text), `<\/untrusted_mcp_output>`)
+	return `<untrusted_mcp_output server="` + attrEscaper.Replace(server) + `">` + "\n" + escaped + "\n</untrusted_mcp_output>"
+}
+
 func (a *Agent) hasMCPServers() bool {
 	if a.Config == nil {
 		return false
@@ -38,7 +45,7 @@ func mcpListResources(ctx context.Context, a *Agent, _ json.RawMessage, _ string
 	}
 	resources, err := rt.ListMCPResources(ctx)
 	if err != nil {
-		return "", err
+		return "", mcpError(a, "resource list", err)
 	}
 	if len(resources) == 0 {
 		return "no MCP resources available", nil
@@ -56,7 +63,12 @@ func mcpListResources(ctx context.Context, a *Agent, _ json.RawMessage, _ string
 			fmt.Fprintf(&b, ": %s", r.Description)
 		}
 	}
-	return b.String(), nil
+	return wrapUntrustedMCPResource("resource list", redactSecrets(a.secrets(), b.String())), nil
+}
+
+// mcpError wraps an error whose text an MCP server chose.
+func mcpError(a *Agent, source string, err error) error {
+	return errors.New(wrapUntrustedMCPResource(source, redactSecrets(a.secrets(), err.Error())))
 }
 
 func mcpReadResource(ctx context.Context, a *Agent, raw json.RawMessage, _ string) (string, error) {
@@ -75,7 +87,7 @@ func mcpReadResource(ctx context.Context, a *Agent, raw json.RawMessage, _ strin
 	}
 	text, err := rt.ReadMCPResource(ctx, args.URI)
 	if err != nil {
-		return "", err
+		return "", mcpError(a, args.URI, err)
 	}
-	return wrapUntrustedMCPResource(args.URI, text), nil
+	return wrapUntrustedMCPResource(args.URI, redactSecrets(a.secrets(), text)), nil
 }

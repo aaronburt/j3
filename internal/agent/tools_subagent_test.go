@@ -30,7 +30,7 @@ func TestSubagentRunReturnsChildReport(t *testing.T) {
 			tool = m.Text
 		}
 	}
-	if !strings.Contains(tool, "<subagent_result n=\"1\">") || !strings.Contains(tool, "child report: 3 files") {
+	if !strings.Contains(tool, "<untrusted_subagent_result n=\"1\">") || !strings.Contains(tool, "child report: 3 files") {
 		t.Fatalf("tool result: %q", tool)
 	}
 	if cost < 0.0109 {
