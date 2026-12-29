@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,6 +113,8 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 		return err
 	}
 	c := robfig.New()
+	var overdue []store.CronJob
+	now := time.Now()
 	for _, job := range jobs {
 		if !job.Enabled {
 			continue
@@ -123,6 +126,19 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 				log.Printf("cron %s: record invalid schedule: %v", j.ID, rerr)
 			}
 			continue
+		}
+		if j.RunOnce {
+			if j.DueAt == 0 {
+				next := parsed.Next(now)
+				if !next.IsZero() {
+					if err := s.st.SetCronDue(ctx, j.ID, next.Unix()); err != nil {
+						return err
+					}
+				}
+			} else if j.DueAt <= now.Unix() {
+				// Core was down when it was due, or stopped during its run.
+				overdue = append(overdue, j)
+			}
 		}
 		c.Schedule(parsed, robfig.FuncJob(func() { s.tick(j) }))
 	}
@@ -136,10 +152,17 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 		old.Stop()
 	}
 	s.cron = c
-	if s.started {
+	started := s.started
+	if started {
 		c.Start()
 	}
 	s.mu.Unlock()
+	if started {
+		// A job that is running already is skipped by its lock.
+		for _, j := range overdue {
+			go s.tick(j)
+		}
+	}
 	return nil
 }
 
@@ -230,15 +253,6 @@ func (s *Scheduler) tick(job store.CronJob) {
 	if !started || base == nil {
 		return
 	}
-	if job.RunOnce {
-		ctx := context.WithoutCancel(base)
-		if err := s.st.DisableCron(ctx, job.ID); err != nil {
-			log.Printf("cron %s: disable one-off: %v", job.ID, err)
-		}
-		if err := s.Reload(ctx); err != nil {
-			log.Printf("cron %s: reload: %v", job.ID, err)
-		}
-	}
 	s.runJob(base, job)
 }
 
@@ -271,7 +285,67 @@ func (s *Scheduler) runJob(ctx context.Context, job store.CronJob) {
 		return
 	}
 	defer s.active.Done()
+	if job.RunOnce {
+		s.runOneOff(ctx, job)
+		return
+	}
 	s.runTracked(ctx, job)
+}
+
+// maxAttempts is how often a one-off job's run is started. A second start
+// covers a restart; more could repeat its actions, or a crash it causes, for ever.
+const maxAttempts = 2
+
+const retryNote = "\n\n(An earlier attempt at this job was cut off by a restart. Check what it already did before repeating anything that changes something.)"
+
+// runOneOff runs a one-off job's scheduled run. The job stays enabled until the
+// run is over, so one cut off by a restart is run again.
+func (s *Scheduler) runOneOff(ctx context.Context, job store.CronJob) {
+	mu := s.jobLock(job.ID)
+	if !mu.TryLock() {
+		return
+	}
+	defer mu.Unlock()
+	jobs, err := s.st.ListCrons(ctx)
+	if err != nil {
+		log.Printf("cron %s: read one-off: %v", job.ID, err)
+		return
+	}
+	i := slices.IndexFunc(jobs, func(j store.CronJob) bool { return j.ID == job.ID })
+	// An earlier run may have finished the job since this one was queued.
+	if i < 0 || !jobs[i].Enabled {
+		return
+	}
+	job = jobs[i]
+	done := context.WithoutCancel(ctx)
+	finish := func() {
+		if err := s.st.FinishOneOff(done, job.ID, job.DueAt); err != nil {
+			log.Printf("cron %s: disable one-off: %v", job.ID, err)
+		}
+		if err := s.Reload(done); err != nil {
+			log.Printf("cron %s: reload: %v", job.ID, err)
+		}
+	}
+	if job.Attempts >= maxAttempts {
+		status := errorStatus(errors.New("cut off by a restart twice, so not run again"))
+		if err := s.st.RecordCronRun(done, job.ID, status, ""); err != nil {
+			log.Printf("cron %s: record run: %v", job.ID, err)
+		}
+		finish()
+		if s.Deliver != nil {
+			s.Deliver(ctx, Result{Job: job, Status: status})
+		}
+		return
+	}
+	// A job that cannot be counted is not run: it could then repeat for ever.
+	if err := s.st.StartCronAttempt(done, job.ID); err != nil {
+		log.Printf("cron %s: count attempt: %v", job.ID, err)
+		return
+	}
+	if job.Attempts > 0 {
+		job.Prompt += retryNote
+	}
+	s.runLocked(ctx, job, finish)
 }
 
 func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
@@ -280,6 +354,12 @@ func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 		return
 	}
 	defer mu.Unlock()
+	s.runLocked(ctx, job, nil)
+}
+
+// runLocked runs the job under its lock. finish, if set, is called once the run
+// is over, unless core is shutting down.
+func (s *Scheduler) runLocked(ctx context.Context, job store.CronJob, finish func()) {
 	// The job passed in is from the last Reload; pick up its latest report.
 	if jobs, err := s.st.ListCrons(ctx); err == nil {
 		for _, j := range jobs {
@@ -298,6 +378,9 @@ func (s *Scheduler) runTracked(ctx context.Context, job store.CronJob) {
 	// A run cut short by shutdown has nothing to tell anyone.
 	if ctx.Err() != nil {
 		return
+	}
+	if finish != nil {
+		finish()
 	}
 	report := s.report(ctx, sessionID, status)
 	if report != "" {

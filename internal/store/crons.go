@@ -20,13 +20,17 @@ type CronJob struct {
 	// SessionID is the chat the job was scheduled from; reports are posted
 	// back there. Empty for jobs made on the Scheduled jobs page.
 	SessionID string
-	// RunOnce disables the job after its first scheduled run.
+	// RunOnce disables the job once its scheduled run has finished.
 	RunOnce bool
+	// DueAt is when a one-off job is to run, in Unix seconds, or 0 if not yet
+	// worked out. Attempts counts the starts of that run.
+	DueAt    int64
+	Attempts int
 	// LastReport is the last thing the job told the user.
 	LastReport string
 }
 
-const cronCols = `id, name, schedule, prompt, provider, model, max_steps, enabled, last_run_at, last_status, last_session_id, session_id, run_once, last_report`
+const cronCols = `id, name, schedule, prompt, provider, model, max_steps, enabled, last_run_at, last_status, last_session_id, session_id, run_once, last_report, COALESCE(due_at, 0), attempts`
 
 func (s *Store) SaveCron(ctx context.Context, j CronJob) error {
 	if j.MaxSteps <= 0 {
@@ -37,7 +41,9 @@ func (s *Store) SaveCron(ctx context.Context, j CronJob) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET name = excluded.name, schedule = excluded.schedule, prompt = excluded.prompt,
 		   provider = excluded.provider, model = excluded.model, max_steps = excluded.max_steps, enabled = excluded.enabled,
-		   last_report = CASE WHEN cron_jobs.prompt = excluded.prompt THEN cron_jobs.last_report ELSE '' END`,
+		   last_report = CASE WHEN cron_jobs.prompt = excluded.prompt THEN cron_jobs.last_report ELSE '' END,
+		   due_at = CASE WHEN cron_jobs.schedule = excluded.schedule AND cron_jobs.enabled = excluded.enabled THEN cron_jobs.due_at END,
+		   attempts = CASE WHEN cron_jobs.schedule = excluded.schedule AND cron_jobs.enabled = excluded.enabled THEN cron_jobs.attempts ELSE 0 END`,
 		j.ID, j.Name, j.Schedule, j.Prompt, j.Provider, j.Model, j.MaxSteps, j.Enabled, j.SessionID, j.RunOnce)
 	return err
 }
@@ -51,7 +57,7 @@ func (s *Store) ListCrons(ctx context.Context) ([]CronJob, error) {
 	var out []CronJob
 	for rows.Next() {
 		var j CronJob
-		if err := rows.Scan(&j.ID, &j.Name, &j.Schedule, &j.Prompt, &j.Provider, &j.Model, &j.MaxSteps, &j.Enabled, &j.LastRunAt, &j.LastStatus, &j.LastSessionID, &j.SessionID, &j.RunOnce, &j.LastReport); err != nil {
+		if err := rows.Scan(&j.ID, &j.Name, &j.Schedule, &j.Prompt, &j.Provider, &j.Model, &j.MaxSteps, &j.Enabled, &j.LastRunAt, &j.LastStatus, &j.LastSessionID, &j.SessionID, &j.RunOnce, &j.LastReport, &j.DueAt, &j.Attempts); err != nil {
 			return nil, err
 		}
 		out = append(out, j)
@@ -71,8 +77,22 @@ func (s *Store) SetCronReport(ctx context.Context, id, report string) error {
 	return err
 }
 
-func (s *Store) DisableCron(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE cron_jobs SET enabled = 0 WHERE id = ?`, id)
+// SetCronDue records when a one-off job is to run, if that is not yet known.
+func (s *Store) SetCronDue(ctx context.Context, id string, due int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE cron_jobs SET due_at = ? WHERE id = ? AND due_at IS NULL`, due, id)
+	return err
+}
+
+// StartCronAttempt counts a start of a one-off job's run.
+func (s *Store) StartCronAttempt(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE cron_jobs SET attempts = attempts + 1 WHERE id = ?`, id)
+	return err
+}
+
+// FinishOneOff disables a one-off job whose run that was due at due is over. A
+// job rescheduled during the run has another due time and stays enabled.
+func (s *Store) FinishOneOff(ctx context.Context, id string, due int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE cron_jobs SET enabled = 0 WHERE id = ? AND due_at = ?`, id, due)
 	return err
 }
 

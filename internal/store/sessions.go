@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"time"
 )
 
@@ -306,14 +307,22 @@ func (s *Store) DeleteMessage(ctx context.Context, sessionID string, id int64) e
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal([]byte(payload), &p) == nil {
+			// Some providers use a call id again in a later turn, so only the
+			// results before the next assistant message are this one's.
+			var next int64
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(id), ?) FROM messages WHERE session_id = ? AND role = 'assistant' AND id > ?`,
+				int64(math.MaxInt64), sessionID, id).Scan(&next); err != nil {
+				return err
+			}
+			const own = `session_id = ? AND role = 'tool' AND tool_call_id = ? AND id > ? AND id < ?`
 			for _, c := range p.ToolCalls {
 				if c.ID == "" {
 					continue
 				}
-				if err := archiveActivity(ctx, tx, `m.session_id = ? AND m.role = 'tool' AND m.tool_call_id = ?`, sessionID, c.ID); err != nil {
+				if err := archiveActivity(ctx, tx, `m.id IN (SELECT id FROM messages WHERE `+own+`)`, sessionID, c.ID, id, next); err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND role = 'tool' AND tool_call_id = ?`, sessionID, c.ID); err != nil {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE `+own, sessionID, c.ID, id, next); err != nil {
 					return err
 				}
 			}

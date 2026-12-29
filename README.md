@@ -97,6 +97,23 @@ It will refuse, and say why, when:
 It updates `jammy-core` and `jammy-workspace` only, never itself; a manual
 `docker compose pull` updates it.
 
+### Database backups
+
+Jammy copies its database once a day and keeps the last seven copies in
+`/data/backups`. They cover a damaged database or something deleted by mistake,
+not the loss of the server or its disk. To go back to one:
+
+```sh
+docker compose stop jammy-core
+docker compose run --rm --no-deps jammy-core restore-backup                      # list them
+docker compose run --rm --no-deps jammy-core restore-backup jammy-2026-12-29.db  # restore one
+docker compose start jammy-core
+```
+
+Anything done since that day is lost from Jammy's data. The database it replaced
+is kept as `/data/jammy.db.before-restore`. Memory and skill files are not part
+of these backups.
+
 ### SSH to trusted hosts (optional)
 
 Jammy can run commands on machines you trust, through a separate `jammy-ssh`
