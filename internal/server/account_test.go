@@ -490,7 +490,17 @@ func TestPasskeyOriginRules(t *testing.T) {
 	if key["rpId"] != "jammy.example.com" || key["userVerification"] != "required" {
 		t.Fatalf("options %v", key)
 	}
-	for _, origin := range []string{"", "https://evil.example.com", "http://jammy.example.com", f.ts.URL} {
+	// A foreign origin does not get as far as the passkey handler, which
+	// refuses it too.
+	if r := options("https://evil.example.com"); r.status != http.StatusForbidden {
+		t.Errorf("foreign origin = %d %v", r.status, r.body)
+	}
+	foreign := httptest.NewRequest("POST", f.ts.URL+"/api/auth/passkey/options", nil)
+	foreign.Header.Set("Origin", "https://evil.example.com")
+	if _, err := f.srv.relyingParty(foreign); err == nil {
+		t.Error("relying party accepted a foreign origin")
+	}
+	for _, origin := range []string{"", "http://jammy.example.com", f.ts.URL} {
 		if r := options(origin); r.status != http.StatusBadRequest {
 			t.Errorf("origin %q = %d %v", origin, r.status, r.body)
 		}
