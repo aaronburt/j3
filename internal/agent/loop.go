@@ -2,14 +2,12 @@ package agent
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -805,64 +803,21 @@ func (a *Agent) hasGoal(ctx context.Context, sessionID string) bool {
 
 func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emit func(Event)) error {
 	sessionID := opts.sessionID
-	defer func() {
-		remaining := a.detachRun(sessionID, run)
-		if len(remaining) == 0 {
-			return
-		}
-		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
-		for _, in := range remaining {
-			if err := a.persistUserInput(flushCtx, sessionID, in, emit); err == nil {
-				emit(Event{Type: "steer_applied", SessionID: sessionID})
-			}
-		}
-	}()
+	defer a.flushSteers(ctx, sessionID, run, emit)
 	sess, err := a.Store.GetSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	// Zero means no cap: a chat turn or goal check-in runs until the model is
-	// finished or the user stops it. Scheduled jobs and subagents pass one.
-	maxSteps := opts.maxSteps
-	extensions, maxExtensions, extendBy := 0, 0, 0
-	if opts.goal {
-		maxSteps, extendBy, maxExtensions = a.Config.Load().GoalLimits()
-	}
+	budget := a.stepBudget(opts)
 	unattended, _ := ctx.Value(unattendedKey{}).(bool)
 	first := SteerInput{Prompt: opts.prompt, Attachments: opts.attachments, Card: opts.card, automatic: unattended || opts.headless || opts.subagent}
 	if err := a.persistUserInput(ctx, sessionID, first, emit); err != nil {
 		return err
 	}
-	if sess.Title == defaultSessionTitle {
-		msgs, err := a.Store.Messages(ctx, sessionID, 0)
-		if err != nil {
-			return err
-		}
-		if len(msgs) == 1 {
-			titleSource := strings.TrimSpace(opts.prompt)
-			if (titleSource == "" || titleSource == attachmentOnlyPrompt) && len(opts.attachments) > 0 {
-				titleSource = opts.attachments[0].Name
-			}
-			if title := autoTitle(titleSource); title != "" {
-				if err := a.Store.RenameSession(ctx, sessionID, title); err != nil {
-					return err
-				}
-				emit(Event{Type: "session_updated", SessionID: sessionID, Text: title})
-			}
-		}
+	if err := a.titleSession(ctx, sess, opts, emit); err != nil {
+		return err
 	}
-	tools := a.toolDefs(ctx)
-	if previousReportFrom(ctx) != "" && !opts.subagent {
-		tools = append(tools, toolTable["previous_report"].def)
-	}
-	if opts.subagent {
-		tools = slices.DeleteFunc(tools, func(t schemas.ChatTool) bool { return t.Function != nil && t.Function.Name == "subagent_run" })
-	}
-	if opts.headless || opts.subagent || (unattended && !a.hasGoal(ctx, sessionID)) {
-		// Nobody is there to read a card: these runs end in a report.
-		tools = slices.DeleteFunc(tools, func(t schemas.ChatTool) bool { return t.Function != nil && t.Function.Name == "show_card" })
-	}
+	tools := a.turnTools(ctx, opts, unattended)
 	compactLimit := a.compactLimitFor(a.contextLimitFor(ctx, sess.Provider, sess.Model))
 
 	// Whether this chat tracks a goal is looked up when it matters: a goal can be
@@ -872,26 +827,14 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 
 	steerRestarts := 0
 	for step := 0; ; step++ {
-		if maxSteps > 0 && step >= maxSteps {
-			if !opts.goal || extensions >= maxExtensions {
+		if budget.spent(step) {
+			if !budget.canExtend() {
 				break
 			}
-			hist, err := a.load(ctx, sess)
-			if err != nil {
+			extended, err := a.extendGoal(ctx, sess, &budget, step, emit)
+			if err != nil || !extended {
 				return err
 			}
-			ok, reason, err := a.goalExtend(ctx, sess, hist.msgs)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				emit(Event{Type: "error", SessionID: sessionID, Text: fmt.Sprintf("goal stopped after %d steps: %s", step, reason)})
-				emit(Event{Type: "turn_done", SessionID: sessionID})
-				return nil
-			}
-			extensions++
-			maxSteps += extendBy
-			emit(Event{Type: "goal_extended", SessionID: sessionID, Text: fmt.Sprintf("Goal extended by %d steps (%d/%d): %s", extendBy, extensions, maxExtensions, reason)})
 		}
 		if run.hasPending() {
 			if err := a.applySteer(ctx, sessionID, run, emit); err != nil {
@@ -899,63 +842,22 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 			}
 			goal.newInput(ctx, a, sessionID)
 		}
-		hist, err := a.load(ctx, sess)
+		var hist loaded
+		sess, hist, err = a.loadCompacted(ctx, sess, compactLimit)
 		if err != nil {
 			return err
-		}
-		if a.countTokens(ctx, sess, hist.msgs) > compactLimit {
-			if sess, err = a.compact(ctx, sess, hist, compactLimit); err != nil {
-				return fmt.Errorf("compaction: %w", err)
-			}
-			if hist, err = a.load(ctx, sess); err != nil {
-				return err
-			}
 		}
 
-		stepCtx, cancelStep := context.WithCancel(ctx)
-		run.setCancel(cancelStep)
-		if run.hasPending() {
-			cancelStep()
-		}
-		var streamed strings.Builder
-		turn, err := streamTurn(stepCtx, a.LLM, sess.Provider, sess.Model, a.turnReasoning(ctx, sess), goal.addNotice(a.request(ctx, sess, hist.msgs)), tools, func(d string) {
-			streamed.WriteString(d)
-			emit(Event{Type: "token_delta", SessionID: sessionID, Text: d})
-		})
-		run.clearCancel()
-		canceledBySteer := err != nil && ctx.Err() == nil && stepCtx.Err() != nil && run.hasPending()
-		cancelStep()
+		turn, steered, err := a.streamStep(ctx, sess, run, hist.msgs, goal, tools, emit)
 		if err != nil {
-			if canceledBySteer {
-				if text := streamed.String(); strings.TrimSpace(text) != "" {
-					partial := llm.Turn{Text: text}
-					if perr := a.persist(ctx, sessionID, partial.Message(), llm.Turn{}); perr != nil {
-						return perr
-					}
-				}
-				if steerRestarts < maxSteerRestarts {
-					steerRestarts++
-					step--
-				}
-				continue
-			}
 			return err
 		}
-		for i := range turn.ToolCalls {
-			tc := &turn.ToolCalls[i]
-			if tc.Name == "show_card" && tc.ID != "" {
-				// An answer names its card by this id, so it must be the only one.
-				used, err := a.Store.HasToolResult(ctx, sessionID, tc.ID)
-				if err != nil {
-					return err
-				}
-				if used || slices.ContainsFunc(turn.ToolCalls[:i], func(o llm.ToolCall) bool { return o.ID == tc.ID }) {
-					tc.ID = ""
-				}
-			}
-			if tc.ID == "" {
-				tc.ID = fmt.Sprintf("call_%s_%d_%d_%s", sessionID, step, i, rand.Text())
-			}
+		if steered {
+			step -= redoStep(&steerRestarts)
+			continue
+		}
+		if err := a.identifyToolCalls(ctx, sessionID, step, turn.ToolCalls); err != nil {
+			return err
 		}
 		if err := a.persist(ctx, sessionID, turn.Message(), turn); err != nil {
 			return err
@@ -973,70 +875,24 @@ func (a *Agent) execute(ctx context.Context, opts runOptions, run *steerRun, emi
 				}
 			}
 			if !a.finishRun(sessionID, run) {
-				if steerRestarts < maxSteerRestarts {
-					steerRestarts++
-					step--
-				}
+				step -= redoStep(&steerRestarts)
 				continue
 			}
 			emit(Event{Type: "turn_done", SessionID: sessionID})
 			return nil
 		}
-		asked, cards := false, 0
-		for i, tc := range turn.ToolCalls {
-			emit(Event{Type: "tool_start", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-			approved := false
-			result, execute, err := a.checkApproval(ctx, opts.headless, sess, hist.msgs, tc, func(e Event) {
-				approved = approved || (e.Type == "approval_resolved" && e.Text == "approved")
-				emit(e)
-			})
-			if err != nil {
-				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
-			}
-			if execute {
-				if err := ctx.Err(); err != nil {
-					return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
-				}
-				toolCtx := withSession(ctx, sessionID)
-				toolCtx = withCostEmitter(toolCtx, func(tokensIn, tokensOut int, costUSD float64) {
-					emit(Event{Type: "cost_update", SessionID: sessionID, TokensIn: tokensIn, TokensOut: tokensOut, CostUSD: costUSD})
-				})
-				result = a.RunTool(toolCtx, tc.Name, tc.Arguments, sess.WorkingDir)
-				goal.saw(tc, result)
-				goal.worked(tc, result)
-			}
-			if err := ctx.Err(); err != nil {
-				return a.abortToolCalls(ctx, sessionID, turn.ToolCalls[i:], err)
-			}
-			extras := messageExtras{Approved: approved}
-			card := shownCard(tc, result)
-			if card != nil {
-				extras.Card = &card.Card
-				cards++
-			}
-			emit(Event{Type: "tool_output", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name, Text: result, Card: card})
-			if err := a.persistToolMessage(ctx, sessionID, tc.ID, result, extras); err != nil {
-				return err
-			}
-			if card != nil && card.asks() {
-				asked, goal.card = true, true
-				if goal.state == store.StateNeedsUser {
-					// The question was recorded just before its card was shown.
-					if err := a.Store.SetGoalCard(ctx, sessionID, card.ID); err != nil {
-						return err
-					}
-				}
-			}
-			emit(Event{Type: "tool_end", SessionID: sessionID, ToolCallID: tc.ID, Name: tc.Name})
+		cardReply, err := a.runToolCalls(ctx, sess, opts.headless, hist.msgs, turn.ToolCalls, goal, emit)
+		if err != nil {
+			return err
 		}
 		// A card is the whole reply: a question waits for its answer, and a
 		// summary needs no text after it. A goal still has its state to record.
-		if (asked || cards == len(turn.ToolCalls)) && !a.hasGoal(ctx, sessionID) && a.finishRun(sessionID, run) {
+		if cardReply && !a.hasGoal(ctx, sessionID) && a.finishRun(sessionID, run) {
 			emit(Event{Type: "turn_done", SessionID: sessionID})
 			return nil
 		}
 	}
-	emit(Event{Type: "error", SessionID: sessionID, Text: fmt.Sprintf("stopped after %d steps", maxSteps)})
+	emit(Event{Type: "error", SessionID: sessionID, Text: fmt.Sprintf("stopped after %d steps", budget.limit)})
 	emit(Event{Type: "turn_done", SessionID: sessionID})
 	return nil
 }
