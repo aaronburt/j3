@@ -1,7 +1,8 @@
 import { describeSchedule } from "./goalSchedule";
 import { parseArguments } from "./messages";
 
-// What the one-line approval card says before it is opened.
+// What the one-line approval card says, and whether it must open by itself
+// because that line does not show everything being approved.
 export type ApprovalSummary = { title: string; detail: string; open: boolean };
 
 const titles: Record<string, string> = {
@@ -24,10 +25,6 @@ const titles: Record<string, string> = {
   schedule_create: "Schedule a job",
   schedule_delete: "Delete a job",
 };
-
-// For these the arguments are the action, so the card opens by itself unless
-// its line already shows all of them.
-const literal = new Set(["shell_exec", "ssh_exec", "apt_install", "web_fetch", "web_screenshot", "browser_open", "browser_click", "browser_fill", "http_request"]);
 
 const lineLimit = 160;
 
@@ -55,14 +52,15 @@ export function approvalSummary(tool: string, preview: string, zone?: string): A
     const [name = "", when = ""] = preview.split("\n");
     const once = when.endsWith(" (once)");
     const words = once ? `once, ${when.slice(0, -" (once)".length)}` : scheduleWords(when, zone);
-    return { title, detail: [name, words].filter(Boolean).join(", "), open: false };
+    // The line leaves out the prompt the job will run.
+    return { title, detail: [name, words].filter(Boolean).join(", "), open: true };
   }
   const text = argumentText(preview).trim();
-  const [first = ""] = text.split("\n");
-  const whole = text === first && first.length <= lineLimit;
+  const whole = !text.includes("\n") && text.length <= lineLimit;
+  // A line that cannot hold everything names what is acted on, since the open card shows the rest.
+  const [first = ""] = (whole ? text : approvalDetail(preview).main.trim()).split("\n");
   const detail = first.length > lineLimit ? `${first.slice(0, lineLimit)}…` : first;
-  // A tool this list does not know cannot be summed up, so it opens too.
-  return { title, detail, open: !whole && (literal.has(tool) || !(tool in titles)) };
+  return { title, detail, open: !whole };
 }
 
 /**
