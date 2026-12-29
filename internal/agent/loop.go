@@ -410,7 +410,7 @@ func (a *Agent) load(ctx context.Context, sess store.Session) (loaded, error) {
 			return loaded{}, err
 		}
 	}
-	return l, nil
+	return answerToolCalls(l), nil
 }
 
 // restoreRequest puts the latest compacted user message back at the start of
