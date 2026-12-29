@@ -148,6 +148,13 @@ case "$(execd /apt/install '{"packages":["--allow-unauthenticated"]}')" in
 	*) fail "install takes package names only" "option was not refused" ;;
 esac
 
+echo "== restart after a reboot"
+for c in jammy-core jammy-workspace jammy-search jammy-browser jammy-ssh jammy-updater; do
+	# jammy-ssh and jammy-updater only exist with their profiles.
+	policy=$(docker inspect "$c" --format '{{.HostConfig.RestartPolicy.Name}}' 2>/dev/null) || continue
+	expect "$c restarts unless stopped" unless-stopped "$policy"
+done
+
 echo "== container hardening"
 expect "core root filesystem is read-only, caps dropped" "true [ALL]" "$(docker inspect jammy-core --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}')"
 expect "workspace is only on jammy_internal" "jammy_internal" "$(docker inspect jammy-workspace --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | sed 's/^[^_]*_//; s/ $//')"

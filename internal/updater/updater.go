@@ -256,7 +256,8 @@ type container struct {
 		Env    []string
 		Labels map[string]string
 	}
-	State struct{ Status string }
+	State        struct{ Status string }
+	RestartCount int
 }
 
 type image struct {
@@ -452,9 +453,11 @@ func (u *Updater) health(ctx context.Context, j *job) int {
 	return res.Code
 }
 
+// exited reports that a container has stopped since it was created, including
+// one that Docker's restart policy has since started again.
 func (u *Updater) exited(ctx context.Context, name string) bool {
 	c, err := u.container(ctx, name)
-	return err == nil && c.State.Status == "exited"
+	return err == nil && (c.State.Status == "exited" || c.State.Status == "restarting" || c.RestartCount > 0)
 }
 
 // waitHealthy wants two good answers in a row, so that a core which starts and
@@ -473,7 +476,7 @@ func (u *Updater) waitHealthy(ctx context.Context, j *job) error {
 		if good == 2 {
 			return nil
 		}
-		// Nothing restarts a container that has exited, so do not wait for it.
+		// A new release that exits has failed, so do not wait for it.
 		if code == ipc.HealthDown && u.exited(ctx, coreService) {
 			return errors.New("Jammy did not start")
 		}

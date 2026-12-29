@@ -26,18 +26,19 @@ type fakeImage struct{ version, stack string }
 // fakeDocker stands in for the docker CLI: images, the tags pointing at them,
 // and which image each of the two containers runs.
 type fakeDocker struct {
-	t         *testing.T
-	images    map[string]fakeImage
-	tags      map[string]string // name -> image ID
-	running   map[string]string // service -> image ID
-	stopped   map[string]bool
-	published map[string]string // what `pull` points tags at
-	env       map[string]string // what the compose file sets
-	health    map[string]int    // healthcheck code by core image ID
-	fail      string            // a command containing this fails
-	exitedID  string            // this core image exits as soon as it starts
-	calls     []string
-	onUp      func(coreID string)
+	t           *testing.T
+	images      map[string]fakeImage
+	tags        map[string]string // name -> image ID
+	running     map[string]string // service -> image ID
+	stopped     map[string]bool
+	published   map[string]string // what `pull` points tags at
+	env         map[string]string // what the compose file sets
+	health      map[string]int    // healthcheck code by core image ID
+	fail        string            // a command containing this fails
+	exitedID    string            // this core image exits as soon as it starts
+	exitedState string            // how Docker shows it afterwards, "exited" if empty
+	calls       []string
+	onUp        func(coreID string)
 }
 
 func newFake(t *testing.T) *fakeDocker {
@@ -73,11 +74,18 @@ func (f *fakeDocker) run(_ context.Context, args ...string) (Result, error) {
 		if service == workspaceService {
 			ref = wsRef
 		}
-		status := "running"
+		status, restarts := "running", 0
 		if service == coreService && f.running[service] == f.exitedID {
-			status = "exited"
+			switch f.exitedState {
+			case "restarted": // the restart policy has started it again
+				restarts = 1
+			case "":
+				status = "exited"
+			default:
+				status = f.exitedState
+			}
 		}
-		return out([]any{map[string]any{"Image": f.running[service], "State": map[string]any{"Status": status}, "Config": map[string]any{
+		return out([]any{map[string]any{"Image": f.running[service], "State": map[string]any{"Status": status}, "RestartCount": restarts, "Config": map[string]any{
 			"Image":  ref,
 			"Env":    []string{"JAMMY_MASTER_KEY=k$ey", "PATH=/bin"},
 			"Labels": map[string]string{"com.docker.compose.project": "jammy"},
@@ -266,18 +274,23 @@ func TestTagOf(t *testing.T) {
 	}
 }
 
-// A core that has exited is not waited for.
+// A core that has exited is not waited for, whether or not Docker's restart
+// policy has started it again.
 func TestRollbackOfExitedCore(t *testing.T) {
-	f := newFake(t)
-	f.health["core-new"], f.exitedID = ipc.HealthDown, "core-new"
-	u := newUpdater(t, f)
-	u.HealthTimeout = time.Minute
-	begun := time.Now()
-	if s := update(t, u); s.Result != ipc.UpdateRolledBack {
-		t.Fatalf("status %+v", s)
-	}
-	if time.Since(begun) > 10*time.Second {
-		t.Fatal("waited for a container that had exited")
+	for _, state := range []string{"exited", "restarting", "restarted"} {
+		t.Run(state, func(t *testing.T) {
+			f := newFake(t)
+			f.health["core-new"], f.exitedID, f.exitedState = ipc.HealthDown, "core-new", state
+			u := newUpdater(t, f)
+			u.HealthTimeout = time.Minute
+			begun := time.Now()
+			if s := update(t, u); s.Result != ipc.UpdateRolledBack {
+				t.Fatalf("status %+v", s)
+			}
+			if time.Since(begun) > 10*time.Second {
+				t.Fatal("waited for a container that had exited")
+			}
+		})
 	}
 }
 

@@ -1,6 +1,9 @@
 services:
   jammy-core:
     container_name: jammy-core
+    # Come back after a crash or a server reboot, but stay down once stopped by
+    # hand, or by the updater while it copies the data.
+    restart: unless-stopped
     # Change this with the networks above, so Compose recreates the container:
     # one it only reconnects loses its fixed address.
     labels:
@@ -59,6 +62,7 @@ services:
 
   jammy-workspace:
     container_name: jammy-workspace
+    restart: unless-stopped
     labels:
       io.jammy.network: "2"
     image: ghcr.io/aaronburt/jammy-workspace:${JAMMY_VERSION:-latest}
@@ -88,6 +92,7 @@ services:
 
   jammy-search:
     container_name: jammy-search
+    restart: unless-stopped
     image: searxng/searxng:2026.12.16-8394d4f5b
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -106,6 +111,7 @@ services:
 
   jammy-browser:
     container_name: jammy-browser
+    restart: unless-stopped
     labels:
       io.jammy.network: "2"
     image: chromedp/headless-shell:160.0.8195.45
@@ -137,6 +143,7 @@ services:
   jammy-ssh:
     profiles: [ssh]
     container_name: jammy-ssh
+    restart: unless-stopped
     labels:
       io.jammy.network: "2"
     image: ghcr.io/aaronburt/gossh-mcp:${JAMMY_SSH_VERSION:-1.4}
