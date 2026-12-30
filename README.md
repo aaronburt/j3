@@ -38,6 +38,10 @@ You need Docker Engine 28 or newer with Docker Compose.
    Add at least one provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
    `GEMINI_API_KEY` or `OPENCODE_API_KEY`), or add providers later in Settings.
    Delete the empty placeholder lines for any variable you appended.
+
+   For Claude, use an API key from <https://platform.claude.com> with the
+   provider name `anthropic`. Its models, reasoning levels and prices then
+   appear on their own.
 2. Start the stack:
    ```sh
    docker compose up -d

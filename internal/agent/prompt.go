@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aaronburt/j3/internal/ipc"
+	"github.com/aaronburt/j3/internal/llm"
 	"github.com/aaronburt/j3/internal/store"
 )
 
@@ -109,7 +110,8 @@ func (a *Agent) system(ctx context.Context, sess store.Session, picked ...skillP
 		clock += fmt.Sprintf("\nUser's time zone: %s. Their local time: %s. Times the user mentions are in this zone unless they say otherwise; give times to them in it.", zone, inZone(now, zone).Format("Monday 2006-01-02 15:04 MST"))
 	}
 
-	parts = append(parts, fmt.Sprintf(
+	// Last, because it differs on every call: see llm.StatusHeading.
+	parts = append(parts, llm.StatusHeading+"\n"+fmt.Sprintf(
 		"Current model: %s\nReasoning effort: %s\n%s\nWorking directory: %s\nMessages in the conversation start with a [UTC timestamp] that the system added when each one was sent. Use them to reason about elapsed time. Never write such a timestamp at the start of your own replies.",
 		modelLabel(sess.Provider, sess.Model),
 		reasoningLabel(a.turnReasoning(ctx, sess)),

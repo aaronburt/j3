@@ -320,6 +320,9 @@ func mergeProviderModels(provider string, dst map[string]ProviderModel, resp *sc
 		if meta, ok := rawMeta[strings.ToLower(id)]; ok {
 			applyRawModelMetadata(&pm, meta)
 		}
+		if provider == anthropicProvider {
+			applyClaudeMetadata(&pm, entry.ProviderExtra)
+		}
 		dst[id] = pm
 	}
 }

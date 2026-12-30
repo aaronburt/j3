@@ -83,6 +83,7 @@ func New(ctx context.Context, cfg *config.Holder) (*Client, error) {
 		ctx = context.Background()
 	}
 	lifeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	schemas.SetCapabilityResolver(claudeCapabilities)
 	servers := cloneServers(cfg.Load().MCPServers)
 	b, err := initBifrost(lifeCtx, cfg, servers)
 	if err != nil {
@@ -256,6 +257,12 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 	if _, ok := c.cfg.Load().Providers[provider]; !ok {
 		return Turn{}, fmt.Errorf("provider %q is not configured", provider)
 	}
+	if provider == anthropicProvider {
+		reasoning = claudeReasoning(model, reasoning, len(tools) > 0)
+		if len(tools) > 0 {
+			msgs = claudePrompt(msgs)
+		}
+	}
 	req := &schemas.BifrostChatRequest{
 		Provider:  schemas.ModelProvider(provider),
 		Model:     model,
@@ -285,10 +292,11 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 	}
 
 	var turn Turn
-	var reportedCost float64
+	var usage *schemas.BifrostLLMUsage
 	servedProvider, servedModel := provider, model
 	var text strings.Builder
 	calls := map[uint16]*ToolCall{}
+	var refused error
 	for chunk := range stream {
 		if chunk.BifrostError != nil {
 			err := bifrostError(chunk.BifrostError)
@@ -312,11 +320,12 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 		if resp.Usage != nil {
 			turn.TokensIn = resp.Usage.PromptTokens
 			turn.TokensOut = resp.Usage.CompletionTokens
-			if resp.Usage.Cost != nil && resp.Usage.Cost.TotalCost > 0 {
-				reportedCost = resp.Usage.Cost.TotalCost
-			}
+			usage = resp.Usage
 		}
 		for _, choice := range resp.Choices {
+			if choice.FinishReason != nil && *choice.FinishReason == "refusal" {
+				refused = refusalError(choice.StopDetails)
+			}
 			delta := choice.ChatStreamResponseChoice
 			if delta == nil || delta.Delta == nil {
 				continue
@@ -344,6 +353,9 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 	if err := ctx.Err(); err != nil {
 		return Turn{}, err
 	}
+	if refused != nil {
+		return Turn{}, refused
+	}
 
 	turn.Text = text.String()
 	idx := make([]int, 0, len(calls))
@@ -358,11 +370,7 @@ func (c *Client) streamTurn(ctx context.Context, provider, model, reasoning stri
 		}
 		turn.ToolCalls = append(turn.ToolCalls, *tc)
 	}
-	if reportedCost > 0 {
-		turn.CostUSD = reportedCost
-	} else {
-		turn.CostUSD = c.resolveCost(servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
-	}
+	turn.CostUSD = c.usageCost(servedProvider, servedModel, usage)
 	return turn, nil
 }
 
