@@ -186,6 +186,7 @@ CREATE TABLE settings (
 *(Symbol names below are provisional; use `docs/bifrost-notes.md` from Phase 0.)*
 - `account.go`: implement `schemas.Account` from the atomic `RuntimeConfig` (seeded from `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENCODE_API_KEY`, plus custom OpenAI-compatible providers); decrypted keys, timeouts, retries, base URLs.
 - `client.go`: `bifrost.Init` once, `Shutdown()` on exit; `StreamTurn(ctx, req, onDelta)` with configured fallbacks; `ExecuteMCPTool(ctx, call)` for user-configured MCP servers.
+- `anthropic.go`: what Claude needs beyond Bifrost. Output limit and "reasoning off" for models Bifrost does not know by name; reasoning levels, image input and list prices for the model list; prompt caching. The system prompt ends with `llm.StatusHeading` (clock, model), the part that differs on every call, and for Claude that part is sent after the history so that the tools, the rest of the prompt and the history stay cached. Thinking is not stored or sent back, so models older than Claude 4.6 get no reasoning level in turns with tools. A safety refusal is an error, and its tool calls never run.
 - `hooks.go`: record exact token counts and USD cost per step.
 
 ### 6. Agent, memory, skills, crons (`internal/agent/`, `internal/cron/`, `internal/execclient/`)

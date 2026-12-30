@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,6 +259,8 @@ func (c *Client) MCPTools(ctx context.Context) []schemas.ChatTool {
 		tool.Function = &fn
 		out = append(out, tool)
 	}
+	// A changed order would undo prompt caching.
+	slices.SortStableFunc(out, func(a, b schemas.ChatTool) int { return strings.Compare(a.Function.Name, b.Function.Name) })
 	return out
 }
 

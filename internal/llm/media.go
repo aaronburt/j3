@@ -113,19 +113,11 @@ func (c *Client) chatTurnFromResponse(provider, model string, resp *schemas.Bifr
 	} else if m := resp.ExtraFields.RoutingInfo.Model; m != "" {
 		servedModel = m
 	}
-	var reportedCost float64
 	if resp.Usage != nil {
 		turn.TokensIn = resp.Usage.PromptTokens
 		turn.TokensOut = resp.Usage.CompletionTokens
-		if resp.Usage.Cost != nil && resp.Usage.Cost.TotalCost > 0 {
-			reportedCost = resp.Usage.Cost.TotalCost
-		}
 	}
-	if reportedCost > 0 {
-		turn.CostUSD = reportedCost
-	} else {
-		turn.CostUSD = c.resolveCost(servedProvider, servedModel, turn.TokensIn, turn.TokensOut)
-	}
+	turn.CostUSD = c.usageCost(servedProvider, servedModel, resp.Usage)
 	return turn
 }
 
