@@ -261,6 +261,17 @@ Sites that turned Jammy away as a bot, which it no longer visits.
 `GET /api/botblocks` returns `[{"host","added_at"}]`, oldest first.
 `DELETE /api/botblocks/{host}` takes a site off the list.
 
+## Memory topics
+
+What Jammy remembers about one subject each, beside the always-read `/api/memory`.
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/memory/topics` | `[{name, description, size, cap}]`, by name. `size` and `cap` are bytes of text. |
+| `GET /api/memory/topics/{name}` | The same with `content`. |
+| `PUT /api/memory/topics/{name}` `{description, content}` | Creates or replaces a topic. `400` for a bad name, a missing description, text over `cap`, or a 61st topic. |
+| `DELETE /api/memory/topics/{name}` | Deletes it. |
+
 ## Settings and administration
 
 `/api/settings`, `/api/providers/{name}`, `/api/soul`, `/api/heartbeat`, `/api/memory`,

@@ -84,6 +84,7 @@ type introListed struct {
 
 type introContext struct {
 	Memory      string        `json:"memory"`
+	Topics      []string      `json:"memory_topics,omitempty"`
 	RecentChats []introListed `json:"recent_chats,omitempty"`
 	Apps        []introListed `json:"apps,omitempty"`
 	Goals       []string      `json:"goals,omitempty"`
@@ -212,6 +213,10 @@ func (s *Server) introContext(ctx context.Context, avoid []introSuggestion) intr
 	if s.Brain != nil {
 		if m, err := s.Brain.Memory(); err == nil {
 			in.Memory = introClip(strings.TrimSpace(m), introMaxMemoryRunes)
+		}
+		topics, _ := s.Brain.Topics()
+		for _, t := range topics {
+			in.Topics = append(in.Topics, t.Name+": "+t.Description)
 		}
 	}
 	// Without one of these lists the cards are only less varied.

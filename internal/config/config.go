@@ -215,6 +215,7 @@ var DefaultApprovals = map[string]string{
 	"app_save":        "auto",
 	"memory_append":   "ask",
 	"memory_replace":  "ask",
+	"memory_move":     "ask",
 	"skill_save":      "ask",
 	"goal_list":       "auto",
 	"goal_create":     "ask",

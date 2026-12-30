@@ -19,6 +19,7 @@ const titles: Record<string, string> = {
   file_patch: "Edit a file",
   memory_append: "Remember this",
   memory_replace: "Change a memory",
+  memory_move: "Move a memory to a topic",
   skill_save: "Save a skill",
   goal_create: "Create a goal",
   goal_update: "Change a goal",

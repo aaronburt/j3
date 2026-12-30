@@ -49,6 +49,7 @@ const fixedTools: { name: string; fallback: Policy }[] = [
   { name: "file_patch", fallback: "auto" },
   { name: "memory_append", fallback: "ask" },
   { name: "memory_replace", fallback: "ask" },
+  { name: "memory_move", fallback: "ask" },
   { name: "skill_save", fallback: "ask" },
   { name: "web_fetch", fallback: "ask" },
   { name: "web_screenshot", fallback: "ask" },

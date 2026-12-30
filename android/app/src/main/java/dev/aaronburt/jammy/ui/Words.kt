@@ -35,6 +35,7 @@ private val tools = mapOf(
     "memory_read" to ToolWords("Read memory", "Reading memory", "Read memory"),
     "memory_append" to ToolWords("Added to memory", "Adding to memory", "Add to memory"),
     "memory_replace" to ToolWords("Changed memory", "Changing memory", "Change memory"),
+    "memory_move" to ToolWords("Moved a memory to a topic", "Moving a memory to a topic", "Move a memory to a topic"),
     "skill_load" to ToolWords("Loaded a skill", "Loading a skill", "Load a skill"),
     "skill_save" to ToolWords("Saved a skill", "Saving a skill", "Save a skill"),
     "session_search" to ToolWords("Searched past chats", "Searching past chats", "Search past chats"),

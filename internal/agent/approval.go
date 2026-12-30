@@ -124,20 +124,15 @@ func approvalPreview(tc llm.ToolCall) string {
 		if s, ok := goalPreview(tc.Arguments, "", ""); ok {
 			return s
 		}
-	case "memory_append":
-		var args struct {
-			Text string `json:"text"`
-		}
+	case "memory_append", "memory_move":
+		var args memoryAppendArgs
 		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
-			return args.Text
+			return memoryPreview(args.Topic, args.Description, args.Text)
 		}
 	case "memory_replace":
-		var args struct {
-			OldText string `json:"old_text"`
-			NewText string `json:"new_text"`
-		}
+		var args memoryReplaceArgs
 		if err := json.Unmarshal([]byte(tc.Arguments), &args); err == nil {
-			return "- " + args.OldText + "\n+ " + args.NewText
+			return memoryPreview(args.Topic, "", "- "+args.OldText+"\n+ "+args.NewText)
 		}
 	case "skill_save":
 		var args struct {

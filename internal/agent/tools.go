@@ -99,19 +99,30 @@ var toolTable = map[string]tool{
 		run: fileSearch,
 	},
 	"memory_read": {
-		def: def("memory_read", "Read MEMORY.md, your persistent notes across sessions.", nil),
+		def: def("memory_read", "Read one memory topic, or MEMORY.md when no topic is given. Your memory lasts across chats: MEMORY.md is always in your instructions, and topics are listed there by name and description only.", nil,
+			schemas.KV("topic", str("Topic name; leave out for MEMORY.md"))),
 		run: memoryRead,
 	},
 	"memory_append": {
-		def: def("memory_append", "Append text to MEMORY.md, your persistent notes across sessions.", []string{"text"},
-			schemas.KV("text", str("Text to append"))),
+		def: def("memory_append", "Add to your memory, which lasts across chats. Give a topic for details about one subject (a project, a trip, a hobby, a device): it is created if new, and read only when needed. Leave topic out only for the few short facts and preferences that matter in nearly every chat; those go in MEMORY.md, which is small. Use an existing topic when one fits.", []string{"text"},
+			schemas.KV("text", str("Text to add")),
+			schemas.KV("topic", str("Topic name: lowercase letters, digits and hyphens. Leave out for MEMORY.md")),
+			schemas.KV("description", str("One line saying what the topic holds, up to 200 characters. Required for a new topic; on an existing one it replaces the description"))),
 		run: memoryAppend,
 	},
 	"memory_replace": {
-		def: def("memory_replace", "Replace one exact, unique occurrence of old_text in MEMORY.md with new_text.", []string{"old_text", "new_text"},
+		def: def("memory_replace", "Replace one exact, unique occurrence of old_text in a memory topic, or in MEMORY.md when no topic is given, with new_text. Use it when a remembered fact changes, instead of adding a second version.", []string{"old_text", "new_text"},
 			schemas.KV("old_text", str("Exact text to replace; must match once")),
-			schemas.KV("new_text", str("Replacement text"))),
+			schemas.KV("new_text", str("Replacement text; empty removes it")),
+			schemas.KV("topic", str("Topic name; leave out for MEMORY.md"))),
 		run: memoryReplace,
+	},
+	"memory_move": {
+		def: def("memory_move", "Move one exact, unique piece of text out of MEMORY.md into a topic, to make room. Nothing is reworded or lost.", []string{"text", "topic"},
+			schemas.KV("text", str("Exact text in MEMORY.md; can span lines")),
+			schemas.KV("topic", str("Topic name: lowercase letters, digits and hyphens")),
+			schemas.KV("description", str("One line saying what the topic holds, up to 200 characters; required for a new topic"))),
+		run: memoryMove,
 	},
 	"skill_load": {
 		def: def("skill_load", "Load a skill's full instructions by name.", []string{"name"},
@@ -190,7 +201,7 @@ var toolTable = map[string]tool{
 
 var toolOrder = []string{
 	"shell_exec", "file_read", "file_write", "file_patch", "file_search",
-	"memory_read", "memory_append", "memory_replace", "skill_load", "skill_save",
+	"memory_read", "memory_append", "memory_replace", "memory_move", "skill_load", "skill_save",
 	"session_search", "web_search", "web_fetch", "web_screenshot",
 	"attach_file", "vision_analyze", "ocr_extract", "audio_transcribe", "audio_speak",
 	"mcp_list_resources", "mcp_read_resource",
