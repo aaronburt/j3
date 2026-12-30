@@ -25,6 +25,8 @@ func TestBrainToolsUnavailable(t *testing.T) {
 		{"memory_read", "{}"},
 		{"memory_append", `{"text":"x"}`},
 		{"memory_replace", `{"old_text":"a","new_text":"b"}`},
+		{"memory_read", `{"topic":"demo"}`},
+		{"memory_move", `{"text":"a","topic":"demo"}`},
 		{"skill_load", `{"name":"demo"}`},
 		{"skill_save", `{"name":"demo","description":"d","body":"b"}`},
 	}
@@ -65,13 +67,13 @@ func TestMemoryTools(t *testing.T) {
 	if err := a.Brain.SetMemory(strings.Repeat("x", MemoryCap)); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.RunTool(ctx, "memory_append", `{"text":"y"}`, "/workspace"); got != "appended; MEMORY.md is over 8 KB, consolidate it" {
+	if got := a.RunTool(ctx, "memory_append", `{"text":"y"}`, "/workspace"); got != "appended; MEMORY.md is over 8 KB, move details into topics with memory_move" {
 		t.Fatalf("append over cap: %q", got)
 	}
 	if err := a.Brain.SetMemory(strings.Repeat("a", MemoryCap-3) + "OLD"); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.RunTool(ctx, "memory_replace", `{"old_text":"OLD","new_text":"REPLACED!"}`, "/workspace"); got != "replaced; MEMORY.md is over 8 KB, consolidate it" {
+	if got := a.RunTool(ctx, "memory_replace", `{"old_text":"OLD","new_text":"REPLACED!"}`, "/workspace"); got != "replaced; MEMORY.md is over 8 KB, move details into topics with memory_move" {
 		t.Fatalf("replace over cap: %q", got)
 	}
 }
@@ -202,7 +204,7 @@ func TestToolDefsIncludeBrainTools(t *testing.T) {
 		}
 		names[d.Function.Name] = true
 	}
-	for _, name := range []string{"memory_read", "memory_append", "memory_replace", "skill_load", "skill_save", "session_search"} {
+	for _, name := range []string{"memory_read", "memory_append", "memory_replace", "memory_move", "skill_load", "skill_save", "session_search"} {
 		if !names[name] {
 			t.Errorf("missing tool def %s", name)
 		}

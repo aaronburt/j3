@@ -20,6 +20,7 @@ const toolLabels: Record<string, [string, IconName, string, string]> = {
   memory_read: ["Read memory", "brain", "Reading memory", "Read memory"],
   memory_append: ["Added to memory", "brain", "Adding to memory", "Add to memory"],
   memory_replace: ["Changed memory", "brain", "Changing memory", "Change memory"],
+  memory_move: ["Moved a memory to a topic", "brain", "Moving a memory to a topic", "Move a memory to a topic"],
   skill_load: ["Loaded a skill", "brain", "Loading a skill", "Load a skill"],
   skill_save: ["Saved a skill", "brain", "Saving a skill", "Save a skill"],
   session_search: ["Searched past chats", "history", "Searching past chats", "Search past chats"],

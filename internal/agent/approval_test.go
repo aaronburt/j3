@@ -94,7 +94,7 @@ func TestPolicy(t *testing.T) {
 			t.Errorf("%s: got %q want auto", name, got)
 		}
 	}
-	for _, name := range []string{"memory_append", "memory_replace", "skill_save", "web_fetch", "mcp_tool", "mcp__server__tool", ""} {
+	for _, name := range []string{"memory_append", "memory_replace", "memory_move", "skill_save", "web_fetch", "mcp_tool", "mcp__server__tool", ""} {
 		if got := rc.Policy(name); got != "ask" {
 			t.Errorf("%s: got %q want ask", name, got)
 		}
@@ -147,6 +147,9 @@ func TestApprovalPreview(t *testing.T) {
 	}{
 		{"memory_append", `{"text":"hello world"}`, "hello world"},
 		{"memory_replace", `{"old_text":"old","new_text":"new"}`, "- old\n+ new"},
+		{"memory_append", `{"text":"one\ntwo","topic":"trip","description":"Japan trip"}`, "Topic: trip\nAbout: Japan trip\n\none\ntwo"},
+		{"memory_replace", `{"old_text":"old","new_text":"new","topic":"trip"}`, "Topic: trip\n\n- old\n+ new"},
+		{"memory_move", `{"text":"one","topic":"trip"}`, "Topic: trip\n\none"},
 		{"skill_save", `{"name":"deploy","description":"Ship it","body":"line one\nline two"}`, "deploy\nShip it\n\nline one\nline two"},
 		{"shell_exec", `{"command":"ls"}`, `{"command":"ls"}`},
 		{"web_fetch", `{"url":"https://example.com/a?b=c"}`, `https://example.com/a?b=c`},

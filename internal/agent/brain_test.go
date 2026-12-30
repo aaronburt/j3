@@ -412,7 +412,7 @@ func TestSystemPromptNilBrainAndOverCap(t *testing.T) {
 	}
 	a.Brain = b
 	got = a.system(context.Background(), store.Session{WorkingDir: "/workspace"})
-	if !strings.Contains(got, "MEMORY.md is over its 8 KB limit; consolidate it with memory_replace soon.") {
+	if !strings.Contains(got, "MEMORY.md is over its 8 KB limit; move details into topics with memory_move soon.") {
 		t.Fatalf("missing over cap notice: %s", got)
 	}
 }

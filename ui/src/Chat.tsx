@@ -89,7 +89,7 @@ const noTotals: Totals = { tokensIn: 0, tokensOut: 0, cost: 0 };
 const noModels: ProviderModelJSON[] = [];
 
 function approvalNote(tool: string): string {
-  if (tool.startsWith("memory_")) return "writes to MEMORY.md · injected into every future prompt";
+  if (tool.startsWith("memory_")) return "writes to memory · can be read in every future chat";
   if (tool === "skill_save") return "saves a skill · its index is injected into every prompt";
   if (tool === "web_fetch") return "fetches a URL the search did not return";
   if (tool === "web_screenshot") return "screenshots a URL the search did not return";

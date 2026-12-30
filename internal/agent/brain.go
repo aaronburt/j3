@@ -173,6 +173,23 @@ func (b *Brain) SetMemory(s string) error {
 	return writeAtomic(b.memoryPath(), []byte(s))
 }
 
+func joinLines(cur, text string) string {
+	if cur != "" && !strings.HasSuffix(cur, "\n") {
+		cur += "\n"
+	}
+	return cur + text
+}
+
+func replaceOnce(cur, old, new string) (string, error) {
+	if old == "" {
+		return "", errors.New("old text must not be empty")
+	}
+	if n := strings.Count(cur, old); n != 1 {
+		return "", fmt.Errorf("old text matched %d times", n)
+	}
+	return strings.Replace(cur, old, new, 1), nil
+}
+
 func (b *Brain) AppendMemory(text string) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -180,10 +197,7 @@ func (b *Brain) AppendMemory(text string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if cur != "" && !strings.HasSuffix(cur, "\n") {
-		cur += "\n"
-	}
-	next := cur + text
+	next := joinLines(cur, text)
 	if err := writeAtomic(b.memoryPath(), []byte(next)); err != nil {
 		return false, err
 	}
@@ -191,19 +205,16 @@ func (b *Brain) AppendMemory(text string) (bool, error) {
 }
 
 func (b *Brain) ReplaceMemory(old, new string) (bool, error) {
-	if old == "" {
-		return false, errors.New("old text must not be empty")
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, err := b.memoryLocked()
 	if err != nil {
 		return false, err
 	}
-	if n := strings.Count(cur, old); n != 1 {
-		return false, fmt.Errorf("old text matched %d times", n)
+	next, err := replaceOnce(cur, old, new)
+	if err != nil {
+		return false, err
 	}
-	next := strings.Replace(cur, old, new, 1)
 	if err := writeAtomic(b.memoryPath(), []byte(next)); err != nil {
 		return false, err
 	}
@@ -264,31 +275,42 @@ func parseSkill(fileName, content string) (Skill, string, bool) {
 	return Skill{Name: name, Description: desc}, strings.TrimPrefix(after, "\n"), true
 }
 
-func (b *Brain) Skills() ([]Skill, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	entries, err := os.ReadDir(b.skillsDir())
+// docText is a file with name and description frontmatter, as parseSkill reads.
+func docText(name, description, body string) string {
+	return "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body
+}
+
+// readDocs calls each with the readable files of a folder, by file name.
+func readDocs(dir string, each func(s Skill, body string)) error {
+	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []Skill
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(b.skillsDir(), e.Name()))
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
-		if s, _, ok := parseSkill(e.Name(), string(data)); ok {
-			out = append(out, s)
+		if s, body, ok := parseSkill(e.Name(), string(data)); ok {
+			each(s, body)
 		}
 	}
+	return nil
+}
+
+func (b *Brain) Skills() ([]Skill, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []Skill
+	err := readDocs(b.skillsDir(), func(s Skill, _ string) { out = append(out, s) })
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return out, err
 }
 
 func (b *Brain) LoadSkill(name string) (string, error) {
@@ -330,8 +352,7 @@ func (b *Brain) SaveSkill(name, description, body string) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	content := "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body
-	return writeAtomic(b.skillPath(name), []byte(content))
+	return writeAtomic(b.skillPath(name), []byte(docText(name, description, body)))
 }
 
 func (b *Brain) DeleteSkill(name string) error {

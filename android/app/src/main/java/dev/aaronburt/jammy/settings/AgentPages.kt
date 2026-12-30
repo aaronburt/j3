@@ -84,7 +84,7 @@ private fun Limit(model: SettingsModel, title: String, field: String, value: Int
 /** The tools the web UI lists, with the policy each has when none is saved. */
 private val fixedTools = listOf(
     "shell_exec" to "auto", "file_write" to "auto", "file_patch" to "auto", "memory_append" to "ask",
-    "memory_replace" to "ask", "skill_save" to "ask", "web_fetch" to "ask", "web_screenshot" to "ask",
+    "memory_replace" to "ask", "memory_move" to "ask", "skill_save" to "ask", "web_fetch" to "ask", "web_screenshot" to "ask",
     "browser_open" to "ask", "browser_click" to "ask", "browser_fill" to "ask",
     "attach_file" to "auto", "vision_analyze" to "auto", "ocr_extract" to "auto", "audio_transcribe" to "auto",
     "audio_speak" to "auto", "mcp_list_resources" to "auto", "mcp_read_resource" to "auto", "ssh_exec" to "smart",
