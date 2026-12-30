@@ -74,6 +74,8 @@ export type ChatItem =
       note: string;
       diff: string;
       reason?: string;
+      /** The call runs a script that can be allowed until it is edited. */
+      canAlways?: boolean;
       state: "pending" | "approved" | "denied" | "cancelled";
       toolCallId: string;
     };
@@ -747,6 +749,7 @@ export type ApprovalJSON = {
   tool: string;
   preview: string;
   reason?: string;
+  can_always?: boolean;
   created_at: string;
 };
 
@@ -754,8 +757,19 @@ export async function listApprovals(): Promise<ApprovalJSON[]> {
   return request<ApprovalJSON[]>("GET", "/api/approvals");
 }
 
-export async function replyApproval(id: string, approve: boolean): Promise<void> {
-  await request<void>("POST", `/api/approvals/${encodeURIComponent(id)}`, { approve });
+export async function replyApproval(id: string, approve: boolean, always?: boolean): Promise<void> {
+  await request<void>("POST", `/api/approvals/${encodeURIComponent(id)}`, { approve, always });
+}
+
+/** A script the owner chose to always allow. Editing it drops the match. */
+export type AllowedScriptJSON = { hash: string; label: string; added_at: string };
+
+export async function listAllowedScripts(): Promise<AllowedScriptJSON[]> {
+  return request<AllowedScriptJSON[]>("GET", "/api/allowed-scripts");
+}
+
+export async function deleteAllowedScript(hash: string): Promise<void> {
+  await request<void>("DELETE", `/api/allowed-scripts/${encodeURIComponent(hash)}`);
 }
 
 /** News for the bell, kept until it is dismissed. Approvals are listed apart. */

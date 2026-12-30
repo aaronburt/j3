@@ -24,6 +24,7 @@ import { TimeZoneCard } from "./TimeZoneCard";
 import { UpdatesCard } from "./UpdatesCard";
 import { Security } from "./Security";
 import { SSHCard } from "./SSHCard";
+import { AllowedScriptsCard } from "./AllowedScriptsCard";
 import { Card, IconButton, Pill, Row, Segmented, cx, inputClass } from "./ui";
 
 export type Flavour = "strawberry" | "blueberry" | "apricot" | "kiwi";
@@ -982,6 +983,8 @@ export function Settings({ flavour, setFlavour, dark, toggleDark, toolVisibility
           </Row>
         ))}
       </Card>
+
+      <AllowedScriptsCard />
 
       <Card className="min-w-0 flex-1 basis-full sm:basis-[360px]">
         <div className="px-4 py-3.5 font-bold">Tool usage</div>

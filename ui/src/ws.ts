@@ -4,6 +4,7 @@ type EventFields = {
   session_id?: string;
   text?: string;
   reason?: string;
+  can_always?: boolean;
   tool_call_id?: string;
   id?: string;
   data?: string;
@@ -46,7 +47,7 @@ export type ClientMessage =
   | { type: "card_answer"; session_id: string; answer: CardAnswer; change: boolean }
   | { type: "turn_cancel"; session_id?: string }
   | { type: "session_watch"; session_id: string }
-  | { type: "approval_reply"; tool_call_id: string; approve: boolean }
+  | { type: "approval_reply"; tool_call_id: string; approve: boolean; always?: boolean }
   | { type: "pty_attach"; id: string }
   | { type: "pty_input"; id: string; data: string }
   | { type: "pty_resize"; id: string; cols: number; rows: number }

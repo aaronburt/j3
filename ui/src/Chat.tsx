@@ -452,6 +452,7 @@ export function Chat({
             note: approvalNote(tool),
             diff: event.text ?? "",
             reason: event.reason,
+            canAlways: event.can_always,
             state: "pending" as const,
             toolCallId: event.tool_call_id ?? "",
           };
@@ -656,10 +657,10 @@ export function Chat({
   const stopMode = running && !draft.trim() && attachments.length === 0;
   const waiting = running && (items.length === 0 || items[items.length - 1].type === "user");
 
-  const decide = (item: ChatItem, state: "approved" | "denied") => {
+  const decide = (item: ChatItem, state: "approved" | "denied", always?: boolean) => {
     if (item.type !== "approval" || item.state !== "pending" || !socket || !connected) return;
     setItems(sessionId, (xs) => xs.map((x) => (x === item ? { ...x, state } : x)));
-    socket.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved" });
+    socket.send({ type: "approval_reply", tool_call_id: item.toolCallId, approve: state === "approved", always });
   };
 
   const pendingApprovals = items.filter((x): x is Extract<ChatItem, { type: "approval" }> => x.type === "approval" && x.state === "pending");
@@ -833,7 +834,7 @@ export function Chat({
       <div className="composer-shell">
         {pendingApproval && (
           <div className="approval-dock">
-            <ApprovalCard key={pendingApproval.toolCallId} settle item={pendingApproval} onDecide={(s) => decide(pendingApproval, s)} />
+            <ApprovalCard key={pendingApproval.toolCallId} settle item={pendingApproval} onDecide={(s, always) => decide(pendingApproval, s, always)} />
             {pendingApprovals.length > 1 && <div className="approval-count">1 of {pendingApprovals.length} waiting</div>}
           </div>
         )}

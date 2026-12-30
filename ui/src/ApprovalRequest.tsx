@@ -3,7 +3,7 @@ import { ApiError, type ApprovalJSON } from "./api";
 import { toolWords } from "./activity";
 import { approvalDetail, runsWhere } from "./approvalSummary";
 
-export type Decide = (approval: ApprovalJSON, approve: boolean) => Promise<void>;
+export type Decide = (approval: ApprovalJSON, approve: boolean, always?: boolean) => Promise<void>;
 
 /** What Jammy asks for, as a sentence: "Jammy wants to run a command". */
 export function approvalTitle(approval: ApprovalJSON): string {
@@ -26,10 +26,10 @@ export function ApprovalRequest({ approval, onDecide, onOpenChat, refresh }: Pro
   const { main, rest } = approvalDetail(approval.preview);
   const where = runsWhere(approval.tool);
 
-  const decide = (approve: boolean) => {
+  const decide = (approve: boolean, always?: boolean) => {
     setBusy(true);
     setError("");
-    onDecide(approval, approve)
+    onDecide(approval, approve, always)
       .catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not answer the request."))
       .finally(() => {
         setBusy(false);
@@ -43,6 +43,7 @@ export function ApprovalRequest({ approval, onDecide, onOpenChat, refresh }: Pro
       <pre>{main}</pre>
       {rest.length > 0 && <pre>{rest.join("\n")}</pre>}
       {where && <div className="approval-request-where">{where}</div>}
+      {approval.can_always && <div className="approval-request-where">Always allow lasts until this script is edited.</div>}
       {error && (
         <div role="alert" className="screen-error">
           {error}
@@ -55,6 +56,11 @@ export function ApprovalRequest({ approval, onDecide, onOpenChat, refresh }: Pro
         <button type="button" className="pbtn" disabled={busy} onClick={() => decide(false)}>
           Don't allow
         </button>
+        {approval.can_always && (
+          <button type="button" className="pbtn" disabled={busy} onClick={() => decide(true, true)}>
+            Always allow
+          </button>
+        )}
         <button type="button" className="pbtn primary" disabled={busy} onClick={() => decide(true)}>
           Allow once
         </button>

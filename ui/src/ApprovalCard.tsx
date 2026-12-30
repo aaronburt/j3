@@ -32,13 +32,13 @@ export function ApprovalCard({
   settle = false,
 }: {
   item: Extract<ChatItem, { type: "approval" }>;
-  onDecide: (s: "approved" | "denied") => void;
+  onDecide: (s: "approved" | "denied", always?: boolean) => void;
   settle?: boolean;
 }) {
   const risk = toolRisk(item.tool, item.diff);
   const summary = approvalSummary(item.tool, item.diff);
   const high = risk.cls === "risk-high";
-  const [open, setOpen] = useState(summary.open || high || !!item.reason);
+  const [open, setOpen] = useState(summary.open || high || !!item.reason || !!item.canAlways);
   const pending = item.state === "pending";
   const { main, rest } = approvalDetail(item.diff);
   // A file's text is shown as written, without its argument name.
@@ -49,9 +49,9 @@ export function ApprovalCard({
   useEffect(() => {
     shownAt.current = performance.now();
   }, []);
-  const answer = (s: "approved" | "denied") => {
+  const answer = (s: "approved" | "denied", always?: boolean) => {
     if (settle && performance.now() - shownAt.current < settleMs) return;
-    onDecide(s);
+    onDecide(s, always);
   };
   return (
     <div className="approval-card compact">
@@ -68,6 +68,11 @@ export function ApprovalCard({
             <button type="button" className="btn danger" onClick={() => answer("denied")}>
               Don't allow
             </button>
+            {item.canAlways && (
+              <button type="button" className="btn" onClick={() => answer("approved", true)}>
+                Always allow
+              </button>
+            )}
             <button type="button" className="btn primary" onClick={() => answer("approved")}>
               Allow once
             </button>
@@ -92,6 +97,7 @@ export function ApprovalCard({
           <pre>{main}</pre>
           {extra && <pre>{extra}</pre>}
           {(lines > scrollLines || full.length > scrollChars) && <p>{lines > 1 ? `${lines} lines` : "Long text"} · scroll to read all</p>}
+          {pending && item.canAlways && <p>Always allow lasts until this script is edited.</p>}
           {item.state === "denied" && <p>The agent was told "Denied by user".</p>}
           {item.state === "cancelled" && <p>This approval is no longer active.</p>}
         </div>
