@@ -51,6 +51,7 @@ private val tools = mapOf(
     "app_list" to ToolWords("Listed pinned apps", "Listing pinned apps", "List pinned apps"),
     "app_read" to ToolWords("Read a pinned app", "Reading a pinned app", "Read a pinned app"),
     "app_save" to ToolWords("Updated a pinned app", "Updating a pinned app", "Update a pinned app"),
+    "app_update" to ToolWords("Refreshed a pinned app", "Refreshing a pinned app", "Run an app's refresh script"),
     "attach_file" to ToolWords("Attached a file", "Attaching a file", "Attach a file"),
     "vision_analyze" to ToolWords("Looked at an image", "Looking at an image", "Look at an image"),
     "ocr_extract" to ToolWords("Read text from a file", "Reading text from a file", "Read text from a file"),

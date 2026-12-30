@@ -72,6 +72,7 @@ type clientMessage struct {
 	Attachments []agent.Attachment `json:"attachments,omitempty"`
 	ToolCallID  string             `json:"tool_call_id"`
 	Approve     bool               `json:"approve"`
+	Always      bool               `json:"always,omitempty"`
 	ID          string             `json:"id"`
 	Data        string             `json:"data"`
 	Cols        int                `json:"cols"`
@@ -136,6 +137,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/egress/audit", s.egressAudit)
 	mux.HandleFunc("GET /api/botblocks", s.listBotBlocks)
 	mux.HandleFunc("DELETE /api/botblocks/{host}", s.deleteBotBlock)
+	mux.HandleFunc("GET /api/allowed-scripts", s.listAllowedScripts)
+	mux.HandleFunc("DELETE /api/allowed-scripts/{hash}", s.deleteAllowedScript)
 	mux.HandleFunc("GET /api/activity", s.activity)
 	mux.HandleFunc("GET /api/soul", s.getSoul)
 	mux.HandleFunc("PUT /api/soul", s.putSoul)
@@ -472,7 +475,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			}
 		case "approval_reply":
 			if s.Agent != nil && s.Agent.Approvals != nil {
-				s.Agent.Approvals.Reply(msg.ToolCallID, msg.Approve)
+				replyTo(s.Agent.Approvals, msg.ToolCallID, msg.Approve, msg.Always)
 			}
 		case "pty_attach":
 			pty.attach(msg.ID)

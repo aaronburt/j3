@@ -10,15 +10,19 @@ import (
 	"github.com/aaronburt/j3/internal/llm"
 )
 
+// decision is the user's answer. always also allows the same script next time,
+// and is ignored for a call that runs no script.
+type decision struct{ approve, always bool }
+
 type Approvals struct {
 	mu      sync.Mutex
-	pending map[string]chan bool
+	pending map[string]chan decision
 	replied map[string]bool
 }
 
 func NewApprovals() *Approvals {
 	return &Approvals{
-		pending: map[string]chan bool{},
+		pending: map[string]chan decision{},
 		replied: map[string]bool{},
 	}
 }
@@ -27,7 +31,7 @@ func (a *Approvals) Register(_ string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.pending == nil {
-		a.pending = map[string]chan bool{}
+		a.pending = map[string]chan decision{}
 	}
 	if a.replied == nil {
 		a.replied = map[string]bool{}
@@ -37,17 +41,22 @@ func (a *Approvals) Register(_ string) string {
 		if _, exists := a.pending[id]; exists {
 			continue
 		}
-		a.pending[id] = make(chan bool, 1)
+		a.pending[id] = make(chan decision, 1)
 		return id
 	}
 }
 
 func (a *Approvals) Wait(ctx context.Context, id string) (bool, error) {
+	d, err := a.wait(ctx, id)
+	return d.approve, err
+}
+
+func (a *Approvals) wait(ctx context.Context, id string) (decision, error) {
 	a.mu.Lock()
 	ch, ok := a.pending[id]
 	a.mu.Unlock()
 	if !ok {
-		return false, ctx.Err()
+		return decision{}, ctx.Err()
 	}
 	cleanup := func() {
 		a.mu.Lock()
@@ -59,17 +68,26 @@ func (a *Approvals) Wait(ctx context.Context, id string) (bool, error) {
 	}
 	defer cleanup()
 	select {
-	case approve := <-ch:
+	case d := <-ch:
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return decision{}, err
 		}
-		return approve, nil
+		return d, nil
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return decision{}, ctx.Err()
 	}
 }
 
 func (a *Approvals) Reply(id string, approve bool) bool {
+	return a.reply(id, decision{approve: approve})
+}
+
+// ReplyAlways approves the call and keeps allowing its script while unedited.
+func (a *Approvals) ReplyAlways(id string) bool {
+	return a.reply(id, decision{approve: true, always: true})
+}
+
+func (a *Approvals) reply(id string, d decision) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ch, ok := a.pending[id]
@@ -80,7 +98,7 @@ func (a *Approvals) Reply(id string, approve bool) bool {
 		a.replied = map[string]bool{}
 	}
 	select {
-	case ch <- approve:
+	case ch <- d:
 		a.replied[id] = true
 		return true
 	default:

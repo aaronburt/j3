@@ -395,6 +395,14 @@ func main() {
 	}
 	scheduler := cron.New(db, srv, runtimeCfg, srv.Hub.Publish)
 	scheduler.Deliver = srv.DeliverScheduled
+	// An app with a refresh script that may run unattended needs no model.
+	scheduler.Script = func(ctx context.Context, job store.CronJob) bool {
+		if !ag.RefreshByScript(ctx, job.ID) {
+			return false
+		}
+		srv.Hub.Publish(agent.Event{Type: "apps_changed"})
+		return true
+	}
 	srv.Cron = scheduler
 	ag.Scheduler = scheduler
 	goals := cron.NewGoals(db, srv, runtimeCfg, srv.Hub.Publish)

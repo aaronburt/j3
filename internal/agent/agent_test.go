@@ -58,11 +58,18 @@ type fakeWorkspace struct {
 	files map[string]string
 	raw   map[string][]byte
 	ran   []string
+	out   string // replaces a command's output when set
+	argv  []string
 }
 
 func (f *fakeWorkspace) ExecStream(_ context.Context, req ipc.ExecRequest, on func(ipc.ExecChunk)) (ipc.ExecChunk, error) {
 	f.ran = append(f.ran, req.Command)
-	on(ipc.ExecChunk{Stream: ipc.StreamStdout, Data: "ran: " + req.Command})
+	f.argv = req.Argv
+	out := "ran: " + req.Command
+	if f.out != "" {
+		out = f.out
+	}
+	on(ipc.ExecChunk{Stream: ipc.StreamStdout, Data: out})
 	code := 0
 	return ipc.ExecChunk{Stream: ipc.StreamExit, ExitCode: &code, LogPath: "/tmp/jammy-outputs/x.log"}, nil
 }

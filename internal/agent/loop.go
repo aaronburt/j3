@@ -139,10 +139,13 @@ func modelLabel(provider, model string) string {
 }
 
 type Event struct {
-	Type       string  `json:"type"`
-	SessionID  string  `json:"session_id,omitempty"`
-	Text       string  `json:"text,omitempty"`
-	Reason     string  `json:"reason,omitempty"`
+	Type      string `json:"type"`
+	SessionID string `json:"session_id,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	// CanAlways is set on an approval_required event whose script the user
+	// can choose to always allow.
+	CanAlways  bool    `json:"can_always,omitempty"`
 	ToolCallID string  `json:"tool_call_id,omitempty"`
 	Name       string  `json:"name,omitempty"`
 	Arguments  string  `json:"arguments,omitempty"`
@@ -632,11 +635,36 @@ func (a *Agent) askApproval(ctx context.Context, sessionID string, tc llm.ToolCa
 
 // askApprovalPreview asks the user, showing preview as what the call will do.
 func (a *Agent) askApprovalPreview(ctx context.Context, sessionID string, tc llm.ToolCall, preview, reason, suggestion string, emit func(Event)) (string, bool, error) {
+	d, denied, err := a.awaitApproval(ctx, sessionID, tc, preview, reason, suggestion, false, emit)
+	return denied, d.approve, err
+}
+
+// askScript asks about a call that runs a script, offering to always allow it.
+func (a *Agent) askScript(ctx context.Context, sess store.Session, tc llm.ToolCall, run scriptRun, reason, suggestion string, emit func(Event)) (string, bool, error) {
+	d, denied, err := a.awaitApproval(ctx, sess.ID, tc, run.preview, reason, suggestion, true, emit)
+	if err != nil || !d.approve {
+		return denied, false, err
+	}
+	// The wait can last hours, so run only what was shown.
+	if now, ok := a.scriptRunOf(ctx, sess.WorkingDir, tc); !ok || now.hash != run.hash {
+		return "Denied: the script was edited while waiting for approval; call again", false, nil
+	}
+	if d.always {
+		if err := a.Store.AllowScript(ctx, run.hash, run.label); err != nil {
+			log.Printf("approval: keep allowed script: %v", err)
+		}
+	}
+	return "", true, nil
+}
+
+// awaitApproval shows the request and waits. The text is the refusal for the
+// model when the decision is not an approval.
+func (a *Agent) awaitApproval(ctx context.Context, sessionID string, tc llm.ToolCall, preview, reason, suggestion string, canAlways bool, emit func(Event)) (decision, string, error) {
 	if a.Approvals == nil {
-		return "Denied: approval is not available", false, nil
+		return decision{}, "Denied: approval is not available", nil
 	}
 	approvalID := a.Approvals.Register(tc.ID)
-	emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: preview, Reason: reason})
+	emit(Event{Type: "approval_required", SessionID: sessionID, ToolCallID: approvalID, Name: tc.Name, Arguments: tc.Arguments, Text: preview, Reason: reason, CanAlways: canAlways})
 	waitCtx := ctx
 	unattended, _ := ctx.Value(unattendedKey{}).(bool)
 	if unattended {
@@ -644,18 +672,18 @@ func (a *Agent) askApprovalPreview(ctx context.Context, sessionID string, tc llm
 		waitCtx, cancel = context.WithTimeout(ctx, approvalTTL)
 		defer cancel()
 	}
-	approved, err := a.Approvals.Wait(waitCtx, approvalID)
-	emit(Event{Type: "approval_resolved", SessionID: sessionID, ToolCallID: approvalID, Text: resolution(approved, err)})
+	d, err := a.Approvals.wait(waitCtx, approvalID)
+	emit(Event{Type: "approval_resolved", SessionID: sessionID, ToolCallID: approvalID, Text: resolution(d.approve, err)})
 	if err != nil {
 		if unattended && ctx.Err() == nil {
-			return "Denied: the approval request expired", false, nil
+			return decision{}, "Denied: the approval request expired", nil
 		}
-		return "", false, err
+		return decision{}, "", err
 	}
-	if !approved {
-		return withSuggestion("Denied by user", suggestion), false, nil
+	if !d.approve {
+		return d, withSuggestion("Denied by user", suggestion), nil
 	}
-	return "", true, nil
+	return d, "", nil
 }
 
 func resolution(approved bool, err error) string {
@@ -698,6 +726,28 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 			return denied, false, nil
 		}
 	}
+	// A refresh script is a command in the sandbox, so it follows that setting.
+	if tc.Name == "app_update" {
+		policy = a.scriptPolicy(tc.Name)
+	}
+	var run scriptRun
+	var isScript bool
+	if policy == "ask" || policy == "smart" {
+		if run, isScript = a.scriptRunOf(ctx, sess.WorkingDir, tc); isScript {
+			allowed, err := a.Store.IsScriptAllowed(ctx, run.hash)
+			if err != nil {
+				log.Printf("approval: read allowed scripts: %v", err)
+			} else if allowed {
+				return "", true, nil
+			}
+		}
+	}
+	ask := func(reason, suggestion string) (string, bool, error) {
+		if isScript {
+			return a.askScript(ctx, sess, tc, run, reason, suggestion, emit)
+		}
+		return a.askApproval(ctx, sess.ID, tc, reason, suggestion, emit)
+	}
 	switch policy {
 	case "auto":
 		return "", true, nil
@@ -707,9 +757,18 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 		if headless {
 			return "Denied: approval is not available in headless runs", false, nil
 		}
-		return a.askApproval(ctx, sess.ID, tc, "", "", emit)
+		return ask("", "")
 	case "smart":
-		decision, reason, suggestion, err := a.classifyTool(ctx, sess, history, tc)
+		call := tc
+		if tc.Name == "app_update" && isScript {
+			// The arguments only name the app, so show the classifier the script.
+			raw, err := json.Marshal(map[string]string{"runs_in_sandbox": run.preview})
+			if err != nil {
+				return "", false, err
+			}
+			call.Arguments = string(raw)
+		}
+		decision, reason, suggestion, err := a.classifyTool(ctx, sess, history, call)
 		if err != nil {
 			return "", false, err
 		}
@@ -725,7 +784,7 @@ func (a *Agent) checkApproval(ctx context.Context, headless bool, sess store.Ses
 			if headless {
 				return withSuggestion("Denied: approval is not available in headless runs", suggestion), false, nil
 			}
-			return a.askApproval(ctx, sess.ID, tc, reason, suggestion, emit)
+			return ask(reason, suggestion)
 		}
 	default:
 		return "Denied by policy", false, nil
