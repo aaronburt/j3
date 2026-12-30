@@ -374,7 +374,7 @@ export function App() {
       const sessionId = event.session_id ?? "";
       const id = event.tool_call_id ?? "";
       if (event.type === "approval_required" && socket.owns(sessionId)) {
-        const request = { id, session_id: sessionId, title: "", tool: event.name ?? "", preview: event.text ?? "", reason: event.reason, created_at: new Date().toISOString() };
+        const request = { id, session_id: sessionId, title: "", tool: event.name ?? "", preview: event.text ?? "", reason: event.reason, can_always: event.can_always, created_at: new Date().toISOString() };
         setOwnApprovals((all) => [...all.filter((a) => a.id !== id), request]);
       } else if (event.type === "approval_resolved") {
         setOwnApprovals((all) => all.filter((a) => a.id !== id));
@@ -645,10 +645,10 @@ export function App() {
   ];
 
   // This tab's own requests are answered over its connection, the rest through the inbox.
-  const decideApproval = async (approval: ApprovalJSON, approve: boolean) => {
-    if (!socket || !ownApprovals.some((a) => a.id === approval.id)) return replyApproval(approval.id, approve);
+  const decideApproval = async (approval: ApprovalJSON, approve: boolean, always?: boolean) => {
+    if (!socket || !ownApprovals.some((a) => a.id === approval.id)) return replyApproval(approval.id, approve, always);
     if (socket.status !== "open") throw new ApiError(0, "Not connected. Try again in a moment.");
-    socket.send({ type: "approval_reply", tool_call_id: approval.id, approve });
+    socket.send({ type: "approval_reply", tool_call_id: approval.id, approve, always });
     setOwnApprovals((all) => all.filter((a) => a.id !== approval.id));
     resolveInChats(approval.session_id, approval.id, approve ? "approved" : "denied");
   };
