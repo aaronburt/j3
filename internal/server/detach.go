@@ -89,5 +89,5 @@ func (s *Server) chatTitle(sessionID string) string {
 }
 
 func inboxApproval(sessionID, title string, e agent.Event) inboxItem {
-	return inboxItem{ID: e.ToolCallID, SessionID: sessionID, Title: title, Tool: e.Name, Preview: e.Text, Reason: e.Reason, CreatedAt: time.Now().UTC()}
+	return inboxItem{ID: e.ToolCallID, SessionID: sessionID, Title: title, Tool: e.Name, Preview: e.Text, Reason: e.Reason, CanAlways: e.CanAlways, CreatedAt: time.Now().UTC()}
 }

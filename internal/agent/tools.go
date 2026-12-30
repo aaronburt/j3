@@ -337,6 +337,13 @@ func shellExec(ctx context.Context, a *Agent, raw json.RawMessage, cwd string) (
 	}
 	// A basic command is approved without review, so it also runs without a shell.
 	argv, _ := simpleCommand(in.Command)
+	// So does an always allowed script, so a shell profile cannot swap the
+	// program that reads it.
+	if run, words, ok := a.shellScriptRun(ctx, in.Command, cwd); ok && a.Store != nil {
+		if allowed, err := a.Store.IsScriptAllowed(ctx, run.hash); err == nil && allowed {
+			argv = words
+		}
+	}
 	var out strings.Builder
 	final, err := a.Workspace.ExecStream(ctx, ipc.ExecRequest{Command: in.Command, Argv: argv, Cwd: cwd, TimeoutSec: in.TimeoutSec}, func(c ipc.ExecChunk) {
 		out.WriteString(c.Data)

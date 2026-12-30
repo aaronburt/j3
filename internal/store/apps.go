@@ -19,6 +19,7 @@ const (
 	MaxAppBytes         = 512 << 10
 	MaxAppStateBytes    = 64 << 10
 	MaxAppInstrBytes    = 4 << 10
+	MaxAppScriptBytes   = 32 << 10
 	appRefreshMaxSteps  = 15
 	appRefreshJobPrefix = "Refresh "
 )
@@ -36,37 +37,40 @@ func appErr(format string, args ...any) error {
 // App is a pinned mini-app. Schedule, Paused, LastRunAt and LastStatus come
 // from its refresh job, if it has one. HTML is only filled by GetApp.
 type App struct {
-	ID           string
-	Name         string
-	HTML         string
-	State        string
-	StateRev     int64 // goes up with every save
-	Card         bool  // simple enough to use on its card, without opening it
-	Rev          int
-	CronID       string
-	Instructions string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	Schedule     string
-	Paused       bool
-	LastRunAt    *time.Time
-	LastStatus   string
+	ID   string
+	Name string
+	HTML string
+	// RefreshScript is the Python that rewrites the page, or "". Like HTML it
+	// is only filled by GetApp.
+	RefreshScript string
+	State         string
+	StateRev      int64 // goes up with every save
+	Card          bool  // simple enough to use on its card, without opening it
+	Rev           int
+	CronID        string
+	Instructions  string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Schedule      string
+	Paused        bool
+	LastRunAt     *time.Time
+	LastStatus    string
 }
 
-const appSelect = `SELECT a.id, a.name, %s, a.state, a.state_rev, a.card, a.rev, a.cron_id, a.instructions, a.created_at, a.updated_at,
+const appSelect = `SELECT a.id, a.name, %s, %s, a.state, a.state_rev, a.card, a.rev, a.cron_id, a.instructions, a.created_at, a.updated_at,
 	COALESCE(j.schedule, ''), COALESCE(j.enabled = 0, 0), j.last_run_at, COALESCE(j.last_status, '')
 	FROM apps a LEFT JOIN cron_jobs j ON j.id = a.cron_id`
 
 func scanApp(r scanner) (App, error) {
 	var a App
-	err := r.Scan(&a.ID, &a.Name, &a.HTML, &a.State, &a.StateRev, &a.Card, &a.Rev, &a.CronID, &a.Instructions, &a.CreatedAt, &a.UpdatedAt,
+	err := r.Scan(&a.ID, &a.Name, &a.HTML, &a.RefreshScript, &a.State, &a.StateRev, &a.Card, &a.Rev, &a.CronID, &a.Instructions, &a.CreatedAt, &a.UpdatedAt,
 		&a.Schedule, &a.Paused, &a.LastRunAt, &a.LastStatus)
 	return a, err
 }
 
 // ListApps returns every app without its HTML, oldest first.
 func (s *Store) ListApps(ctx context.Context) ([]App, error) {
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(appSelect, "''")+` ORDER BY a.created_at, a.rowid`)
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(appSelect, "''", "''")+` ORDER BY a.created_at, a.rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +87,7 @@ func (s *Store) ListApps(ctx context.Context) ([]App, error) {
 }
 
 func (s *Store) GetApp(ctx context.Context, id string) (App, error) {
-	a, err := scanApp(s.db.QueryRowContext(ctx, fmt.Sprintf(appSelect, "a.html")+` WHERE a.id = ?`, id))
+	a, err := scanApp(s.db.QueryRowContext(ctx, fmt.Sprintf(appSelect, "a.html", "a.refresh_script")+` WHERE a.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return App{}, ErrNotFound
 	}
@@ -156,6 +160,27 @@ func (s *Store) SetAppCard(ctx context.Context, id string, card bool) error {
 	return err
 }
 
+// SetAppScript stores the script that refreshes the app. It lives here, not in
+// the workspace, so only a save through core can change what runs.
+func (s *Store) SetAppScript(ctx context.Context, id, script string) error {
+	if strings.TrimSpace(script) == "" || len(script) > MaxAppScriptBytes || !utf8.ValidString(script) || strings.ContainsRune(script, 0) {
+		return appErr("the refresh script must be UTF-8 text of at most %d KB", MaxAppScriptBytes>>10)
+	}
+	a, err := s.GetApp(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE apps SET refresh_script = ? WHERE id = ?`, script, id); err != nil {
+		return err
+	}
+	if a.CronID == "" {
+		return nil
+	}
+	// A job made before the app had a script has the old steps in its prompt.
+	_, err = s.db.ExecContext(ctx, `UPDATE cron_jobs SET prompt = ? WHERE id = ?`, refreshPrompt(a, a.Instructions), a.CronID)
+	return err
+}
+
 // SetAppState replaces the data the app's page saved and returns its new
 // revision. state must be JSON. With a base, the revision the page last saw,
 // it fails with ErrAppStale if something else has saved since.
@@ -179,8 +204,11 @@ func (s *Store) SetAppState(ctx context.Context, id, state string, base *int64) 
 // refreshPrompt tells a scheduled run how to update the app. The scheduler
 // adds how to stay quiet.
 func refreshPrompt(a App, instructions string) string {
-	return fmt.Sprintf("Refresh the pinned mini-app %q (id %s). Call app_read with that id to get its current page and saved data, "+
-		"gather up-to-date information, then publish the new page with app_save using the same id. "+
+	return fmt.Sprintf("Refresh the pinned mini-app %q (id %s). Call app_update with that id, which runs the app's refresh script. "+
+		"If it works, you are done: do not rewrite the script or the page. "+
+		"If the app has no script or the script fails, call app_read to get its current page, script and saved data. "+
+		"Where the information can be fetched by a script, write one and save it with app_save, then call app_update; otherwise "+
+		"gather up-to-date information and publish the new page with app_save using the same id. "+
 		"Keep the layout and anything the user saved, and update any last-updated time on the page. If nothing needs to change, do not save. "+
 		"The user sees the new page under Apps, so only report changes they should be told about.\n\nWhat to keep updated:\n%s",
 		a.Name, a.ID, instructions)

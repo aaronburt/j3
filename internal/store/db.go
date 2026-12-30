@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
@@ -16,7 +17,8 @@ import (
 var migrationFS embed.FS
 
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	allowedMu sync.Mutex
 }
 
 func Open(path string) (*Store, error) {

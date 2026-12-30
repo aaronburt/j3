@@ -44,7 +44,10 @@ type Result struct {
 
 type Scheduler struct {
 	// Deliver, when set, receives each run's result.
-	Deliver  func(context.Context, Result)
+	Deliver func(context.Context, Result)
+	// Script, when set, is tried before a run. It reports whether it did the
+	// job's work itself, so that no model is called.
+	Script   func(context.Context, store.CronJob) bool
 	st       *store.Store
 	runner   Runner
 	cfg      *config.Holder
@@ -368,7 +371,11 @@ func (s *Scheduler) runLocked(ctx context.Context, job store.CronJob, finish fun
 			}
 		}
 	}
-	status, sessionID := s.execute(ctx, job)
+	// A scripted run has no chat and nothing to report.
+	status, sessionID := "ok", ""
+	if s.Script == nil || !s.Script(ctx, job) {
+		status, sessionID = s.execute(ctx, job)
+	}
 	if err := s.st.RecordCronRun(context.WithoutCancel(ctx), job.ID, status, sessionID); err != nil {
 		log.Printf("cron %s: record run: %v", job.ID, err)
 	}

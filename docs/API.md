@@ -127,7 +127,7 @@ Client to server:
 | `prompt_send` | `session_id`, `prompt`, `goal?`, `attachments?`. Sent while a turn runs, it steers that turn. |
 | `turn_cancel` | `session_id` |
 | `session_watch` | `session_id`. Replays the running turn's partial text and pending approvals; sends nothing when idle. |
-| `approval_reply` | `tool_call_id`, `approve` |
+| `approval_reply` | `tool_call_id`, `approve`, `always?` |
 | `card_answer` | `session_id`, `answer`, `change?`. See Cards. A `chat` key may send it. |
 | `pty_attach`, `pty_input`, `pty_resize`, `pty_detach` | `id`, plus `data` or `cols` and `rows` |
 
@@ -140,7 +140,7 @@ Server to client. Events for all chats arrive on every socket, so filter by
 | `user_message` | A prompt was accepted (`text`, and `card_answer` if it answered a card). |
 | `token_delta` | The next piece of the reply (`text`). |
 | `tool_start`, `tool_output`, `tool_end` | `tool_call_id`, `name`, `arguments`, `text`; `tool_output` may carry `card`. |
-| `approval_required` | `tool_call_id`, `name`, `text` (preview), `reason?`. |
+| `approval_required` | `tool_call_id`, `name`, `text` (preview), `reason?`, `can_always?` (the call runs a script that can be always allowed). |
 | `approval_resolved` | `tool_call_id`, `text` is `approved` or `denied`. |
 | `approvals_changed` | Reload `GET /api/approvals`. |
 | `notices_changed` | Reload `GET /api/notices`. |
@@ -154,8 +154,11 @@ Server to client. Events for all chats arrive on every socket, so filter by
 
 Approvals that no open connection owns: scheduled runs, and chats whose socket
 has closed. `GET /api/approvals` returns
-`[{id, session_id, title, tool, preview, reason?, created_at}]`;
-`POST /api/approvals/{id}` takes `{"approve": true|false}`.
+`[{id, session_id, title, tool, preview, reason?, can_always?, created_at}]`;
+`POST /api/approvals/{id}` takes `{"approve": true|false, "always"?: true}`.
+
+`GET /api/allowed-scripts` returns `[{"hash","label","added_at"}]`, the scripts
+allowed with `always`; `DELETE /api/allowed-scripts/{hash}` revokes one.
 
 ## Notices
 

@@ -27,6 +27,7 @@ type inboxItem struct {
 	Tool      string    `json:"tool"`
 	Preview   string    `json:"preview"`
 	Reason    string    `json:"reason,omitempty"`
+	CanAlways bool      `json:"can_always,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -55,6 +56,8 @@ func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) replyApproval(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Approve *bool `json:"approve"`
+		// Always also keeps allowing the script while it is unedited.
+		Always bool `json:"always"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil || req.Approve == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "approve must be true or false"})
@@ -62,11 +65,18 @@ func (s *Server) replyApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	listed := slices.ContainsFunc(s.inbox.list(), func(i inboxItem) bool { return i.ID == id })
-	if !listed || s.Agent == nil || s.Agent.Approvals == nil || !s.Agent.Approvals.Reply(id, *req.Approve) {
+	if !listed || s.Agent == nil || s.Agent.Approvals == nil || !replyTo(s.Agent.Approvals, id, *req.Approve, req.Always) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "that request is no longer waiting"})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func replyTo(a *agent.Approvals, id string, approve, always bool) bool {
+	if approve && always {
+		return a.ReplyAlways(id)
+	}
+	return a.Reply(id, approve)
 }
 
 func (s *Server) publish(e agent.Event) {
