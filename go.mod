@@ -1,6 +1,6 @@
 module github.com/aaronburt/j3
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/chromedp/cdproto v0.162.5
@@ -8,8 +8,8 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/mark3labs/mcp-go v1.5.0
-	github.com/maximhq/bifrost/core v1.21.0
+	github.com/mark3labs/mcp-go v1.10.0
+	github.com/maximhq/bifrost/core v1.22.0
 	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/crypto v0.62.0
 	modernc.org/sqlite v1.64.0
