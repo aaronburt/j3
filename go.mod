@@ -6,7 +6,7 @@ require (
 	github.com/chromedp/cdproto v0.162.5
 	github.com/chromedp/chromedp v0.24.8
 	github.com/coder/websocket v1.8.17
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/mark3labs/mcp-go v1.5.0
 	github.com/maximhq/bifrost/core v1.21.0
